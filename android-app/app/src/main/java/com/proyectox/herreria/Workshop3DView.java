@@ -202,28 +202,26 @@ public class Workshop3DView extends View {
                     cx, cy, scale, faceFrontPaint, faceSidePaint, faceTopPaint);
         }
 
-        // Dibujar trazos libres del pincel si existen
-        for (ProjectModel.CustomStroke stroke : model.customStrokes) {
-            if (stroke.pointsCm.size() < 2) continue;
-            Path p = new Path();
-            for (int i = 0; i < stroke.pointsCm.size(); i++) {
-                float[] pt = project(stroke.pointsCm.get(i)[0], stroke.pointsCm.get(i)[1], 0, cx, cy, scale);
-                if (i == 0) p.moveTo(pt[0], pt[1]);
-                else p.lineTo(pt[0], pt[1]);
+        if (brushMode) {
+            for (ProjectModel.CustomStroke stroke : model.customStrokes) {
+                if (stroke.pointsCm.size() < 2) continue;
+                Path p = new Path();
+                for (int i = 0; i < stroke.pointsCm.size(); i++) {
+                    float[] pt = project(stroke.pointsCm.get(i)[0], stroke.pointsCm.get(i)[1], 0, cx, cy, scale);
+                    if (i == 0) p.moveTo(pt[0], pt[1]);
+                    else p.lineTo(pt[0], pt[1]);
+                }
+                canvas.drawPath(p, brushPaint);
             }
-            canvas.drawPath(p, brushPaint);
         }
 
-        String modeLabel = brushMode ? "PINCEL ACTIVO (Dibuja líneas)" : String.format(Locale.US, "3D (X:%.0f° Y:%.0f°)", rotX, rotY % 360);
-        canvas.drawText(
-                String.format(Locale.US, "%s | Perfil: %.1f x %.1f cm", modeLabel, model.frameFaceCm, model.frameDepthCm),
-                20f, 36f, dimPaint
-        );
+        String modeLabel = brushMode ? "PINCEL ACTIVO" : String.format(Locale.US, "3D (X:%.0f° Y:%.0f°)", rotX, rotY % 360);
+        String faceA = LocalizationHelper.formatShortLength(model.frameFaceCm, model.unitSystem);
+        String faceB = LocalizationHelper.formatShortLength(model.frameDepthCm, model.unitSystem);
+        canvas.drawText(String.format(Locale.US, "%s | %s x %s", modeLabel, faceA, faceB), 20f, 36f, dimPaint);
+
         if (model.clearSpacingCm > 0) {
-            canvas.drawText(
-                    String.format(Locale.US, "Luz libre entre barrotes: %.1f cm", model.clearSpacingCm),
-                    20f, h - 20f, dimPaint
-            );
+            canvas.drawText("Luz libre: " + LocalizationHelper.formatShortLength(model.clearSpacingCm, model.unitSystem), 20f, h - 20f, dimPaint);
         }
     }
 

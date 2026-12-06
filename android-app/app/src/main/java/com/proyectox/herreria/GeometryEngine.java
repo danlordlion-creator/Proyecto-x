@@ -49,6 +49,7 @@ public class GeometryEngine {
             }
         }
         m.frameStockResult = optimizeStock(
+                m,
                 "Material de Marco",
                 m.frameProfileName + " (" + m.frameGauge + ")",
                 frameCuts,
@@ -66,6 +67,7 @@ public class GeometryEngine {
         }
         if (!infillCuts.isEmpty()) {
             m.infillStockResult = optimizeStock(
+                    m,
                     "Material Interior / Protectores",
                     m.infillProfileName + " (" + m.infillGauge + ")",
                     infillCuts,
@@ -97,7 +99,7 @@ public class GeometryEngine {
         m.outerSegments.add(new ProjectModel.CutPiece("Marco", m.frameProfileName, 1, hOut, "", -cHw, cHh, -cHw, -cHh));
 
         if (m.frameMitreCut) {
-            m.cornerAngleSummary = "Marco 90° | Corte en tubo: 45° ambos extremos (Tronzadora: 45°)";
+            m.cornerAngleSummary = "Marco 90° | Tubo: 45° ambos extremos (Tronzadora: 45°)";
             if (Math.abs(wOut - hOut) < 0.05) {
                 m.cutList.add(new ProjectModel.CutPiece("Marco", m.frameProfileName, 4, wOut,
                         "Ext. A/B: 45° tubo (45° tronz.)", 0, 0, 0, 0));
@@ -108,7 +110,7 @@ public class GeometryEngine {
                         "Ext. A/B: 45° tubo (45° tronz.) [Alto]", 0, 0, 0, 0));
             }
         } else {
-            m.cornerAngleSummary = "Marco 90° a tope | Corte recto: 90° en tubo (0° tronzadora)";
+            m.cornerAngleSummary = "Marco 90° a tope | Tubo: 90° recto (Tronzadora: 0°)";
             double sideLen = Math.max(1.0, hOut - 2.0 * f);
             m.cutList.add(new ProjectModel.CutPiece("Marco", m.frameProfileName, 2, wOut,
                     "Ext. A/B: 90° tubo (0° tronz.) [Cabezales]", 0, 0, 0, 0));
@@ -118,7 +120,7 @@ public class GeometryEngine {
 
         m.clearSpacingCm = 0;
         m.centerToCenterSpacingCm = 0;
-        m.spacingAdvisory = "Nota: 'tubo' = ángulo al eje del perfil; 'tronz.' = escala de la tronzadora.";
+        m.spacingAdvisory = "Nota: 'tubo' = ángulo respecto al eje del perfil; 'tronz.' = escala de tronzadora.";
 
         if (m.infillType == ProjectModel.InfillType.CUSTOM_BRUSH) {
             buildSmartBrushDesign(m, m.innerWidthCm, m.innerHeightCm);
@@ -246,144 +248,126 @@ public class GeometryEngine {
     }
 
     /**
-     * Toma los trazos dibujados con el dedo, endereza cada trazo en línea recta,
-     * aplica la inclinación configurada, replica uniformemente según la cantidad pedida
-     * y recorta/une cada barrote exactamente al interior del marco y a otros barrotes.
+     * Agrupa los trazos del usuario en familias por ángulo similar, endereza cada trazo,
+     * reparte uniformemente según la cantidad y recorta/une cada pieza al marco interior.
      */
     private static void buildSmartBrushDesign(ProjectModel m, double inW, double inH) {
         double hw = inW / 2.0;
         double hh = inH / 2.0;
-        int targetCount = Math.max(1, m.infillCount);
 
         if (m.customStrokes.isEmpty()) {
-            m.spacingAdvisory = "Dibuja una línea guía con el dedo (vertical, horizontal o diagonal) y la app la enderezará y repetirá.";
+            m.spacingAdvisory = "Dibuja líneas con el pincel: cada sentido se endereza, une al marco y responde a su contador.";
             return;
         }
 
-        // 1. Convertir cada trazo del dedo en una línea recta limpia (enderezada)
-        List<double[]> rawLines = new ArrayList<>(); // {x1, y1, x2, y2}
+        // Separar trazos en dos grupos según su ángulo respecto al primer trazo:
+        // Grupo A: dirección principal (controlado por m.infillCount)
+        // Grupo B: trazos en otro sentido / transversal (controlado por m.secondCount, o 1 si no se sube)
+        List<double[]> straightStrokes = new ArrayList<>();
         for (ProjectModel.CustomStroke stroke : m.customStrokes) {
             if (stroke.pointsCm.size() < 2) continue;
-            double[] pStart = stroke.pointsCm.get(0);
-            double[] pEnd = stroke.pointsCm.get(stroke.pointsCm.size() - 1);
-            double dx = pEnd[0] - pStart[0];
-            double dy = pEnd[1] - pStart[1];
-            double len = Math.hypot(dx, dy);
-            if (len < 3.0) continue;
+            double[] p0 = stroke.pointsCm.get(0);
+            double[] p1 = stroke.pointsCm.get(stroke.pointsCm.size() - 1);
+            double dx = p1[0] - p0[0];
+            double dy = p1[1] - p0[1];
+            if (Math.hypot(dx, dy) < 2.5) continue;
 
-            // Enderezar ángulos casi verticales o casi horizontales para que salgan limpios
-            double angDeg = Math.toDegrees(Math.atan2(dy, dx));
-            if (Math.abs(Math.abs(angDeg) - 90.0) < 10.0) {
-                angDeg = (angDeg >= 0) ? 90.0 : -90.0;
-            } else if (Math.abs(angDeg) < 10.0 || Math.abs(Math.abs(angDeg) - 180.0) < 10.0) {
-                angDeg = (Math.abs(angDeg) < 10.0) ? 0.0 : 180.0;
-            }
+            double ang = Math.toDegrees(Math.atan2(dy, dx));
+            if (Math.abs(Math.abs(ang) - 90.0) < 10.0) ang = (ang >= 0) ? 90.0 : -90.0;
+            else if (Math.abs(ang) < 10.0 || Math.abs(Math.abs(ang) - 180.0) < 10.0) ang = 0.0;
 
-            // Aplicar ajuste fino de inclinación del usuario
-            angDeg += m.brushTiltAdjustDeg;
-            double rad = Math.toRadians(angDeg);
-            double mx = (pStart[0] + pEnd[0]) / 2.0;
-            double my = (pStart[1] + pEnd[1]) / 2.0;
-            double halfSpan = Math.max(inW, inH) * 1.4;
-
-            double lx1 = mx - Math.cos(rad) * halfSpan;
-            double ly1 = my - Math.sin(rad) * halfSpan;
-            double lx2 = mx + Math.cos(rad) * halfSpan;
-            double ly2 = my + Math.sin(rad) * halfSpan;
-
-            double[] clipped = clipLineToBox(lx1, ly1, lx2, ly2, -hw, hw, -hh, hh);
-            if (clipped != null) {
-                rawLines.add(clipped);
-            }
+            double mx = (p0[0] + p1[0]) / 2.0;
+            double my = (p0[1] + p1[1]) / 2.0;
+            straightStrokes.add(new double[]{mx, my, ang + m.brushTiltAdjustDeg});
         }
 
-        if (rawLines.isEmpty()) {
-            m.spacingAdvisory = "Trazo muy corto: desliza el dedo un poco más largo dentro o cerca del marco.";
+        if (straightStrokes.isEmpty()) {
+            m.spacingAdvisory = "Trazo muy corto: desliza el dedo un poco más largo sobre el área del marco.";
             return;
         }
 
-        // 2. Generar distribución uniforme usando la dirección del trazo principal y la cantidad solicitada
-        double[] ref = rawLines.get(0);
-        double dxRef = ref[2] - ref[0];
-        double dyRef = ref[3] - ref[1];
-        double angRad = Math.atan2(dyRef, dxRef);
-        double ux = Math.cos(angRad);
-        double uy = Math.sin(angRad);
-        // Normal perpendicular para distribuir uniformemente
-        double nx = -uy;
-        double ny = ux;
+        double primaryAng = straightStrokes.get(0)[2];
+        List<double[]> groupA = new ArrayList<>();
+        List<double[]> groupB = new ArrayList<>();
 
-        // Proyección del rectángulo interior sobre la normal (nx, ny)
-        double projLimit = Math.abs(nx) * hw + Math.abs(ny) * hh;
-        double spanN = projLimit * 2.0;
-        double stepN = spanN / (targetCount + 1);
-
-        List<double[]> finalBars = new ArrayList<>();
-        double angleFromAxis = Math.abs(Math.toDegrees(angRad)) % 90.0;
-        double sawAngle = Math.abs(90.0 - angleFromAxis);
-        String angleDesc = String.format(Locale.US,
-                "Ext. A/B: %.1f° tubo (%.1f° tronz.) [Auto-ajustado]", angleFromAxis, sawAngle);
-
-        for (int i = 1; i <= targetCount; i++) {
-            double offsetN = -projLimit + i * stepN;
-            // Punto sobre la línea normal
-            double px = nx * offsetN;
-            double py = ny * offsetN;
-            double big = Math.max(inW, inH) * 1.6;
-            double x1 = px - ux * big;
-            double y1 = py - uy * big;
-            double x2 = px + ux * big;
-            double y2 = py + uy * big;
-
-            double[] clipped = clipLineToBox(x1, y1, x2, y2, -hw, hw, -hh, hh);
-            if (clipped != null) {
-                finalBars.add(clipped);
-            }
+        for (double[] s : straightStrokes) {
+            double diff = Math.abs(angleDiffDeg(s[2], primaryAng));
+            if (diff <= 32.0) groupA.add(s);
+            else groupB.add(s);
         }
 
-        // 3. Si el usuario activó 2do sentido / cuadrícula, agregar también dirección perpendicular/opuesta
-        if (m.enableSecondDirection && m.secondCount > 0) {
-            double perpRad = angRad + Math.toRadians(90.0);
-            double pux = Math.cos(perpRad);
-            double puy = Math.sin(perpRad);
-            double pnx = -puy;
-            double pny = pux;
-            double pLimit = Math.abs(pnx) * hw + Math.abs(pny) * hh;
-            double pStep = (pLimit * 2.0) / (m.secondCount + 1);
+        int countA = Math.max(1, m.infillCount);
+        int countB = (!groupB.isEmpty() || m.enableSecondDirection) ? Math.max(1, m.secondCount) : 0;
 
-            for (int j = 1; j <= m.secondCount; j++) {
-                double off = -pLimit + j * pStep;
-                double px = pnx * off;
-                double py = pny * off;
-                double big = Math.max(inW, inH) * 1.6;
-                double[] clipped = clipLineToBox(px - pux * big, py - puy * big, px + pux * big, py + puy * big,
-                        -hw, hw, -hh, hh);
-                if (clipped != null) {
-                    finalBars.add(clipped);
-                }
+        int generated = 0;
+        generated += generateUniformGroup(m, groupA, countA, hw, hh, inW, inH, "Sentido 1");
+
+        if (countB > 0) {
+            double secAng;
+            if (!groupB.isEmpty()) {
+                secAng = groupB.get(0)[2];
+            } else {
+                secAng = primaryAng + 90.0;
             }
-        }
-
-        // 4. Registrar piezas y lista de cortes agrupada
-        double totalClearApprox = (stepN > m.infillFaceCm) ? (stepN - m.infillFaceCm) : 0.0;
-        m.clearSpacingCm = totalClearApprox;
-        m.centerToCenterSpacingCm = stepN;
-
-        for (double[] bar : finalBars) {
-            double len = Math.hypot(bar[2] - bar[0], bar[3] - bar[1]);
-            if (len >= 1.0) {
-                m.innerSegments.add(new ProjectModel.CutPiece(
-                        "Interior", m.infillProfileName, 1, len, angleDesc, bar[0], bar[1], bar[2], bar[3]
-                ));
-                m.cutList.add(new ProjectModel.CutPiece(
-                        "Interior", m.infillProfileName, 1, len, angleDesc, 0, 0, 0, 0
-                ));
-            }
+            List<double[]> seedB = new ArrayList<>();
+            seedB.add(new double[]{0.0, 0.0, secAng});
+            generated += generateUniformGroup(m, seedB, countB, hw, hh, inW, inH, "Sentido 2");
         }
 
         m.spacingAdvisory = String.format(Locale.US,
-                "Croquis enderezado y unido al marco (%d piezas | Inclinación extra: %+.0f° | Separación: %.1f cm).",
-                finalBars.size(), m.brushTiltAdjustDeg, totalClearApprox);
+                "Pincel listo: %d pieza(s) enderezadas y unidas al marco | Inclinación extra: %+.0f° | Luz libre: %s.",
+                generated, m.brushTiltAdjustDeg, LocalizationHelper.formatShortLength(m.clearSpacingCm, m.unitSystem));
+    }
+
+    private static int generateUniformGroup(ProjectModel m, List<double[]> seeds, int targetCount,
+                                            double hw, double hh, double inW, double inH, String tag) {
+        double angDeg = seeds.get(0)[2];
+        double rad = Math.toRadians(angDeg);
+        double ux = Math.cos(rad);
+        double uy = Math.sin(rad);
+        double nx = -uy;
+        double ny = ux;
+
+        double projLimit = Math.abs(nx) * hw + Math.abs(ny) * hh;
+        double stepN = (projLimit * 2.0) / (targetCount + 1);
+
+        double angleFromAxis = Math.abs(angDeg) % 90.0;
+        double sawAngle = Math.abs(90.0 - angleFromAxis);
+        String desc = String.format(Locale.US, "Ext. A/B: %.1f° tubo (%.1f° tronz.) [%s]", angleFromAxis, sawAngle, tag);
+
+        if ("Sentido 1".equals(tag)) {
+            m.clearSpacingCm = Math.max(0.0, stepN - m.infillFaceCm);
+            m.centerToCenterSpacingCm = stepN;
+        }
+
+        int added = 0;
+        for (int i = 1; i <= targetCount; i++) {
+            double offsetN = -projLimit + i * stepN;
+            double px = nx * offsetN;
+            double py = ny * offsetN;
+            double big = Math.max(inW, inH) * 1.6;
+            double[] seg = clipLineToBox(px - ux * big, py - uy * big, px + ux * big, py + uy * big,
+                    -hw, hw, -hh, hh);
+            if (seg != null) {
+                double len = Math.hypot(seg[2] - seg[0], seg[3] - seg[1]);
+                if (len >= 1.0) {
+                    m.innerSegments.add(new ProjectModel.CutPiece(
+                            "Interior", m.infillProfileName, 1, len, desc, seg[0], seg[1], seg[2], seg[3]
+                    ));
+                    m.cutList.add(new ProjectModel.CutPiece(
+                            "Interior", m.infillProfileName, 1, len, desc, 0, 0, 0, 0
+                    ));
+                    added++;
+                }
+            }
+        }
+        return added;
+    }
+
+    private static double angleDiffDeg(double a, double b) {
+        double d = (a - b + 180.0) % 360.0;
+        if (d < 0) d += 360.0;
+        return d - 180.0;
     }
 
     private static double[] clipLineToBox(double x1, double y1, double x2, double y2,
@@ -458,7 +442,7 @@ public class GeometryEngine {
         double sawAngle = 90.0 - cutAngleFromPipe;
 
         m.cornerAngleSummary = String.format(Locale.US,
-                "Esquina %.1f° | Corte en tubo: %.1f° (Tronzadora: %.1f°)",
+                "Esquina %.1f° | Tubo: %.1f° (Tronzadora: %.1f°)",
                 interiorAngle, cutAngleFromPipe, sawAngle);
 
         double startAngle = (n == 6) ? 0.0 : (Math.PI / n);
@@ -523,7 +507,7 @@ public class GeometryEngine {
                 m.cutList.add(new ProjectModel.CutPiece("Interior", m.infillProfileName, 1, lenV,
                         "Ext. Arr/Abj: 90° tubo (0° tronz.) [Cruz Vert.]", 0, 0, 0, 0));
             }
-            m.spacingAdvisory = "Cruz (+): barras horizontal y vertical al centro con corte recto 90° (0° tronzadora).";
+            m.spacingAdvisory = "Cruz (+): barras horizontal y vertical al centro con corte 90° (0° tronzadora).";
             return;
         }
 
@@ -537,7 +521,7 @@ public class GeometryEngine {
                 double tx = radiusIn * Math.cos(ang);
                 double ty = radiusIn * Math.sin(ang);
                 String desc = String.format(Locale.US,
-                        "Centro: %.1f° tubo (%.1f° tronz.) | Borde: a tope/ajuste", centerCut, centerSaw);
+                        "Centro: %.1f° tubo (%.1f° tronz.) | Borde: a tope", centerCut, centerSaw);
                 m.innerSegments.add(new ProjectModel.CutPiece(
                         "Interior", m.infillProfileName, 1, radiusIn, desc, 0, 0, tx, ty
                 ));
@@ -546,7 +530,7 @@ public class GeometryEngine {
                 ));
             }
             m.spacingAdvisory = String.format(Locale.US,
-                    "Equis / Radios (%d tramos): unión al centro a %.1f° tubo (%.1f° tronzadora).",
+                    "Equis / Radios (%d tramos): centro a %.1f° tubo (%.1f° tronzadora).",
                     rays, centerCut, centerSaw);
             return;
         }
@@ -664,18 +648,17 @@ public class GeometryEngine {
     private static void updateSpacingAdvisory(ProjectModel m, double gap, double totalSpan, double barW) {
         int maxRecommended = (int) Math.floor((totalSpan - 8.0) / (barW + 8.0));
         if (maxRecommended < 0) maxRecommended = 0;
+        String gapStr = LocalizationHelper.formatShortLength(gap, m.unitSystem);
+        String c2cStr = LocalizationHelper.formatShortLength(gap + barW, m.unitSystem);
         if (gap <= 0.5) {
             m.spacingAdvisory = String.format(Locale.US,
-                    "¡Demasiados perfiles! Luz libre: %.1f cm. Sugerido con 8 cm libres: hasta %d.",
-                    gap, maxRecommended);
+                    "Luz libre: %s. Sugerido: hasta %d perfiles.", gapStr, maxRecommended);
         } else if (gap < 8.0) {
             m.spacingAdvisory = String.format(Locale.US,
-                    "Luz libre de %.1f cm (cerrada). Para ≥8 cm libres, usa hasta %d perfiles.",
-                    gap, maxRecommended);
+                    "Luz libre de %s (cerrada). Sugerido: hasta %d perfiles.", gapStr, maxRecommended);
         } else {
             m.spacingAdvisory = String.format(Locale.US,
-                    "Luz libre entre barrotes: %.1f cm (centro a centro: %.1f cm).",
-                    gap, gap + barW);
+                    "Luz libre entre barrotes: %s (centro a centro: %s).", gapStr, c2cStr);
         }
     }
 
@@ -727,7 +710,7 @@ public class GeometryEngine {
     }
 
     private static ProjectModel.StockResult optimizeStock(
-            String roleTitle, String profileDesc, List<Double> pieces,
+            ProjectModel m, String roleTitle, String profileDesc, List<Double> pieces,
             double stockLenCm, double pricePerBar, double kerfCm, double minUsableScrapCm) {
 
         ProjectModel.StockResult res = new ProjectModel.StockResult();
@@ -748,7 +731,7 @@ public class GeometryEngine {
                 int extraBars = (int) Math.ceil(p / stockLenCm);
                 for (int k = 0; k < extraBars; k++) {
                     remainingPerBar.add(0.0);
-                    layouts.add(new StringBuilder(String.format(Locale.US, "Pieza larga %.1f cm", p)));
+                    layouts.add(new StringBuilder("Pieza larga " + LocalizationHelper.formatShortLength(p, m.unitSystem)));
                 }
                 continue;
             }
@@ -765,12 +748,12 @@ public class GeometryEngine {
             if (bestIdx == -1) {
                 double remAfter = Math.max(0.0, stockLenCm - p);
                 remainingPerBar.add(remAfter);
-                layouts.add(new StringBuilder(String.format(Locale.US, "%.1f cm", p)));
+                layouts.add(new StringBuilder(LocalizationHelper.formatShortLength(p, m.unitSystem)));
             } else {
                 double rem = remainingPerBar.get(bestIdx);
                 double remAfter = Math.max(0.0, rem - pieceWithKerf);
                 remainingPerBar.set(bestIdx, remAfter);
-                layouts.get(bestIdx).append(String.format(Locale.US, " + %.1f cm", p));
+                layouts.get(bestIdx).append(" + ").append(LocalizationHelper.formatShortLength(p, m.unitSystem));
             }
         }
 
@@ -783,10 +766,10 @@ public class GeometryEngine {
                 res.wasteScrapCm += rem;
             }
             res.barLayouts.add(String.format(Locale.US,
-                    "Tramo #%d: [%s] -> Sobrante: %.1f cm (%s)",
+                    "Tramo #%d: [%s] -> Sobrante: %s (%s)",
                     i + 1,
                     layouts.get(i).toString(),
-                    rem,
+                    LocalizationHelper.formatShortLength(rem, m.unitSystem),
                     rem >= minUsableScrapCm ? "Útil" : "Merma"
             ));
         }

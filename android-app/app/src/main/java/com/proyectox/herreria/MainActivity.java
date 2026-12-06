@@ -32,10 +32,13 @@ public class MainActivity extends AppCompatActivity {
     private TextView tvResultsReport;
     private Button btnToggleBrush;
 
+    private Spinner spLanguage, spUnitSystem, spCurrency;
     private Spinner spShape, spFrameProfile, spInfillType, spInfillProfile;
     private EditText etWidthCm, etHeightCm, etFrameGauge, etFrameStockLen, etFrameStockPrice;
     private EditText etInfillPrice, etHubDiameter, etKerfMm, etMinScrapCm, etConsumables, etLaborCost, etPaintCost;
     private CheckBox cbOuterMeasure, cbMitreCut, cbFrameEdgeOn, cbSecondDirection, cbShowCenterHub;
+
+    private boolean syncingInputs = false;
 
     private static class ProfileOption {
         final String name;
@@ -80,6 +83,10 @@ public class MainActivity extends AppCompatActivity {
         tvResultsReport = findViewById(R.id.tvResultsReport);
         btnToggleBrush = findViewById(R.id.btnToggleBrush);
 
+        spLanguage = findViewById(R.id.spLanguage);
+        spUnitSystem = findViewById(R.id.spUnitSystem);
+        spCurrency = findViewById(R.id.spCurrency);
+
         spShape = findViewById(R.id.spShape);
         spFrameProfile = findViewById(R.id.spFrameProfile);
         spInfillType = findViewById(R.id.spInfillType);
@@ -105,10 +112,91 @@ public class MainActivity extends AppCompatActivity {
         cbSecondDirection = findViewById(R.id.cbSecondDirection);
         cbShowCenterHub = findViewById(R.id.cbShowCenterHub);
 
+        setupLocaleAndUnitsSpinners();
         setupSpinners();
         setupLiveTextWatchers();
         setupButtons();
         recalculateAll();
+    }
+
+    private void setupLocaleAndUnitsSpinners() {
+        spLanguage.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, LocalizationHelper.LANGUAGES));
+        spUnitSystem.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
+                new String[]{ProjectModel.UnitSystem.METRIC.label, ProjectModel.UnitSystem.IMPERIAL.label}));
+        spCurrency.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, LocalizationHelper.CURRENCIES));
+
+        spLanguage.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (syncingInputs) return;
+                model.languageIndex = position;
+                LocalizationHelper.LanguageEntry lang = LocalizationHelper.LANGUAGES[position];
+                model.currencyCode = lang.defaultCurrencyCode;
+                model.currencySymbol = lang.defaultCurrencySymbol;
+
+                syncingInputs = true;
+                for (int i = 0; i < LocalizationHelper.CURRENCIES.length; i++) {
+                    if (LocalizationHelper.CURRENCIES[i].startsWith(lang.defaultCurrencyCode + " ")) {
+                        spCurrency.setSelection(i);
+                        break;
+                    }
+                }
+                syncingInputs = false;
+                recalculateAll();
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
+
+        spUnitSystem.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (syncingInputs) return;
+                ProjectModel.UnitSystem prev = model.unitSystem;
+                ProjectModel.UnitSystem next = (position == 1) ? ProjectModel.UnitSystem.IMPERIAL : ProjectModel.UnitSystem.METRIC;
+                if (prev == next) return;
+
+                double wCm = LocalizationHelper.toCmFromInput(parseDouble(etWidthCm, 100.0), prev);
+                double hCm = LocalizationHelper.toCmFromInput(parseDouble(etHeightCm, 100.0), prev);
+                double hubCm = LocalizationHelper.toCmFromInput(parseDouble(etHubDiameter, 0.0), prev);
+                double scrapCm = LocalizationHelper.toCmFromInput(parseDouble(etMinScrapCm, 25.0), prev);
+
+                model.unitSystem = next;
+                syncingInputs = true;
+                etWidthCm.setText(String.format(Locale.US, "%.1f", LocalizationHelper.fromCmToInput(wCm, next)));
+                etHeightCm.setText(String.format(Locale.US, "%.1f", LocalizationHelper.fromCmToInput(hCm, next)));
+                etHubDiameter.setText(String.format(Locale.US, "%.1f", LocalizationHelper.fromCmToInput(hubCm, next)));
+                etMinScrapCm.setText(String.format(Locale.US, "%.1f", LocalizationHelper.fromCmToInput(scrapCm, next)));
+                if (next == ProjectModel.UnitSystem.IMPERIAL) {
+                    etFrameStockLen.setText("20.0");
+                } else {
+                    etFrameStockLen.setText("6.0");
+                }
+                syncingInputs = false;
+                recalculateAll();
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
+
+        spCurrency.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (syncingInputs) return;
+                String sel = LocalizationHelper.CURRENCIES[position];
+                model.currencyCode = LocalizationHelper.currencyCodeFromItem(sel);
+                model.currencySymbol = LocalizationHelper.currencySymbolFromItem(sel);
+                recalculateAll();
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
     }
 
     private void setupLiveTextWatchers() {
@@ -119,7 +207,7 @@ public class MainActivity extends AppCompatActivity {
 
             @Override
             public void onTextChanged(CharSequence s, int start, int before, int count) {
-                recalculateAll();
+                if (!syncingInputs) recalculateAll();
             }
 
             @Override
@@ -162,6 +250,7 @@ public class MainActivity extends AppCompatActivity {
         AdapterView.OnItemSelectedListener recalcListener = new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (syncingInputs) return;
                 if (spInfillType.getSelectedItemPosition() == 6 && !workshop3DView.isBrushMode()) {
                     enableBrush(true);
                 }
@@ -266,6 +355,7 @@ public class MainActivity extends AppCompatActivity {
             if (model.secondCount > 0) {
                 model.secondCount--;
                 tvSecondCount.setText(String.valueOf(model.secondCount));
+                cbSecondDirection.setChecked(true);
                 recalculateAll();
             }
         });
@@ -274,6 +364,7 @@ public class MainActivity extends AppCompatActivity {
             if (model.secondCount < 40) {
                 model.secondCount++;
                 tvSecondCount.setText(String.valueOf(model.secondCount));
+                cbSecondDirection.setChecked(true);
                 recalculateAll();
             }
         });
@@ -317,8 +408,11 @@ public class MainActivity extends AppCompatActivity {
         model.infillSideAIn = ip.sideAIn;
         model.infillSideBIn = ip.sideBIn;
 
-        model.widthCm = parseDouble(etWidthCm, 100.0);
-        model.heightCm = parseDouble(etHeightCm, 100.0);
+        double rawW = parseDouble(etWidthCm, 100.0);
+        double rawH = parseDouble(etHeightCm, 100.0);
+        model.widthCm = LocalizationHelper.toCmFromInput(rawW, model.unitSystem);
+        model.heightCm = LocalizationHelper.toCmFromInput(rawH, model.unitSystem);
+
         model.isOuterMeasure = cbOuterMeasure.isChecked();
         model.frameMitreCut = cbMitreCut.isChecked();
         model.frameEdgeOn = cbFrameEdgeOn.isChecked();
@@ -326,14 +420,20 @@ public class MainActivity extends AppCompatActivity {
         model.showCenterHubCircle = cbShowCenterHub.isChecked();
 
         model.frameGauge = etFrameGauge.getText().toString().trim();
-        model.frameStockLenM = Math.max(1.0, parseDouble(etFrameStockLen, 6.0));
-        model.frameStockPrice = Math.max(0.0, parseDouble(etFrameStockPrice, 380.0));
+        double rawStockLen = Math.max(0.5, parseDouble(etFrameStockLen, 6.0));
+        if (model.unitSystem == ProjectModel.UnitSystem.IMPERIAL) {
+            model.frameStockLenM = (rawStockLen * 30.48) / 100.0;
+        } else {
+            model.frameStockLenM = rawStockLen;
+        }
 
+        model.frameStockPrice = Math.max(0.0, parseDouble(etFrameStockPrice, 380.0));
         model.infillStockLenM = model.frameStockLenM;
         model.infillStockPrice = Math.max(0.0, parseDouble(etInfillPrice, 240.0));
-        model.centerHubDiameterCm = Math.max(0.0, parseDouble(etHubDiameter, 0.0));
+
+        model.centerHubDiameterCm = Math.max(0.0, LocalizationHelper.toCmFromInput(parseDouble(etHubDiameter, 0.0), model.unitSystem));
         model.kerfMm = Math.max(0.0, parseDouble(etKerfMm, 2.5));
-        model.minUsableScrapCm = Math.max(0.0, parseDouble(etMinScrapCm, 25.0));
+        model.minUsableScrapCm = Math.max(0.0, LocalizationHelper.toCmFromInput(parseDouble(etMinScrapCm, 25.0), model.unitSystem));
         model.laborCost = Math.max(0.0, parseDouble(etLaborCost, 0.0));
         model.consumablesCost = Math.max(0.0, parseDouble(etConsumables, 0.0));
         model.paintCost = Math.max(0.0, parseDouble(etPaintCost, 0.0));
@@ -346,11 +446,15 @@ public class MainActivity extends AppCompatActivity {
         StringBuilder sb = new StringBuilder();
         sb.append("=== LISTA DE CORTES ===\n");
         for (ProjectModel.CutPiece cp : model.cutList) {
-            sb.append(String.format(Locale.US, "• %dx %s | %.2f cm\n  %s\n",
-                    cp.quantity, cp.profileName, cp.lengthCm, cp.cutAngles));
+            sb.append(String.format(Locale.US, "• %dx %s | %s\n  %s\n",
+                    cp.quantity, cp.profileName,
+                    LocalizationHelper.formatLength(cp.lengthCm, model.unitSystem),
+                    cp.cutAngles));
         }
 
-        sb.append("\n=== OPTIMIZACIÓN DE TRAMOS (").append(model.frameStockLenM).append(" m) ===\n");
+        sb.append("\n=== OPTIMIZACIÓN DE TRAMOS (")
+                .append(LocalizationHelper.formatStockLength(model.frameStockLenM, model.unitSystem))
+                .append(") ===\n");
         appendStockText(sb, model.frameStockResult);
         if (model.infillStockResult != null) {
             sb.append("\n");
@@ -358,21 +462,21 @@ public class MainActivity extends AppCompatActivity {
         }
 
         sb.append("\n=== RESUMEN DE COSTOS ===\n");
-        sb.append(String.format(Locale.US, "• Tramos de material: $%.2f MXN\n", model.totalPurchaseCost));
-        sb.append(String.format(Locale.US, "• Mano de obra:     $%.2f MXN\n", model.laborCost));
-        sb.append(String.format(Locale.US, "• Consumibles:      $%.2f MXN\n", model.consumablesCost));
-        sb.append(String.format(Locale.US, "• Pintura:          $%.2f MXN\n", model.paintCost));
-        sb.append(String.format(Locale.US, "• TOTAL GENERAL:    $%.2f MXN\n", model.totalProjectQuote));
+        sb.append("• Tramos de material: ").append(LocalizationHelper.formatMoney(model.totalPurchaseCost, model)).append("\n");
+        sb.append("• Mano de obra:     ").append(LocalizationHelper.formatMoney(model.laborCost, model)).append("\n");
+        sb.append("• Consumibles:      ").append(LocalizationHelper.formatMoney(model.consumablesCost, model)).append("\n");
+        sb.append("• Pintura:          ").append(LocalizationHelper.formatMoney(model.paintCost, model)).append("\n");
+        sb.append("• TOTAL GENERAL:    ").append(LocalizationHelper.formatMoney(model.totalProjectQuote, model)).append("\n");
 
         tvResultsReport.setText(sb.toString());
     }
 
     private void appendStockText(StringBuilder sb, ProjectModel.StockResult sr) {
         sb.append(sr.roleTitle).append(" - ").append(sr.profileDesc).append("\n");
-        sb.append(String.format(Locale.US, "  Tramos a comprar: %d ($%.2f MXN)\n",
-                sr.stockBarsNeeded, sr.purchaseCost));
-        sb.append(String.format(Locale.US, "  Sobrante útil: %.1f cm | Merma: %.1f cm\n",
-                sr.usableScrapCm, sr.wasteScrapCm));
+        sb.append(String.format(Locale.US, "  Tramos a comprar: %d (%s)\n",
+                sr.stockBarsNeeded, LocalizationHelper.formatMoney(sr.purchaseCost, model)));
+        sb.append("  Sobrante útil: ").append(LocalizationHelper.formatShortLength(sr.usableScrapCm, model.unitSystem))
+                .append(" | Merma: ").append(LocalizationHelper.formatShortLength(sr.wasteScrapCm, model.unitSystem)).append("\n");
         for (String layout : sr.barLayouts) {
             sb.append("  ").append(layout).append("\n");
         }

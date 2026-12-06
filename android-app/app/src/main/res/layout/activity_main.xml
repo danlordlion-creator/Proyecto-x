@@ -12,6 +12,7 @@
         android:padding="12dp">
 
         <TextView
+            android:id="@+id/tvAppTitle"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="PROYECTO X — HERRERÍA Y CORTES 3D"
@@ -19,18 +20,42 @@
             android:textSize="18sp"
             android:textStyle="bold" />
 
-        <TextView
+        <!-- Idioma, Sistema (Métrico/Imperial) y Divisa -->
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Gira en 3D o dibuja croquis con Pincel • Auto-ajuste a marco, ángulos y tramos de 6m"
-            android:textColor="#94A3B8"
-            android:textSize="12sp"
-            android:layout_marginBottom="8dp" />
+            android:orientation="horizontal"
+            android:layout_marginTop="6dp">
+
+            <Spinner
+                android:id="@+id/spLanguage"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_weight="1.3"
+                android:background="#1E293B" />
+
+            <Spinner
+                android:id="@+id/spUnitSystem"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_weight="1.1"
+                android:layout_marginStart="6dp"
+                android:background="#1E293B" />
+
+            <Spinner
+                android:id="@+id/spCurrency"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_weight="0.9"
+                android:layout_marginStart="6dp"
+                android:background="#1E293B" />
+        </LinearLayout>
 
         <com.proyectox.herreria.Workshop3DView
             android:id="@+id/workshop3DView"
             android:layout_width="match_parent"
-            android:layout_height="260dp" />
+            android:layout_height="260dp"
+            android:layout_marginTop="8dp" />
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -68,7 +93,6 @@
                 android:textSize="12sp" />
         </LinearLayout>
 
-        <!-- Pincel y control de inclinación -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -113,7 +137,6 @@
                 android:textSize="12sp" />
         </LinearLayout>
 
-        <!-- Enderezar / Inclinar más trazos -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -201,7 +224,7 @@
                 android:layout_height="44dp"
                 android:layout_weight="1"
                 android:background="#1E293B"
-                android:hint="Ancho / Diám. (cm)"
+                android:hint="Ancho / Diám."
                 android:inputType="numberDecimal"
                 android:padding="8dp"
                 android:text="100"
@@ -215,7 +238,7 @@
                 android:layout_weight="1"
                 android:layout_marginStart="6dp"
                 android:background="#1E293B"
-                android:hint="Alto (cm)"
+                android:hint="Alto"
                 android:inputType="numberDecimal"
                 android:padding="8dp"
                 android:text="100"
@@ -251,7 +274,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="2. PERFIL DE MARCO, CALIBRE Y TRAMO (6m)"
+            android:text="2. PERFIL DE MARCO, CALIBRE Y TRAMO"
             android:textColor="#F59E0B"
             android:textStyle="bold"
             android:textSize="14sp"
@@ -288,7 +311,7 @@
                 android:layout_weight="1"
                 android:layout_marginStart="6dp"
                 android:background="#1E293B"
-                android:hint="Tramo (m)"
+                android:hint="Tramo"
                 android:inputType="numberDecimal"
                 android:padding="8dp"
                 android:text="6.0"
@@ -301,7 +324,7 @@
                 android:layout_weight="1"
                 android:layout_marginStart="6dp"
                 android:background="#1E293B"
-                android:hint="Precio ($)"
+                android:hint="Precio"
                 android:inputType="numberDecimal"
                 android:padding="8dp"
                 android:text="380"
@@ -349,7 +372,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Barrotes / Rayos:"
+                android:text="Sentido 1:"
                 android:textColor="#E2E8F0"
                 android:textSize="13sp" />
 
@@ -383,7 +406,7 @@
                 android:layout_weight="1"
                 android:layout_marginStart="8dp"
                 android:background="#1E293B"
-                android:hint="Precio tramo ($)"
+                android:hint="Precio tramo"
                 android:inputType="numberDecimal"
                 android:padding="8dp"
                 android:text="240"
@@ -402,7 +425,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1.5"
-                android:text="2do sentido / cuadrícula"
+                android:text="Sentido 2 / cuadrícula"
                 android:textColor="#E2E8F0"
                 android:textSize="13sp" />
 
@@ -450,7 +473,7 @@
                 android:layout_height="44dp"
                 android:layout_weight="1"
                 android:background="#1E293B"
-                android:hint="Centro Ø (cm)"
+                android:hint="Núcleo Ø"
                 android:inputType="numberDecimal"
                 android:padding="8dp"
                 android:text="0"
@@ -504,7 +527,7 @@
                 android:layout_height="44dp"
                 android:layout_weight="1"
                 android:background="#1E293B"
-                android:hint="Mano obra ($)"
+                android:hint="Mano obra"
                 android:inputType="numberDecimal"
                 android:padding="8dp"
                 android:text="0"
@@ -517,7 +540,7 @@
                 android:layout_weight="1"
                 android:layout_marginStart="6dp"
                 android:background="#1E293B"
-                android:hint="Consumibles ($)"
+                android:hint="Consumibles"
                 android:inputType="numberDecimal"
                 android:padding="8dp"
                 android:text="0"
@@ -530,7 +553,7 @@
                 android:layout_weight="1"
                 android:layout_marginStart="6dp"
                 android:background="#1E293B"
-                android:hint="Pintura ($)"
+                android:hint="Pintura"
                 android:inputType="numberDecimal"
                 android:padding="8dp"
                 android:text="0"

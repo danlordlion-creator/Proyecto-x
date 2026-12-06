@@ -33,10 +33,18 @@ public class ProjectModel {
         }
     }
 
+    public enum UnitSystem {
+        METRIC("Métrico (cm / m)"),
+        IMPERIAL("Imperial (in / ft)");
+
+        public final String label;
+        UnitSystem(String label) {
+            this.label = label;
+        }
+    }
+
     public static class CustomStroke {
         public final List<double[]> pointsCm = new ArrayList<>(); // {xCm, yCm}
-        public double angleOffsetDeg = 0.0; // Ajuste fino de inclinación de este trazo
-        public int repeatCount = 1; // Repetición uniforme de este patrón
     }
 
     public static class CutPiece {
@@ -74,6 +82,12 @@ public class ProjectModel {
         public List<String> barLayouts = new ArrayList<>();
     }
 
+    // Idioma, sistema y divisa
+    public int languageIndex = 0; // 0 = Español
+    public UnitSystem unitSystem = UnitSystem.METRIC;
+    public String currencyCode = "MXN";
+    public String currencySymbol = "$";
+
     public String projectName = "Protector Herrería";
     public String workshopName = "Taller de Herrería";
     public ShapeType shape = ShapeType.RECTANGLE;
@@ -106,11 +120,11 @@ public class ProjectModel {
     public double infillStockLenM = 6.0;
     public double infillStockPrice = 240.0;
 
-    // Trazos dibujados por el usuario + inclinación extra global
+    // Trazos dibujados con pincel + inclinación extra
     public final List<CustomStroke> customStrokes = new ArrayList<>();
     public double brushTiltAdjustDeg = 0.0;
 
-    // Taller y costos ingresados por el usuario
+    // Costos y taller
     public double kerfMm = 2.5;
     public double minUsableScrapCm = 25.0;
     public double consumablesCost = 0.0;
