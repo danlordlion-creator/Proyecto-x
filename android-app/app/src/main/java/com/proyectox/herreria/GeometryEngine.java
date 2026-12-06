@@ -107,8 +107,7 @@ public class GeometryEngine {
             double[] p1 = stroke.pointsCm.get(stroke.pointsCm.size() - 1);
             double dx = p1[0] - p0[0];
             double dy = p1[1] - p0[1];
-            double rawLen = Math.hypot(dx, dy);
-            if (rawLen < 0.5) continue;
+            if (Math.hypot(dx, dy) < 0.5) continue;
 
             double sMidX = clamp((p0[0] + p1[0]) / 2.0, -hw + 0.1, hw - 0.1);
             double sMidY = clamp((p0[1] + p1[1]) / 2.0, -hh + 0.1, hh - 0.1);
@@ -146,43 +145,25 @@ public class GeometryEngine {
                     "Ext. A: %.1f° tubo (%.1f° tronz.) | Ext. B: %.1f° tubo (%.1f° tronz.) [%s #%d]",
                     degAxis, sawDeg, degAxis, sawDeg, modeLabel, idx + 1);
 
-            double rayLen = Math.hypot(bW, bH) * 2.0;
+            double maxRay = Math.hypot(inW, inH) * 2.0;
             List<ProjectModel.CutPiece> strokeGenerated = new ArrayList<>();
 
             for (int c = 1; c <= copies; c++) {
                 if (stroke.skippedIndices.contains(c)) continue;
 
                 double offset = (copies == 1) ? 0.0 : (-spanAlongNormal / 2.0 + c * step);
-                double anchorX = bCx + nx * offset;
-                double anchorY = bCy + ny * offset;
+                double anchorX = clamp(bCx + nx * offset, bLeft + 0.1, bRight - 0.1);
+                double anchorY = clamp(bCy + ny * offset, bBottom + 0.1, bTop - 0.1);
 
-                double[] seg = clipSegmentToBox(
-                        anchorX - ux * rayLen, anchorY - uy * rayLen,
-                        anchorX + ux * rayLen, anchorY + uy * rayLen,
-                        bLeft, bRight, bBottom, bTop
+                double[] seg = traceWithinCompartment(
+                        anchorX, anchorY, ux, uy, maxRay,
+                        -hw, hw, -hh, hh, dividers, halfBar
                 );
 
-                if (seg == null) {
-                    double cpx = clamp(anchorX, bLeft, bRight);
-                    double cpy = clamp(anchorY, bBottom, bTop);
-                    seg = clipSegmentToBox(
-                            cpx - ux * rayLen, cpy - uy * rayLen,
-                            cpx + ux * rayLen, cpy + uy * rayLen,
-                            bLeft, bRight, bBottom, bTop
-                    );
-                }
-
                 if (seg != null) {
-                    double[] trimmed = trimSegmentAgainstDividers(
-                            seg[0], seg[1], seg[2], seg[3], sMidX, sMidY, dividers, halfBar
-                    );
-                    double sx = clamp(trimmed[0], bLeft, bRight);
-                    double sy = clamp(trimmed[1], bBottom, bTop);
-                    double ex = clamp(trimmed[2], bLeft, bRight);
-                    double ey = clamp(trimmed[3], bBottom, bTop);
-                    double len = Math.hypot(ex - sx, ey - sy);
+                    double len = Math.hypot(seg[2] - seg[0], seg[3] - seg[1]);
                     if (len >= 0.5) {
-                        ProjectModel.CutPiece created = addPiece(m, idx, c, len, desc, sx, sy, ex, ey);
+                        ProjectModel.CutPiece created = addPiece(m, idx, c, len, desc, seg[0], seg[1], seg[2], seg[3]);
                         strokeGenerated.add(created);
                         totalPiecesAdded++;
                     }
@@ -209,55 +190,48 @@ public class GeometryEngine {
         }
     }
 
-    private static double[] trimSegmentAgainstDividers(double x1, double y1, double x2, double y2,
-                                                         double midX, double midY,
-                                                         List<ProjectModel.CutPiece> dividers,
-                                                         double halfBar) {
-        double dx = x2 - x1;
-        double dy = y2 - y1;
-        double len = Math.hypot(dx, dy);
-        if (len < 1.0) return new double[]{x1, y1, x2, y2};
+    private static double[] traceWithinCompartment(double ax, double ay, double ux, double uy,
+                                                   double maxRay, double left, double right,
+                                                   double bottom, double top,
+                                                   List<ProjectModel.CutPiece> dividers,
+                                                   double halfBar) {
+        double negDist = marchUntilObstacle(ax, ay, -ux, -uy, maxRay, left, right, bottom, top, dividers, halfBar);
+        double posDist = marchUntilObstacle(ax, ay, ux, uy, maxRay, left, right, bottom, top, dividers, halfBar);
 
-        double ux = dx / len;
-        double uy = dy / len;
+        double x1 = ax - ux * negDist;
+        double y1 = ay - uy * negDist;
+        double x2 = ax + ux * posDist;
+        double y2 = ay + uy * posDist;
+        return new double[]{x1, y1, x2, y2};
+    }
 
-        // Proyección del punto medio del trazo sobre el segmento
-        double tMid = ((midX - x1) * ux + (midY - y1) * uy);
-        tMid = Math.max(0.0, Math.min(len, tMid));
+    private static double marchUntilObstacle(double ax, double ay, double dx, double dy,
+                                             double maxDist, double left, double right,
+                                             double bottom, double top,
+                                             List<ProjectModel.CutPiece> dividers,
+                                             double halfBar) {
+        double stepSize = 0.5;
+        double prevDist = 0.0;
+        for (double d = stepSize; d <= maxDist; d += stepSize) {
+            double px = ax + dx * d;
+            double py = ay + dy * d;
 
-        double tMin = 0.0;
-        double tMax = len;
+            if (px <= left || px >= right || py <= bottom || py >= top) {
+                return prevDist;
+            }
 
-        for (ProjectModel.CutPiece b : dividers) {
-            double bxMin = Math.min(b.x1, b.x2) - halfBar;
-            double bxMax = Math.max(b.x1, b.x2) + halfBar;
-            double byMin = Math.min(b.y1, b.y2) - halfBar;
-            double byMax = Math.max(b.y1, b.y2) + halfBar;
-
-            // Muestreo a lo largo del segmento para detectar si entra a otro poste/barra
-            int steps = Math.max(20, (int) Math.ceil(len / 1.0));
-            for (int i = 0; i <= steps; i++) {
-                double t = (len * i) / steps;
-                double px = x1 + ux * t;
-                double py = y1 + uy * t;
+            for (ProjectModel.CutPiece b : dividers) {
+                double bxMin = Math.min(b.x1, b.x2) - halfBar;
+                double bxMax = Math.max(b.x1, b.x2) + halfBar;
+                double byMin = Math.min(b.y1, b.y2) - halfBar;
+                double byMax = Math.max(b.y1, b.y2) + halfBar;
                 if (px >= bxMin && px <= bxMax && py >= byMin && py <= byMax) {
-                    if (t < tMid) {
-                        tMin = Math.max(tMin, t);
-                    } else if (t > tMid) {
-                        tMax = Math.min(tMax, t);
-                    }
+                    return prevDist;
                 }
             }
+            prevDist = d;
         }
-
-        if (tMax - tMin < 0.5) {
-            return new double[]{x1, y1, x2, y2};
-        }
-
-        return new double[]{
-                x1 + ux * tMin, y1 + uy * tMin,
-                x1 + ux * tMax, y1 + uy * tMax
-        };
+        return maxDist;
     }
 
     private static double clamp(double v, double min, double max) {
