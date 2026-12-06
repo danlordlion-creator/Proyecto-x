@@ -88,11 +88,6 @@ public class GeometryEngine {
         m.totalProjectQuote = m.totalPurchaseCost + m.totalExtrasCost;
     }
 
-    /**
-     * Determina el sub-marco (celda delimitada por el marco y postes existentes) donde se dibuja
-     * el trazo, centra y distribuye de forma uniforme las copias, aplica el ángulo y recorta
-     * cada pieza hasta tocar las fronteras del sub-marco.
-     */
     private static void appendBrushStrokesInSubFrame(ProjectModel m, double inW, double inH) {
         if (m.customStrokes.isEmpty()) return;
         double hw = inW / 2.0;
@@ -117,7 +112,6 @@ public class GeometryEngine {
             double midX = (p0[0] + p1[0]) / 2.0;
             double midY = (p0[1] + p1[1]) / 2.0;
 
-            // Calcular límites del compartimento (sub-marco) alrededor del punto medio del trazo
             double[] cell = computeSubFrameBounds(midX, midY, hw, hh, existingBars, halfBar);
             double cLeft = cell[0], cRight = cell[1], cBottom = cell[2], cTop = cell[3];
             double cellW = Math.max(2.0, cRight - cLeft);
@@ -127,12 +121,13 @@ public class GeometryEngine {
 
             double drawnDeg = Math.toDegrees(Math.atan2(dy, dx));
             double snappedDeg = snapToNearest45(drawnDeg);
+            boolean isStraight = (Math.abs(snappedDeg % 90.0) < 1.0);
+
             double finalDeg = snappedDeg + stroke.angleOffsetDeg + m.brushTiltAdjustDeg;
             double rad = Math.toRadians(finalDeg);
 
             double ux = Math.cos(rad);
             double uy = Math.sin(rad);
-            // Vector perpendicular (normal) para distribuir copias en espacios iguales
             double nx = -uy;
             double ny = ux;
 
@@ -143,7 +138,7 @@ public class GeometryEngine {
 
             double degAxis = Math.abs(finalDeg) % 90.0;
             double sawDeg = Math.abs(90.0 - degAxis);
-            String modeLabel = (Math.abs(snappedDeg % 90.0) < 1.0) ? "Recta" : "Diagonal";
+            String modeLabel = isStraight ? "Recta" : "Diagonal";
             String desc = String.format(Locale.US,
                     "Ext. A: %.1f° tubo (%.1f° tronz.) | Ext. B: %.1f° tubo (%.1f° tronz.) [%s #%d]",
                     degAxis, sawDeg, degAxis, sawDeg, modeLabel, idx + 1);
@@ -164,9 +159,15 @@ public class GeometryEngine {
                 );
                 if (clipped == null) continue;
 
-                double len = Math.hypot(clipped[2] - clipped[0], clipped[3] - clipped[1]);
+                // Asegurar que ambos extremos queden estrictamente dentro del sub-marco
+                double sx = clamp(clipped[0], cLeft, cRight);
+                double sy = clamp(clipped[1], cBottom, cTop);
+                double ex = clamp(clipped[2], cLeft, cRight);
+                double ey = clamp(clipped[3], cBottom, cTop);
+
+                double len = Math.hypot(ex - sx, ey - sy);
                 if (len >= 1.5) {
-                    addPiece(m, idx, c, len, desc, clipped[0], clipped[1], clipped[2], clipped[3]);
+                    addPiece(m, idx, c, len, desc, sx, sy, ex, ey);
                     totalPiecesAdded++;
                 }
             }
@@ -185,10 +186,10 @@ public class GeometryEngine {
         }
     }
 
-    /**
-     * Encuentra la celda rectangular {left, right, bottom, top} delimitada por el marco
-     * y las barras interiores existentes donde cae (mx, my).
-     */
+    private static double clamp(double v, double min, double max) {
+        return Math.max(min, Math.min(max, v));
+    }
+
     private static double[] computeSubFrameBounds(double mx, double my, double hw, double hh,
                                                   List<ProjectModel.CutPiece> bars, double halfBar) {
         double left = -hw;
@@ -202,7 +203,6 @@ public class GeometryEngine {
             double byMin = Math.min(b.y1, b.y2);
             double byMax = Math.max(b.y1, b.y2);
 
-            // Barra vertical
             if (Math.abs(b.x2 - b.x1) < 1.0 && (byMax - byMin) > 5.0) {
                 double bx = (b.x1 + b.x2) / 2.0;
                 if (my >= byMin - halfBar && my <= byMax + halfBar) {
@@ -210,7 +210,6 @@ public class GeometryEngine {
                     if (bx > mx && bx - halfBar < right) right = bx - halfBar;
                 }
             }
-            // Barra horizontal
             if (Math.abs(b.y2 - b.y1) < 1.0 && (bxMax - bxMin) > 5.0) {
                 double by = (b.y1 + b.y2) / 2.0;
                 if (mx >= bxMin - halfBar && mx <= bxMax + halfBar) {
