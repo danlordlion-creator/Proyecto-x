@@ -105,19 +105,17 @@ public class GeometryEngine {
 
             double[] p0 = stroke.pointsCm.get(0);
             double[] p1 = stroke.pointsCm.get(stroke.pointsCm.size() - 1);
-            double dx = p1[0] - p0[0];
-            double dy = p1[1] - p0[1];
+            double sx0 = clamp(p0[0], -hw + 0.1, hw - 0.1);
+            double sy0 = clamp(p0[1], -hh + 0.1, hh - 0.1);
+            double sx1 = clamp(p1[0], -hw + 0.1, hw - 0.1);
+            double sy1 = clamp(p1[1], -hh + 0.1, hh - 0.1);
+
+            double dx = sx1 - sx0;
+            double dy = sy1 - sy0;
             if (Math.hypot(dx, dy) < 0.5) continue;
 
-            double sMidX = clamp((p0[0] + p1[0]) / 2.0, -hw + 0.1, hw - 0.1);
-            double sMidY = clamp((p0[1] + p1[1]) / 2.0, -hh + 0.1, hh - 0.1);
-
-            double[] bounds = computeSubFrameBounds(sMidX, sMidY, hw, hh, dividers, halfBar);
-            double bLeft = bounds[0], bRight = bounds[1], bBottom = bounds[2], bTop = bounds[3];
-            double bW = Math.max(2.0, bRight - bLeft);
-            double bH = Math.max(2.0, bTop - bBottom);
-            double bCx = (bLeft + bRight) / 2.0;
-            double bCy = (bBottom + bTop) / 2.0;
+            double sMidX = clamp((sx0 + sx1) / 2.0, -hw + 0.1, hw - 0.1);
+            double sMidY = clamp((sy0 + sy1) / 2.0, -hh + 0.1, hh - 0.1);
 
             double drawnDeg = Math.toDegrees(Math.atan2(dy, dx));
             double snappedDeg = snapToNearest45(drawnDeg);
@@ -131,12 +129,18 @@ public class GeometryEngine {
             double nx = -uy;
             double ny = ux;
 
-            int copies = Math.max(1, stroke.copies);
-            double spanAlongNormal = Math.abs(nx) * bW + Math.abs(ny) * bH;
-            double step = spanAlongNormal / (copies + 1.0);
+            double maxRay = Math.hypot(inW, inH) * 2.0;
 
-            double effectiveClearSpan = isStraight ? spanAlongNormal : Math.min(bW, bH) * Math.sqrt(2.0);
-            lastGap = Math.max(0.0, (effectiveClearSpan - copies * barW) / (copies + 1.0));
+            // Medir el claro real en el sentido normal pasando por el punto donde trazaste
+            double negNorm = marchUntilObstacle(sMidX, sMidY, -nx, -ny, maxRay, -hw, hw, -hh, hh, dividers, halfBar);
+            double posNorm = marchUntilObstacle(sMidX, sMidY, nx, ny, maxRay, -hw, hw, -hh, hh, dividers, halfBar);
+            double normStart = -negNorm;
+            double normEnd = posNorm;
+            double normSpan = Math.max(2.0, normEnd - normStart);
+            double normCenter = (normStart + normEnd) / 2.0;
+
+            int copies = Math.max(1, stroke.copies);
+            double step = normSpan / (copies + 1.0);
 
             double degAxis = Math.abs(finalDeg) % 90.0;
             double sawDeg = Math.abs(90.0 - degAxis);
@@ -145,15 +149,21 @@ public class GeometryEngine {
                     "Ext. A: %.1f° tubo (%.1f° tronz.) | Ext. B: %.1f° tubo (%.1f° tronz.) [%s #%d]",
                     degAxis, sawDeg, degAxis, sawDeg, modeLabel, idx + 1);
 
-            double maxRay = Math.hypot(inW, inH) * 2.0;
             List<ProjectModel.CutPiece> strokeGenerated = new ArrayList<>();
+            double totalClearAccum = 0.0;
+            int validSpans = 0;
 
             for (int c = 1; c <= copies; c++) {
                 if (stroke.skippedIndices.contains(c)) continue;
 
-                double offset = (copies == 1) ? 0.0 : (-spanAlongNormal / 2.0 + c * step);
-                double anchorX = clamp(bCx + nx * offset, bLeft + 0.1, bRight - 0.1);
-                double anchorY = clamp(bCy + ny * offset, bBottom + 0.1, bTop - 0.1);
+                double normPos = (copies == 1) ? normCenter : (normStart + c * step);
+                double anchorX = clamp(sMidX + nx * (normPos - 0.0), -hw + 0.1, hw - 0.1);
+                double anchorY = clamp(sMidY + ny * (normPos - 0.0), -hh + 0.1, hh - 0.1);
+
+                // Alinear el ancla sobre la normal del punto medio del trazo
+                double shiftFromMid = normPos;
+                anchorX = clamp(sMidX + nx * shiftFromMid, -hw + 0.1, hw - 0.1);
+                anchorY = clamp(sMidY + ny * shiftFromMid, -hh + 0.1, hh - 0.1);
 
                 double[] seg = traceWithinCompartment(
                         anchorX, anchorY, ux, uy, maxRay,
@@ -168,6 +178,12 @@ public class GeometryEngine {
                         totalPiecesAdded++;
                     }
                 }
+            }
+
+            double effectiveClearSpan = isStraight ? normSpan : Math.min(inW, inH) * Math.sqrt(2.0);
+            lastGap = Math.max(0.0, (effectiveClearSpan - copies * barW) / (copies + 1.0));
+            if (validSpans > 0) {
+                lastGap = Math.max(0.0, totalClearAccum / validSpans);
             }
 
             for (ProjectModel.CutPiece g : strokeGenerated) {
@@ -236,46 +252,6 @@ public class GeometryEngine {
 
     private static double clamp(double v, double min, double max) {
         return Math.max(min, Math.min(max, v));
-    }
-
-    private static double[] computeSubFrameBounds(double mx, double my, double hw, double hh,
-                                                  List<ProjectModel.CutPiece> bars, double halfBar) {
-        double left = -hw;
-        double right = hw;
-        double bottom = -hh;
-        double top = hh;
-
-        for (ProjectModel.CutPiece b : bars) {
-            double bxMin = Math.min(b.x1, b.x2);
-            double bxMax = Math.max(b.x1, b.x2);
-            double byMin = Math.min(b.y1, b.y2);
-            double byMax = Math.max(b.y1, b.y2);
-
-            if (Math.abs(b.x2 - b.x1) < 1.5 && (byMax - byMin) > 4.0) {
-                double bx = (b.x1 + b.x2) / 2.0;
-                if (my >= byMin - halfBar * 2.0 && my <= byMax + halfBar * 2.0) {
-                    if (bx <= mx && bx + halfBar > left) left = bx + halfBar;
-                    if (bx > mx && bx - halfBar < right) right = bx - halfBar;
-                }
-            }
-            if (Math.abs(b.y2 - b.y1) < 1.5 && (bxMax - bxMin) > 4.0) {
-                double by = (b.y1 + b.y2) / 2.0;
-                if (mx >= bxMin - halfBar * 2.0 && mx <= bxMax + halfBar * 2.0) {
-                    if (by <= my && by + halfBar > bottom) bottom = by + halfBar;
-                    if (by > my && by - halfBar < top) top = by - halfBar;
-                }
-            }
-        }
-
-        if (right - left < 2.0) {
-            left = -hw;
-            right = hw;
-        }
-        if (top - bottom < 2.0) {
-            bottom = -hh;
-            top = hh;
-        }
-        return new double[]{left, right, bottom, top};
     }
 
     private static double snapToNearest45(double deg) {
