@@ -207,10 +207,19 @@ public class GeometryEngine {
                 double maxByClear = Math.floor((effectiveClearSpan - minClearCm) / (barW + minClearCm));
                 allowedCopies = Math.max(1, Math.min(copies, (int) maxByClear));
             }
-            double availSpan = Math.max(0.0, effectiveClearSpan - barW);
-            double activeStep = (allowedCopies > 1) ? (availSpan / (allowedCopies - 1.0)) : 0.0;
+            double projMinX = (nx >= 0) ? bLeft : bRight;
+            double projMaxX = (nx >= 0) ? bRight : bLeft;
+            double projMinY = (ny >= 0) ? bBottom : bTop;
+            double projMaxY = (ny >= 0) ? bTop : bBottom;
+            double minProj = nx * projMinX + ny * projMinY;
+            double maxProj = nx * projMaxX + ny * projMaxY;
+            double boxNormalSpan = Math.max(1.0, maxProj - minProj);
+            double centerProj = (minProj + maxProj) / 2.0;
+            double usableSpan = Math.max(1.0, Math.min(spanAlongNormal, boxNormalSpan - barW));
+            double activeStep = usableSpan / (allowedCopies + 1.0);
             if (allowedCopies > 1) {
-                lastGap = Math.max(minClearCm, (effectiveClearSpan - allowedCopies * barW) / (allowedCopies - 1.0));
+                double rawGap = (effectiveClearSpan - allowedCopies * barW) / (allowedCopies + 1.0);
+                lastGap = Math.max(minClearCm, rawGap);
             } else {
                 lastGap = Math.max(0.0, effectiveClearSpan - barW);
             }
@@ -218,11 +227,13 @@ public class GeometryEngine {
                 if (stroke.skippedIndices.contains(c)) continue;
 
                 double centeredIdx = (c - (allowedCopies + 1.0) / 2.0);
-                double offset = (allowedCopies == 1)
-                        ? 0.0
-                        : (centeredIdx * activeStep);
-                double anchorX = clamp(sMidX + nx * offset, bLeft + 0.05, bRight - 0.05);
-                double anchorY = clamp(sMidY + ny * offset, bBottom + 0.05, bTop - 0.05);
+                double targetProj = (allowedCopies == 1)
+                        ? (nx * sMidX + ny * sMidY)
+                        : (centerProj + centeredIdx * activeStep);
+                double currentProj = nx * bCx + ny * bCy;
+                double deltaProj = targetProj - currentProj;
+                double anchorX = clamp(bCx + nx * deltaProj, bLeft + 0.05, bRight - 0.05);
+                double anchorY = clamp(bCy + ny * deltaProj, bBottom + 0.05, bTop - 0.05);
 
                 double[] seg = clipSegmentToBox(
                         anchorX - ux * rayLen, anchorY - uy * rayLen,
