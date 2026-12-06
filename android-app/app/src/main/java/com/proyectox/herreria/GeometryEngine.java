@@ -233,9 +233,31 @@ public class GeometryEngine {
                             }
                         }
                     }
-                    double len = Math.hypot(ex - sx, ey - sy);
-                    if (len >= 0.5) {
-                        ProjectModel.CutPiece created = addPiece(m, idx, c, len, desc, sx, sy, ex, ey);
+                    double realLen = Math.hypot(ex - sx, ey - sy);
+                    if (realLen >= 0.5) {
+                        double drawSx = sx;
+                        double drawSy = sy;
+                        double drawEx = ex;
+                        double drawEy = ey;
+
+                        // En diagonales pequeñas o tramos horizontales cortos, extender levemente
+                        // los extremos hacia la pared/poste para que empaten limpios sin cambiar la medida real
+                        boolean isShortHorizontalOrDiag = (!isStraight) || (Math.abs(uy) < 0.25 && realLen < Math.min(bW, bH) * 0.85);
+                        if (isShortHorizontalOrDiag) {
+                            double tuck = Math.min(halfBar * 1.15, 1.5);
+                            double candSx = clamp(sx - ux * tuck, -hw, hw);
+                            double candSy = clamp(sy - uy * tuck, -hh, hh);
+                            double candEx = clamp(ex + ux * tuck, -hw, hw);
+                            double candEy = clamp(ey + uy * tuck, -hh, hh);
+                            if (Math.hypot(candEx - candSx, candEy - candSy) >= realLen) {
+                                drawSx = candSx;
+                                drawSy = candSy;
+                                drawEx = candEx;
+                                drawEy = candEy;
+                            }
+                        }
+
+                        ProjectModel.CutPiece created = addPiece(m, idx, c, realLen, desc, drawSx, drawSy, drawEx, drawEy);
                         strokeGenerated.add(created);
                         totalPiecesAdded++;
                     }
