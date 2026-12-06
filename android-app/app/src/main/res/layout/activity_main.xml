@@ -1,0 +1,423 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#0F172A"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="12dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="PROYECTO X — HERRERÍA Y CORTES 3D"
+            android:textColor="#F8FAFC"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Desliza la figura para girar en 3D • Calcula ángulos, tramos de 6m y plano PDF"
+            android:textColor="#94A3B8"
+            android:textSize="12sp"
+            android:layout_marginBottom="8dp" />
+
+        <com.proyectox.herreria.Workshop3DView
+            android:id="@+id/workshop3DView"
+            android:layout_width="match_parent"
+            android:layout_height="250dp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="6dp"
+            android:layout_marginBottom="8dp">
+
+            <Button
+                android:id="@+id/btnView2D"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_weight="1"
+                android:text="2D Frente"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnView3D"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_weight="1"
+                android:layout_marginStart="6dp"
+                android:text="3D Isométrica"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnViewEdge"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_weight="1"
+                android:layout_marginStart="6dp"
+                android:text="Vista Canto"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/tvLiveBanner"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="#1E293B"
+            android:padding="10dp"
+            android:textColor="#38BDF8"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:layout_marginBottom="10dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="1. FIGURA Y MEDIDAS GENERALES"
+            android:textColor="#F59E0B"
+            android:textStyle="bold"
+            android:textSize="14sp" />
+
+        <Spinner
+            android:id="@+id/spShape"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:background="#1E293B"
+            android:layout_marginTop="4dp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="6dp">
+
+            <EditText
+                android:id="@+id/etWidthCm"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:background="#1E293B"
+                android:hint="Ancho / Diám. (cm)"
+                android:inputType="numberDecimal"
+                android:padding="8dp"
+                android:text="100"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#64748B" />
+
+            <EditText
+                android:id="@+id/etHeightCm"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:layout_marginStart="6dp"
+                android:background="#1E293B"
+                android:hint="Alto (cm)"
+                android:inputType="numberDecimal"
+                android:padding="8dp"
+                android:text="100"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#64748B" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="4dp">
+
+            <CheckBox
+                android:id="@+id/cbOuterMeasure"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:checked="true"
+                android:text="Medida Exterior"
+                android:textColor="#E2E8F0" />
+
+            <CheckBox
+                android:id="@+id/cbMitreCut"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:checked="true"
+                android:text="Corte Inglete (45°)"
+                android:textColor="#E2E8F0" />
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="2. PERFIL DE MARCO, CALIBRE Y TRAMO (6m)"
+            android:textColor="#F59E0B"
+            android:textStyle="bold"
+            android:textSize="14sp"
+            android:layout_marginTop="10dp" />
+
+        <Spinner
+            android:id="@+id/spFrameProfile"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:background="#1E293B"
+            android:layout_marginTop="4dp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="6dp">
+
+            <EditText
+                android:id="@+id/etFrameGauge"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:background="#1E293B"
+                android:hint="Calibre (ej. 16)"
+                android:padding="8dp"
+                android:text="Cal. 16"
+                android:textColor="#FFFFFF" />
+
+            <EditText
+                android:id="@+id/etFrameStockLen"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:layout_marginStart="6dp"
+                android:background="#1E293B"
+                android:hint="Tramo (m)"
+                android:inputType="numberDecimal"
+                android:padding="8dp"
+                android:text="6.0"
+                android:textColor="#FFFFFF" />
+
+            <EditText
+                android:id="@+id/etFrameStockPrice"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:layout_marginStart="6dp"
+                android:background="#1E293B"
+                android:hint="Precio ($)"
+                android:inputType="numberDecimal"
+                android:padding="8dp"
+                android:text="380"
+                android:textColor="#FFFFFF" />
+        </LinearLayout>
+
+        <CheckBox
+            android:id="@+id/cbFrameEdgeOn"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:text="Perfil de canto (lado angosto al frente, lado ancho de fondo)"
+            android:textColor="#E2E8F0" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="3. PROTECTORES / PIEZAS DE EN MEDIO"
+            android:textColor="#F59E0B"
+            android:textStyle="bold"
+            android:textSize="14sp"
+            android:layout_marginTop="10dp" />
+
+        <Spinner
+            android:id="@+id/spInfillType"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:background="#1E293B"
+            android:layout_marginTop="4dp" />
+
+        <Spinner
+            android:id="@+id/spInfillProfile"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:background="#1E293B"
+            android:layout_marginTop="6dp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:layout_marginTop="6dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Cantidad barrotes:"
+                android:textColor="#E2E8F0"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/btnMinusBar"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:layout_marginStart="8dp"
+                android:text="-" />
+
+            <TextView
+                android:id="@+id/tvBarCount"
+                android:layout_width="40dp"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:text="4"
+                android:textColor="#FFFFFF"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnPlusBar"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:text="+" />
+
+            <EditText
+                android:id="@+id/etInfillPrice"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:layout_marginStart="8dp"
+                android:background="#1E293B"
+                android:hint="Precio tramo ($)"
+                android:inputType="numberDecimal"
+                android:padding="8dp"
+                android:text="240"
+                android:textColor="#FFFFFF" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="6dp">
+
+            <EditText
+                android:id="@+id/etHubDiameter"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:background="#1E293B"
+                android:hint="Núcleo Pizza Ø (cm)"
+                android:inputType="numberDecimal"
+                android:padding="8dp"
+                android:text="12"
+                android:textColor="#FFFFFF" />
+
+            <EditText
+                android:id="@+id/etKerfMm"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:layout_marginStart="6dp"
+                android:background="#1E293B"
+                android:hint="Disco corte (mm)"
+                android:inputType="numberDecimal"
+                android:padding="8dp"
+                android:text="2.5"
+                android:textColor="#FFFFFF" />
+
+            <EditText
+                android:id="@+id/etMinScrapCm"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:layout_marginStart="6dp"
+                android:background="#1E293B"
+                android:hint="Sobrante útil (cm)"
+                android:inputType="numberDecimal"
+                android:padding="8dp"
+                android:text="25"
+                android:textColor="#FFFFFF" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="6dp">
+
+            <EditText
+                android:id="@+id/etConsumables"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:background="#1E293B"
+                android:hint="Consumibles ($)"
+                android:inputType="numberDecimal"
+                android:padding="8dp"
+                android:text="80"
+                android:textColor="#FFFFFF" />
+
+            <EditText
+                android:id="@+id/etLaborCost"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:layout_marginStart="6dp"
+                android:background="#1E293B"
+                android:hint="Mano de obra ($)"
+                android:inputType="numberDecimal"
+                android:padding="8dp"
+                android:text="450"
+                android:textColor="#FFFFFF" />
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/btnRecalculate"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="10dp"
+            android:backgroundTint="#10B981"
+            android:text="CALCULAR CORTES, TRAMOS DE 6M Y COSTOS"
+            android:textColor="#0F172A"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvResultsReport"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:background="#1E293B"
+            android:padding="12dp"
+            android:textColor="#F1F5F9"
+            android:textSize="13sp"
+            android:typeface="monospace" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="10dp"
+            android:layout_marginBottom="20dp">
+
+            <Button
+                android:id="@+id/btnPdfWorkshop"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:backgroundTint="#3B82F6"
+                android:text="PDF Hoja Taller"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnPdfQuote"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:layout_marginStart="8dp"
+                android:backgroundTint="#F59E0B"
+                android:text="PDF Cotización"
+                android:textColor="#0F172A"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+    </LinearLayout>
+</ScrollView>
