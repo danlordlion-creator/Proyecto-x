@@ -283,29 +283,41 @@ public class Workshop3DView extends View {
                     Color.parseColor("#CBD5E1"), Color.parseColor("#64748B"), Color.parseColor("#1E293B"));
         } else {
             for (ProjectModel.CutPiece seg : model.outerSegments) {
-                addRectangularBarQuads(outerQuads, seg.x1, seg.y1, seg.x2, seg.y2,
-                        frameFace, frameDepth, rx, ry, scale, cx, cy,
+                addExtendedBarQuads(outerQuads, seg.x1, seg.y1, seg.x2, seg.y2,
+                        frameFace, frameDepth, 0.0, rx, ry, scale, cx, cy,
                         Color.parseColor("#CBD5E1"), Color.parseColor("#64748B"), Color.parseColor("#1E293B"));
             }
         }
 
-        List<Quad3D> innerQuads = new ArrayList<>();
-        for (int i = 0; i < model.innerSegments.size(); i++) {
-            ProjectModel.CutPiece seg = model.innerSegments.get(i);
-            addAngledBarQuads(innerQuads, model.innerSegments, i, seg,
-                    barFace, barDepth, rx, ry, scale, cx, cy,
-                    Color.parseColor("#F59E0B"), Color.parseColor("#B45309"), Color.parseColor("#451A03"));
+        // Capa 1 (atrás): barras diagonales / secundarias extendidas para esconder extremos tras postes y marco
+        List<Quad3D> angledQuads = new ArrayList<>();
+        // Capa 2 (adelante de diagonales, detrás de marco): postes verticales / horizontales existentes
+        List<Quad3D> primaryPostQuads = new ArrayList<>();
+
+        for (ProjectModel.CutPiece seg : model.innerSegments) {
+            double dx = seg.x2 - seg.x1;
+            double dy = seg.y2 - seg.y1;
+            double len = Math.hypot(dx, dy);
+            if (len < 0.1) continue;
+            double ux = dx / len;
+            double uy = dy / len;
+            boolean isAngled = (Math.abs(ux) > 0.08 && Math.abs(uy) > 0.08);
+
+            if (isAngled) {
+                double ext = Math.max(frameFace * 1.4, barFace * 1.6);
+                addExtendedBarQuads(angledQuads, seg.x1, seg.y1, seg.x2, seg.y2,
+                        barFace, barDepth * 0.92, ext, rx, ry, scale, cx, cy,
+                        Color.parseColor("#F59E0B"), Color.parseColor("#B45309"), Color.parseColor("#451A03"));
+            } else {
+                addExtendedBarQuads(primaryPostQuads, seg.x1, seg.y1, seg.x2, seg.y2,
+                        barFace, barDepth, barFace * 0.4, rx, ry, scale, cx, cy,
+                        Color.parseColor("#FBBF24"), Color.parseColor("#B45309"), Color.parseColor("#451A03"));
+            }
         }
 
+        drawSortedQuads(canvas, angledQuads);
+        drawSortedQuads(canvas, primaryPostQuads);
         drawSortedQuads(canvas, outerQuads);
-
-        canvas.save();
-        Path innerClipPath = buildInnerFrameClipPath(rx, ry, scale, cx, cy);
-        if (innerClipPath != null) {
-            canvas.clipPath(innerClipPath);
-        }
-        drawSortedQuads(canvas, innerQuads);
-        canvas.restore();
 
         if (model.shape == ProjectModel.ShapeType.RECTANGLE && model.frameMitreCut) {
             double hwIn = model.innerWidthCm / 2.0;
@@ -359,138 +371,6 @@ public class Workshop3DView extends View {
             String spText = "Luz libre: " + LocalizationHelper.formatShortLength(model.clearSpacingCm, model.unitSystem);
             canvas.drawText(spText, 18f, h - 22f, spPaint);
         }
-    }
-
-    private void addAngledBarQuads(List<Quad3D> out,
-                                   List<ProjectModel.CutPiece> allInner,
-                                   int selfIndex,
-                                   ProjectModel.CutPiece seg,
-                                   double faceCm, double depthCm,
-                                   double rx, double ry, float scale, float cx, float cy,
-                                   int frontColor, int sideColor, int edgeColor) {
-        double dx = seg.x2 - seg.x1;
-        double dy = seg.y2 - seg.y1;
-        double len = Math.hypot(dx, dy);
-        if (len < 0.1) return;
-
-        double ux = dx / len;
-        double uy = dy / len;
-        double half = faceCm / 2.0;
-
-        // Si el barrote es diagonal (no puramente horizontal ni vertical),
-        // se recorta limpiamente el extremo que llega a otro poste sin acortar los postes principales.
-        boolean isAngled = (Math.abs(ux) > 0.08 && Math.abs(uy) > 0.08);
-        double ax1 = seg.x1;
-        double ay1 = seg.y1;
-        double ax2 = seg.x2;
-        double ay2 = seg.y2;
-
-        if (isAngled) {
-            for (int j = 0; j < allInner.size(); j++) {
-                if (j == selfIndex) continue;
-                ProjectModel.CutPiece other = allInner.get(j);
-                double odx = other.x2 - other.x1;
-                double ody = other.y2 - other.y1;
-                double olen = Math.hypot(odx, ody);
-                if (olen < 2.0) continue;
-
-                // Solo si el otro es un poste vertical o travesaño horizontal
-                boolean otherVert = Math.abs(odx) < 1.0;
-                boolean otherHoriz = Math.abs(ody) < 1.0;
-                if (!otherVert && !otherHoriz) continue;
-
-                double[] inter = lineLineIntersection(
-                        seg.x1, seg.y1, seg.x2, seg.y2,
-                        other.x1, other.y1, other.x2, other.y2
-                );
-                if (inter == null) continue;
-                double ix = inter[0];
-                double iy = inter[1];
-
-                // Verificar si el punto de cruce cae dentro de la longitud del otro poste
-                double oMinX = Math.min(other.x1, other.x2) - half;
-                double oMaxX = Math.max(other.x1, other.x2) + half;
-                double oMinY = Math.min(other.y1, other.y2) - half;
-                double oMaxY = Math.max(other.y1, other.y2) + half;
-                if (ix < oMinX || ix > oMaxX || iy < oMinY || iy > oMaxY) continue;
-
-                double dStart = Math.hypot(ix - seg.x1, iy - seg.y1);
-                double dEnd = Math.hypot(ix - seg.x2, iy - seg.y2);
-
-                if (dEnd < dStart && dEnd < faceCm * 2.5) {
-                    // Extremo 2 llega al poste: retroceder hasta el filo exterior del poste
-                    if (otherVert && Math.abs(ux) > 1e-4) {
-                        double targetX = ix + (seg.x1 < ix ? -half : half);
-                        double t = (targetX - seg.x1) / (seg.x2 - seg.x1);
-                        ax2 = seg.x1 + t * (seg.x2 - seg.x1);
-                        ay2 = seg.y1 + t * (seg.y2 - seg.y1);
-                    } else if (otherHoriz && Math.abs(uy) > 1e-4) {
-                        double targetY = iy + (seg.y1 < iy ? -half : half);
-                        double t = (targetY - seg.y1) / (seg.y2 - seg.y1);
-                        ax2 = seg.x1 + t * (seg.x2 - seg.x1);
-                        ay2 = seg.y1 + t * (seg.y2 - seg.y1);
-                    }
-                } else if (dStart < dEnd && dStart < faceCm * 2.5) {
-                    // Extremo 1 llega al poste: avanzar hasta el filo exterior del poste
-                    if (otherVert && Math.abs(ux) > 1e-4) {
-                        double targetX = ix + (seg.x2 < ix ? -half : half);
-                        double t = (targetX - seg.x1) / (seg.x2 - seg.x1);
-                        ax1 = seg.x1 + t * (seg.x2 - seg.x1);
-                        ay1 = seg.y1 + t * (seg.y2 - seg.y1);
-                    } else if (otherHoriz && Math.abs(uy) > 1e-4) {
-                        double targetY = iy + (seg.y2 < iy ? -half : half);
-                        double t = (targetY - seg.y1) / (seg.y2 - seg.y1);
-                        ax1 = seg.x1 + t * (seg.x2 - seg.x1);
-                        ay1 = seg.y1 + t * (seg.y2 - seg.y1);
-                    }
-                }
-            }
-        }
-
-        addRectangularBarQuads(out, ax1, ay1, ax2, ay2,
-                faceCm, depthCm, rx, ry, scale, cx, cy, frontColor, sideColor, edgeColor);
-    }
-
-    private double[] lineLineIntersection(double x1, double y1, double x2, double y2,
-                                          double x3, double y3, double x4, double y4) {
-        double denom = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4);
-        if (Math.abs(denom) < 1e-7) return null;
-        double px = ((x1 * y2 - y1 * x2) * (x3 - x4) - (x1 - x2) * (x3 * y4 - y3 * x4)) / denom;
-        double py = ((x1 * y2 - y1 * x2) * (y3 - y4) - (y1 - y2) * (x3 * y4 - y3 * x4)) / denom;
-        return new double[]{px, py};
-    }
-
-    private Path buildInnerFrameClipPath(double rx, double ry, float scale, float cx, float cy) {
-        Path path = new Path();
-        if (model.shape == ProjectModel.ShapeType.RECTANGLE) {
-            double hw = model.innerWidthCm / 2.0;
-            double hh = model.innerHeightCm / 2.0;
-            float[] p0 = project3D(-hw, -hh, 0.0, rx, ry, scale, cx, cy);
-            float[] p1 = project3D(hw, -hh, 0.0, rx, ry, scale, cx, cy);
-            float[] p2 = project3D(hw, hh, 0.0, rx, ry, scale, cx, cy);
-            float[] p3 = project3D(-hw, hh, 0.0, rx, ry, scale, cx, cy);
-            path.moveTo(p0[0], p0[1]);
-            path.lineTo(p1[0], p1[1]);
-            path.lineTo(p2[0], p2[1]);
-            path.lineTo(p3[0], p3[1]);
-            path.close();
-            return path;
-        }
-        int n = model.shape.sides;
-        double spanOut = model.isOuterMeasure
-                ? Math.max(15.0, model.widthCm)
-                : Math.max(15.0, model.widthCm + 2.0 * model.frameFaceCm);
-        double apothemIn = Math.max(2.0, spanOut / 2.0 - model.frameFaceCm);
-        double radiusIn = apothemIn / Math.cos(Math.PI / n);
-        double startAngle = (n == 6) ? 0.0 : (Math.PI / n);
-        for (int i = 0; i < n; i++) {
-            double ang = startAngle + i * (2.0 * Math.PI / n);
-            float[] sp = project3D(radiusIn * Math.cos(ang), radiusIn * Math.sin(ang), 0.0, rx, ry, scale, cx, cy);
-            if (i == 0) path.moveTo(sp[0], sp[1]);
-            else path.lineTo(sp[0], sp[1]);
-        }
-        path.close();
-        return path;
     }
 
     private void drawSortedQuads(Canvas canvas, List<Quad3D> quads) {
@@ -565,11 +445,11 @@ public class Workshop3DView extends View {
         }
     }
 
-    private void addRectangularBarQuads(List<Quad3D> out,
-                                        double x1, double y1, double x2, double y2,
-                                        double faceCm, double depthCm,
-                                        double rx, double ry, float scale, float cx, float cy,
-                                        int frontColor, int sideColor, int edgeColor) {
+    private void addExtendedBarQuads(List<Quad3D> out,
+                                     double x1, double y1, double x2, double y2,
+                                     double faceCm, double depthCm, double extCm,
+                                     double rx, double ry, float scale, float cx, float cy,
+                                     int frontColor, int sideColor, int edgeColor) {
         double dx = x2 - x1;
         double dy = y2 - y1;
         double len = Math.hypot(dx, dy);
@@ -581,11 +461,16 @@ public class Workshop3DView extends View {
         double ny = ux * (faceCm / 2.0);
         double hz = depthCm / 2.0;
 
+        double ax1 = x1 - ux * extCm;
+        double ay1 = y1 - uy * extCm;
+        double ax2 = x2 + ux * extCm;
+        double ay2 = y2 + uy * extCm;
+
         double[][] poly = new double[][]{
-                {x1 + nx, y1 + ny},
-                {x2 + nx, y2 + ny},
-                {x2 - nx, y2 - ny},
-                {x1 - nx, y1 - ny}
+                {ax1 + nx, ay1 + ny},
+                {ax2 + nx, ay2 + ny},
+                {ax2 - nx, ay2 - ny},
+                {ax1 - nx, ay1 - ny}
         };
 
         addPrismFromPoly(out, poly, hz, rx, ry, scale, cx, cy, frontColor, sideColor, edgeColor);
