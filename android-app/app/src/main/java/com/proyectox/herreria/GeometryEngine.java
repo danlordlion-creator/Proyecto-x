@@ -95,7 +95,8 @@ public class GeometryEngine {
         double barW = Math.max(0.5, m.infillFaceCm);
         double halfBar = barW / 2.0;
 
-        List<ProjectModel.CutPiece> dividers = new ArrayList<>(m.innerSegments);
+        // Barras ya existentes antes de procesar los trazos custom: actúan como paredes fijas
+        List<ProjectModel.CutPiece> frozenWalls = new ArrayList<>(m.innerSegments);
         int totalPiecesAdded = 0;
         double lastGap = 0.0;
 
@@ -117,6 +118,18 @@ public class GeometryEngine {
             double sMidX = clamp((sx0 + sx1) / 2.0, -hw + 0.1, hw - 0.1);
             double sMidY = clamp((sy0 + sy1) / 2.0, -hh + 0.1, hh - 0.1);
 
+            // Detectar el mini-marco donde cae el trazo (entre paredes/postes/marco)
+            double[] box = resolveMiniFrame(sx0, sy0, sx1, sy1, sMidX, sMidY, hw, hh, frozenWalls, halfBar);
+            double bLeft = box[0];
+            double bRight = box[1];
+            double bBottom = box[2];
+            double bTop = box[3];
+
+            double bW = Math.max(2.0, bRight - bLeft);
+            double bH = Math.max(2.0, bTop - bBottom);
+            double bCx = (bLeft + bRight) / 2.0;
+            double bCy = (bBottom + bTop) / 2.0;
+
             double drawnDeg = Math.toDegrees(Math.atan2(dy, dx));
             double snappedDeg = snapToNearest45(drawnDeg);
             boolean isStraight = (Math.abs(snappedDeg % 90.0) < 1.0);
@@ -129,18 +142,12 @@ public class GeometryEngine {
             double nx = -uy;
             double ny = ux;
 
-            double maxRay = Math.hypot(inW, inH) * 2.0;
-
-            // Medir el claro real en el sentido normal pasando por el punto donde trazaste
-            double negNorm = marchUntilObstacle(sMidX, sMidY, -nx, -ny, maxRay, -hw, hw, -hh, hh, dividers, halfBar);
-            double posNorm = marchUntilObstacle(sMidX, sMidY, nx, ny, maxRay, -hw, hw, -hh, hh, dividers, halfBar);
-            double normStart = -negNorm;
-            double normEnd = posNorm;
-            double normSpan = Math.max(2.0, normEnd - normStart);
-            double normCenter = (normStart + normEnd) / 2.0;
-
             int copies = Math.max(1, stroke.copies);
-            double step = normSpan / (copies + 1.0);
+            double spanAlongNormal = Math.abs(nx) * bW + Math.abs(ny) * bH;
+            double step = spanAlongNormal / (copies + 1.0);
+
+            double effectiveClearSpan = isStraight ? spanAlongNormal : Math.min(bW, bH) * Math.sqrt(2.0);
+            lastGap = Math.max(0.0, (effectiveClearSpan - copies * barW) / (copies + 1.0));
 
             double degAxis = Math.abs(finalDeg) % 90.0;
             double sawDeg = Math.abs(90.0 - degAxis);
@@ -149,48 +156,49 @@ public class GeometryEngine {
                     "Ext. A: %.1f° tubo (%.1f° tronz.) | Ext. B: %.1f° tubo (%.1f° tronz.) [%s #%d]",
                     degAxis, sawDeg, degAxis, sawDeg, modeLabel, idx + 1);
 
+            double rayLen = Math.hypot(bW, bH) * 2.0;
             List<ProjectModel.CutPiece> strokeGenerated = new ArrayList<>();
-            double totalClearAccum = 0.0;
-            int validSpans = 0;
 
             for (int c = 1; c <= copies; c++) {
                 if (stroke.skippedIndices.contains(c)) continue;
 
-                double normPos = (copies == 1) ? normCenter : (normStart + c * step);
-                double anchorX = clamp(sMidX + nx * (normPos - 0.0), -hw + 0.1, hw - 0.1);
-                double anchorY = clamp(sMidY + ny * (normPos - 0.0), -hh + 0.1, hh - 0.1);
+                double offset = (copies == 1) ? 0.0 : (-spanAlongNormal / 2.0 + c * step);
+                double anchorX = bCx + nx * offset;
+                double anchorY = bCy + ny * offset;
 
-                // Alinear el ancla sobre la normal del punto medio del trazo
-                double shiftFromMid = normPos;
-                anchorX = clamp(sMidX + nx * shiftFromMid, -hw + 0.1, hw - 0.1);
-                anchorY = clamp(sMidY + ny * shiftFromMid, -hh + 0.1, hh - 0.1);
-
-                double[] seg = traceWithinCompartment(
-                        anchorX, anchorY, ux, uy, maxRay,
-                        -hw, hw, -hh, hh, dividers, halfBar
+                // Misma fórmula que el marco exterior, aplicada al mini-marco [bLeft, bRight, bBottom, bTop]
+                double[] seg = clipSegmentToBox(
+                        anchorX - ux * rayLen, anchorY - uy * rayLen,
+                        anchorX + ux * rayLen, anchorY + uy * rayLen,
+                        bLeft, bRight, bBottom, bTop
                 );
 
+                if (seg == null) {
+                    double cpx = clamp(anchorX, bLeft, bRight);
+                    double cpy = clamp(anchorY, bBottom, bTop);
+                    seg = clipSegmentToBox(
+                            cpx - ux * rayLen, cpy - uy * rayLen,
+                            cpx + ux * rayLen, cpy + uy * rayLen,
+                            bLeft, bRight, bBottom, bTop
+                    );
+                }
+
                 if (seg != null) {
-                    double len = Math.hypot(seg[2] - seg[0], seg[3] - seg[1]);
+                    double sx = clamp(seg[0], bLeft, bRight);
+                    double sy = clamp(seg[1], bBottom, bTop);
+                    double ex = clamp(seg[2], bLeft, bRight);
+                    double ey = clamp(seg[3], bBottom, bTop);
+                    double len = Math.hypot(ex - sx, ey - sy);
                     if (len >= 0.5) {
-                        ProjectModel.CutPiece created = addPiece(m, idx, c, len, desc, seg[0], seg[1], seg[2], seg[3]);
+                        ProjectModel.CutPiece created = addPiece(m, idx, c, len, desc, sx, sy, ex, ey);
                         strokeGenerated.add(created);
                         totalPiecesAdded++;
                     }
                 }
             }
 
-            double effectiveClearSpan = isStraight ? normSpan : Math.min(inW, inH) * Math.sqrt(2.0);
-            lastGap = Math.max(0.0, (effectiveClearSpan - copies * barW) / (copies + 1.0));
-            if (validSpans > 0) {
-                lastGap = Math.max(0.0, totalClearAccum / validSpans);
-            }
-
-            for (ProjectModel.CutPiece g : strokeGenerated) {
-                if (Math.abs(g.x2 - g.x1) < 2.0 || Math.abs(g.y2 - g.y1) < 2.0) {
-                    dividers.add(g);
-                }
-            }
+            // Al terminar este grupo, sus piezas pasan a formar parte de las paredes fijas para futuros trazos
+            frozenWalls.addAll(strokeGenerated);
         }
 
         if (totalPiecesAdded > 0) {
@@ -206,48 +214,28 @@ public class GeometryEngine {
         }
     }
 
-    private static double[] traceWithinCompartment(double ax, double ay, double ux, double uy,
-                                                   double maxRay, double left, double right,
-                                                   double bottom, double top,
-                                                   List<ProjectModel.CutPiece> dividers,
-                                                   double halfBar) {
-        double negDist = marchUntilObstacle(ax, ay, -ux, -uy, maxRay, left, right, bottom, top, dividers, halfBar);
-        double posDist = marchUntilObstacle(ax, ay, ux, uy, maxRay, left, right, bottom, top, dividers, halfBar);
+    private static double[] resolveMiniFrame(double x0, double y0, double x1, double y1,
+                                             double mx, double my, double hw, double hh,
+                                             List<ProjectModel.CutPiece> walls, double halfBar) {
+        double[] b0 = computeSubFrameBounds(x0, y0, hw, hh, walls, halfBar);
+        double[] b1 = computeSubFrameBounds(x1, y1, hw, hh, walls, halfBar);
+        double[] bMid = computeSubFrameBounds(mx, my, hw, hh, walls, halfBar);
 
-        double x1 = ax - ux * negDist;
-        double y1 = ay - uy * negDist;
-        double x2 = ax + ux * posDist;
-        double y2 = ay + uy * posDist;
-        return new double[]{x1, y1, x2, y2};
-    }
+        boolean sameAsMid0 = Math.abs(b0[0] - bMid[0]) < 0.5 && Math.abs(b0[1] - bMid[1]) < 0.5
+                && Math.abs(b0[2] - bMid[2]) < 0.5 && Math.abs(b0[3] - bMid[3]) < 0.5;
+        boolean sameAsMid1 = Math.abs(b1[0] - bMid[0]) < 0.5 && Math.abs(b1[1] - bMid[1]) < 0.5
+                && Math.abs(b1[2] - bMid[2]) < 0.5 && Math.abs(b1[3] - bMid[3]) < 0.5;
 
-    private static double marchUntilObstacle(double ax, double ay, double dx, double dy,
-                                             double maxDist, double left, double right,
-                                             double bottom, double top,
-                                             List<ProjectModel.CutPiece> dividers,
-                                             double halfBar) {
-        double stepSize = 0.5;
-        double prevDist = 0.0;
-        for (double d = stepSize; d <= maxDist; d += stepSize) {
-            double px = ax + dx * d;
-            double py = ay + dy * d;
-
-            if (px <= left || px >= right || py <= bottom || py >= top) {
-                return prevDist;
-            }
-
-            for (ProjectModel.CutPiece b : dividers) {
-                double bxMin = Math.min(b.x1, b.x2) - halfBar;
-                double bxMax = Math.max(b.x1, b.x2) + halfBar;
-                double byMin = Math.min(b.y1, b.y2) - halfBar;
-                double byMax = Math.max(b.y1, b.y2) + halfBar;
-                if (px >= bxMin && px <= bxMax && py >= byMin && py <= byMax) {
-                    return prevDist;
-                }
-            }
-            prevDist = d;
+        if (sameAsMid0 && sameAsMid1) {
+            return bMid;
         }
-        return maxDist;
+        if (sameAsMid0) {
+            return b0;
+        }
+        if (sameAsMid1) {
+            return b1;
+        }
+        return bMid;
     }
 
     private static double clamp(double v, double min, double max) {
