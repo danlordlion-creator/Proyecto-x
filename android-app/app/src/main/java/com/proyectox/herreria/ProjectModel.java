@@ -35,6 +35,8 @@ public class ProjectModel {
 
     public static class CustomStroke {
         public final List<double[]> pointsCm = new ArrayList<>(); // {xCm, yCm}
+        public double angleOffsetDeg = 0.0; // Ajuste fino de inclinación de este trazo
+        public int repeatCount = 1; // Repetición uniforme de este patrón
     }
 
     public static class CutPiece {
@@ -92,9 +94,9 @@ public class ProjectModel {
     // Relleno / protectores
     public InfillType infillType = InfillType.VERTICAL;
     public int infillCount = 4;
-    public boolean enableSecondDirection = false; // Para cuadrícula / doble sentido
+    public boolean enableSecondDirection = false;
     public int secondCount = 3;
-    public boolean showCenterHubCircle = false; // Apagado por defecto para que no estorbe
+    public boolean showCenterHubCircle = false;
     public double centerHubDiameterCm = 0.0;
     public String infillProfileName = "Tubular 1\" x 1\"";
     public String infillGauge = "Cal. 18 (1.21 mm)";
@@ -104,8 +106,9 @@ public class ProjectModel {
     public double infillStockLenM = 6.0;
     public double infillStockPrice = 240.0;
 
-    // Trazos dibujados por el usuario con el pincel (en cm relativos al centro)
+    // Trazos dibujados por el usuario + inclinación extra global
     public final List<CustomStroke> customStrokes = new ArrayList<>();
+    public double brushTiltAdjustDeg = 0.0;
 
     // Taller y costos ingresados por el usuario
     public double kerfMm = 2.5;

@@ -22,7 +22,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Gira en 3D o usa Pincel • Ángulos, tramos de 6m, costos y plano PDF"
+            android:text="Gira en 3D o dibuja croquis con Pincel • Auto-ajuste a marco, ángulos y tramos de 6m"
             android:textColor="#94A3B8"
             android:textSize="12sp"
             android:layout_marginBottom="8dp" />
@@ -32,7 +32,6 @@
             android:layout_width="match_parent"
             android:layout_height="260dp" />
 
-        <!-- Fila 1 de vistas: sin cortes en botones -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -69,19 +68,18 @@
                 android:textSize="12sp" />
         </LinearLayout>
 
-        <!-- Fila 2: Pincel para dibujar barrotes -->
+        <!-- Pincel y control de inclinación -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
-            android:layout_marginTop="6dp"
-            android:layout_marginBottom="8dp">
+            android:layout_marginTop="6dp">
 
             <Button
                 android:id="@+id/btnToggleBrush"
                 android:layout_width="0dp"
                 android:layout_height="46dp"
-                android:layout_weight="1.3"
+                android:layout_weight="1.2"
                 android:backgroundTint="#22C55E"
                 android:maxLines="1"
                 android:text="Pincel: OFF"
@@ -115,6 +113,56 @@
                 android:textSize="12sp" />
         </LinearLayout>
 
+        <!-- Enderezar / Inclinar más trazos -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:layout_marginTop="6dp"
+            android:layout_marginBottom="8dp">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1.4"
+                android:text="Inclinación trazo (5°):"
+                android:textColor="#E2E8F0"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnTiltMinus"
+                android:layout_width="44dp"
+                android:layout_height="40dp"
+                android:text="-5°"
+                android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/tvTiltAngle"
+                android:layout_width="46dp"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:text="0°"
+                android:textColor="#38BDF8"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnTiltPlus"
+                android:layout_width="44dp"
+                android:layout_height="40dp"
+                android:text="+5°"
+                android:textSize="11sp" />
+
+            <Button
+                android:id="@+id/btnTiltReset"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginStart="4dp"
+                android:text="0°"
+                android:textSize="11sp" />
+        </LinearLayout>
+
         <TextView
             android:id="@+id/tvLiveBanner"
             android:layout_width="match_parent"
@@ -126,7 +174,6 @@
             android:textStyle="bold"
             android:layout_marginBottom="10dp" />
 
-        <!-- 1. FIGURA Y MEDIDAS -->
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -201,7 +248,6 @@
                 android:textColor="#E2E8F0" />
         </LinearLayout>
 
-        <!-- 2. PERFIL DE MARCO -->
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -270,7 +316,6 @@
             android:text="Perfil de canto (lado angosto al frente, ancho de fondo)"
             android:textColor="#E2E8F0" />
 
-        <!-- 3. BARROTES / DISEÑO INTERIOR -->
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -345,7 +390,6 @@
                 android:textColor="#FFFFFF" />
         </LinearLayout>
 
-        <!-- Doble sentido / cuadrícula -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -385,7 +429,6 @@
                 android:text="+" />
         </LinearLayout>
 
-        <!-- Centro / disco opcional + disco corte + sobrante útil -->
         <CheckBox
             android:id="@+id/cbShowCenterHub"
             android:layout_width="match_parent"
@@ -440,7 +483,6 @@
                 android:textColor="#FFFFFF" />
         </LinearLayout>
 
-        <!-- 4. COSTOS PROPIOS DEL USUARIO -->
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

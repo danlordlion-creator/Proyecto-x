@@ -28,6 +28,7 @@ public class MainActivity extends AppCompatActivity {
     private TextView tvLiveBanner;
     private TextView tvBarCount;
     private TextView tvSecondCount;
+    private TextView tvTiltAngle;
     private TextView tvResultsReport;
     private Button btnToggleBrush;
 
@@ -75,6 +76,7 @@ public class MainActivity extends AppCompatActivity {
         tvLiveBanner = findViewById(R.id.tvLiveBanner);
         tvBarCount = findViewById(R.id.tvBarCount);
         tvSecondCount = findViewById(R.id.tvSecondCount);
+        tvTiltAngle = findViewById(R.id.tvTiltAngle);
         tvResultsReport = findViewById(R.id.tvResultsReport);
         btnToggleBrush = findViewById(R.id.btnToggleBrush);
 
@@ -182,6 +184,10 @@ public class MainActivity extends AppCompatActivity {
         btnToggleBrush.setText(on ? "Pincel: ON" : "Pincel: OFF");
     }
 
+    private void updateTiltLabel() {
+        tvTiltAngle.setText(String.format(Locale.US, "%+.0f°", model.brushTiltAdjustDeg));
+    }
+
     private void setupButtons() {
         findViewById(R.id.btnView2D).setOnClickListener(v -> {
             enableBrush(false);
@@ -200,7 +206,7 @@ public class MainActivity extends AppCompatActivity {
             boolean next = !workshop3DView.isBrushMode();
             enableBrush(next);
             if (next) {
-                spInfillType.setSelection(6); // Dibujo libre con Pincel
+                spInfillType.setSelection(6);
             }
             recalculateAll();
         });
@@ -209,11 +215,34 @@ public class MainActivity extends AppCompatActivity {
             enableBrush(false);
             spInfillType.setSelection(6);
             recalculateAll();
-            Toast.makeText(this, "Trazos convertidos a cortes de material", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Croquis enderezado y unido al marco", Toast.LENGTH_SHORT).show();
         });
 
         findViewById(R.id.btnClearBrush).setOnClickListener(v -> {
             model.customStrokes.clear();
+            model.brushTiltAdjustDeg = 0.0;
+            updateTiltLabel();
+            recalculateAll();
+        });
+
+        findViewById(R.id.btnTiltMinus).setOnClickListener(v -> {
+            model.brushTiltAdjustDeg = Math.max(-75.0, model.brushTiltAdjustDeg - 5.0);
+            spInfillType.setSelection(6);
+            updateTiltLabel();
+            recalculateAll();
+        });
+
+        findViewById(R.id.btnTiltPlus).setOnClickListener(v -> {
+            model.brushTiltAdjustDeg = Math.min(75.0, model.brushTiltAdjustDeg + 5.0);
+            spInfillType.setSelection(6);
+            updateTiltLabel();
+            recalculateAll();
+        });
+
+        findViewById(R.id.btnTiltReset).setOnClickListener(v -> {
+            model.brushTiltAdjustDeg = 0.0;
+            spInfillType.setSelection(6);
+            updateTiltLabel();
             recalculateAll();
         });
 
