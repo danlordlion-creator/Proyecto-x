@@ -95,7 +95,6 @@ public class GeometryEngine {
         double barW = Math.max(0.5, m.infillFaceCm);
         double halfBar = barW / 2.0;
 
-        // Barras ya existentes antes de procesar los trazos custom: actúan como paredes fijas
         List<ProjectModel.CutPiece> frozenWalls = new ArrayList<>(m.innerSegments);
         int totalPiecesAdded = 0;
         double lastGap = 0.0;
@@ -118,7 +117,7 @@ public class GeometryEngine {
             double sMidX = clamp((sx0 + sx1) / 2.0, -hw + 0.1, hw - 0.1);
             double sMidY = clamp((sy0 + sy1) / 2.0, -hh + 0.1, hh - 0.1);
 
-            // Detectar el mini-marco donde cae el trazo (entre paredes/postes/marco)
+            // Compartimento cerrado donde cae el trazo
             double[] box = resolveMiniFrame(sx0, sy0, sx1, sy1, sMidX, sMidY, hw, hh, frozenWalls, halfBar);
             double bLeft = box[0];
             double bRight = box[1];
@@ -156,17 +155,25 @@ public class GeometryEngine {
                     "Ext. A: %.1f° tubo (%.1f° tronz.) | Ext. B: %.1f° tubo (%.1f° tronz.) [%s #%d]",
                     degAxis, sawDeg, degAxis, sawDeg, modeLabel, idx + 1);
 
+            // Desplazamiento del punto medio del trazo dentro del mini-marco sobre el eje normal
+            double clampedMidX = clamp(sMidX, bLeft + 0.2, bRight - 0.2);
+            double clampedMidY = clamp(sMidY, bBottom + 0.2, bTop - 0.2);
+            double userNormalOffset = (clampedMidX - bCx) * nx + (clampedMidY - bCy) * ny;
+            double maxNormalOffset = Math.max(0.0, spanAlongNormal / 2.0 - barW);
+            userNormalOffset = clamp(userNormalOffset, -maxNormalOffset, maxNormalOffset);
+
             double rayLen = Math.hypot(bW, bH) * 2.0;
             List<ProjectModel.CutPiece> strokeGenerated = new ArrayList<>();
 
             for (int c = 1; c <= copies; c++) {
                 if (stroke.skippedIndices.contains(c)) continue;
 
-                double offset = (copies == 1) ? 0.0 : (-spanAlongNormal / 2.0 + c * step);
+                double offset = (copies == 1)
+                        ? userNormalOffset
+                        : (-spanAlongNormal / 2.0 + c * step);
                 double anchorX = bCx + nx * offset;
                 double anchorY = bCy + ny * offset;
 
-                // Misma fórmula que el marco exterior, aplicada al mini-marco [bLeft, bRight, bBottom, bTop]
                 double[] seg = clipSegmentToBox(
                         anchorX - ux * rayLen, anchorY - uy * rayLen,
                         anchorX + ux * rayLen, anchorY + uy * rayLen,
@@ -197,7 +204,6 @@ public class GeometryEngine {
                 }
             }
 
-            // Al terminar este grupo, sus piezas pasan a formar parte de las paredes fijas para futuros trazos
             frozenWalls.addAll(strokeGenerated);
         }
 
@@ -217,23 +223,17 @@ public class GeometryEngine {
     private static double[] resolveMiniFrame(double x0, double y0, double x1, double y1,
                                              double mx, double my, double hw, double hh,
                                              List<ProjectModel.CutPiece> walls, double halfBar) {
+        double[] bMid = computeSubFrameBounds(mx, my, hw, hh, walls, halfBar);
         double[] b0 = computeSubFrameBounds(x0, y0, hw, hh, walls, halfBar);
         double[] b1 = computeSubFrameBounds(x1, y1, hw, hh, walls, halfBar);
-        double[] bMid = computeSubFrameBounds(mx, my, hw, hh, walls, halfBar);
 
-        boolean sameAsMid0 = Math.abs(b0[0] - bMid[0]) < 0.5 && Math.abs(b0[1] - bMid[1]) < 0.5
+        boolean same0 = Math.abs(b0[0] - bMid[0]) < 0.5 && Math.abs(b0[1] - bMid[1]) < 0.5
                 && Math.abs(b0[2] - bMid[2]) < 0.5 && Math.abs(b0[3] - bMid[3]) < 0.5;
-        boolean sameAsMid1 = Math.abs(b1[0] - bMid[0]) < 0.5 && Math.abs(b1[1] - bMid[1]) < 0.5
+        boolean same1 = Math.abs(b1[0] - bMid[0]) < 0.5 && Math.abs(b1[1] - bMid[1]) < 0.5
                 && Math.abs(b1[2] - bMid[2]) < 0.5 && Math.abs(b1[3] - bMid[3]) < 0.5;
 
-        if (sameAsMid0 && sameAsMid1) {
+        if (same0 && same1) {
             return bMid;
-        }
-        if (sameAsMid0) {
-            return b0;
-        }
-        if (sameAsMid1) {
-            return b1;
         }
         return bMid;
     }
