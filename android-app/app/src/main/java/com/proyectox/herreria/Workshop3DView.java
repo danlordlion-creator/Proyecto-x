@@ -286,20 +286,14 @@ public class Workshop3DView extends View {
             for (ProjectModel.CutPiece seg : model.outerSegments) {
                 addRectangularBarQuads(quads, seg.x1, seg.y1, seg.x2, seg.y2,
                         frameFace, frameDepth, rx, ry, scale, cx, cy,
-                        Color.parseColor("#CBD5E1"), Color.parseColor("#64748B"), Color.parseColor("#1E293B"),
-                        false, 0, 0, 0, 0);
+                        Color.parseColor("#CBD5E1"), Color.parseColor("#64748B"), Color.parseColor("#1E293B"));
             }
         }
-
-        double inHw = model.innerWidthCm / 2.0;
-        double inHh = model.innerHeightCm / 2.0;
-        boolean clipInner = (model.shape == ProjectModel.ShapeType.RECTANGLE);
 
         for (ProjectModel.CutPiece seg : model.innerSegments) {
             addRectangularBarQuads(quads, seg.x1, seg.y1, seg.x2, seg.y2,
                     barFace, barDepth, rx, ry, scale, cx, cy,
-                    Color.parseColor("#F59E0B"), Color.parseColor("#B45309"), Color.parseColor("#451A03"),
-                    clipInner, -inHw, inHw, -inHh, inHh);
+                    Color.parseColor("#F59E0B"), Color.parseColor("#B45309"), Color.parseColor("#451A03"));
         }
 
         Collections.sort(quads, new Comparator<Quad3D>() {
@@ -415,10 +409,10 @@ public class Workshop3DView extends View {
             out.add(makeQuad(fPts[0], fPts[1], fPts[2], fPts[3], frontColor, edgeColor));
             out.add(makeQuad(bPts[0], bPts[1], bPts[2], bPts[3], sideColor, edgeColor));
         } else {
+            // Abanico limpio desde vértice 0 sin cruzar aristas internas
             for (int i = 1; i + 1 < n; i++) {
-                int j = Math.min(i + 2, n - 1);
-                out.add(makeQuad(fPts[0], fPts[i], fPts[i + 1], fPts[j], frontColor, edgeColor));
-                out.add(makeQuad(bPts[0], bPts[i], bPts[i + 1], bPts[j], sideColor, edgeColor));
+                out.add(makeQuad(fPts[0], fPts[i], fPts[i + 1], fPts[i + 1], frontColor, frontColor));
+                out.add(makeQuad(bPts[0], bPts[i], bPts[i + 1], bPts[i + 1], sideColor, sideColor));
             }
         }
         for (int i = 0; i < n; i++) {
@@ -431,8 +425,7 @@ public class Workshop3DView extends View {
                                         double x1, double y1, double x2, double y2,
                                         double faceCm, double depthCm,
                                         double rx, double ry, float scale, float cx, float cy,
-                                        int frontColor, int sideColor, int edgeColor,
-                                        boolean clipToBox, double minX, double maxX, double minY, double maxY) {
+                                        int frontColor, int sideColor, int edgeColor) {
         double dx = x2 - x1;
         double dy = y2 - y1;
         double len = Math.hypot(dx, dy);
@@ -444,9 +437,9 @@ public class Workshop3DView extends View {
         double ny = ux * (faceCm / 2.0);
         double hz = depthCm / 2.0;
 
-        // Extensión generosa en ambos sentidos para que el recorte contra las paredes
-        // y postes forme el ángulo exacto de empalme sin puntas cuadradas.
-        double ext = Math.max(faceCm * 2.5, 4.0);
+        // Extensión en ambos extremos para que el recorte contra la pared/poste forme
+        // el ángulo exacto de empalme sin puntas cuadradas.
+        double ext = Math.max(faceCm * 1.5, 2.5);
         double ax1 = x1 - ux * ext;
         double ay1 = y1 - uy * ext;
         double ax2 = x2 + ux * ext;
@@ -459,63 +452,7 @@ public class Workshop3DView extends View {
                 {ax1 - nx, ay1 - ny}
         };
 
-        if (clipToBox) {
-            double cMinX = minX;
-            double cMaxX = maxX;
-            double cMinY = minY;
-            double cMaxY = maxY;
-
-            if (Math.abs(x1 - x2) > 0.5) {
-                cMinX = Math.max(minX, Math.min(x1, x2));
-                cMaxX = Math.min(maxX, Math.max(x1, x2));
-            }
-            if (Math.abs(y1 - y2) > 0.5) {
-                cMinY = Math.max(minY, Math.min(y1, y2));
-                cMaxY = Math.min(maxY, Math.max(y1, y2));
-            }
-
-            poly = clipPolyToBox(poly, cMinX, cMaxX, cMinY, cMaxY);
-        } else {
-            poly = new double[][]{
-                    {x1 + nx, y1 + ny},
-                    {x2 + nx, y2 + ny},
-                    {x2 - nx, y2 - ny},
-                    {x1 - nx, y1 - ny}
-            };
-        }
-
         addPrismFromPoly(out, poly, hz, rx, ry, scale, cx, cy, frontColor, sideColor, edgeColor);
-    }
-
-    private double[][] clipPolyToBox(double[][] poly, double xMin, double xMax, double yMin, double yMax) {
-        List<double[]> pts = new ArrayList<>();
-        for (double[] p : poly) pts.add(p);
-        pts = clipEdge(pts, 0, xMin, true);
-        pts = clipEdge(pts, 0, xMax, false);
-        pts = clipEdge(pts, 1, yMin, true);
-        pts = clipEdge(pts, 1, yMax, false);
-        return pts.toArray(new double[0][]);
-    }
-
-    private List<double[]> clipEdge(List<double[]> in, int axis, double bound, boolean keepGreater) {
-        List<double[]> out = new ArrayList<>();
-        if (in.isEmpty()) return out;
-        for (int i = 0; i < in.size(); i++) {
-            double[] cur = in.get(i);
-            double[] prev = in.get((i + in.size() - 1) % in.size());
-            boolean curIn = keepGreater ? (cur[axis] >= bound - 1e-6) : (cur[axis] <= bound + 1e-6);
-            boolean prevIn = keepGreater ? (prev[axis] >= bound - 1e-6) : (prev[axis] <= bound + 1e-6);
-            if (curIn != prevIn) {
-                double t = (bound - prev[axis]) / (cur[axis] - prev[axis]);
-                double ix = prev[0] + t * (cur[0] - prev[0]);
-                double iy = prev[1] + t * (cur[1] - prev[1]);
-                out.add(new double[]{ix, iy});
-            }
-            if (curIn) {
-                out.add(cur);
-            }
-        }
-        return out;
     }
 
     private Quad3D makeQuad(double[] a, double[] b, double[] c, double[] d, int fill, int edge) {
