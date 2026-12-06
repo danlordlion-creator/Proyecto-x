@@ -207,9 +207,10 @@ public class GeometryEngine {
                 double maxByClear = Math.floor((effectiveClearSpan - minClearCm) / (barW + minClearCm));
                 allowedCopies = Math.max(1, Math.min(copies, (int) maxByClear));
             }
-            double activeStep = spanAlongNormal / (allowedCopies + 1.0);
+            double availSpan = Math.max(0.0, effectiveClearSpan - barW);
+            double activeStep = (allowedCopies > 1) ? (availSpan / (allowedCopies - 1.0)) : 0.0;
             if (allowedCopies > 1) {
-                lastGap = Math.max(minClearCm, (effectiveClearSpan - allowedCopies * barW) / (allowedCopies + 1.0));
+                lastGap = Math.max(minClearCm, (effectiveClearSpan - allowedCopies * barW) / (allowedCopies - 1.0));
             } else {
                 lastGap = Math.max(0.0, effectiveClearSpan - barW);
             }
@@ -220,11 +221,8 @@ public class GeometryEngine {
                 double offset = (allowedCopies == 1)
                         ? 0.0
                         : (centeredIdx * activeStep);
-                double totalShift = offset + (isStraight ? 0.0 : userNormalOffset * 0.5);
-                double originX = isStraight ? dCx : bCx;
-                double originY = isStraight ? dCy : bCy;
-                double anchorX = clamp(originX + nx * totalShift, bLeft + 0.05, bRight - 0.05);
-                double anchorY = clamp(originY + ny * totalShift, bBottom + 0.05, bTop - 0.05);
+                double anchorX = clamp(sMidX + nx * offset, bLeft + 0.05, bRight - 0.05);
+                double anchorY = clamp(sMidY + ny * offset, bBottom + 0.05, bTop - 0.05);
 
                 double[] seg = clipSegmentToBox(
                         anchorX - ux * rayLen, anchorY - uy * rayLen,
