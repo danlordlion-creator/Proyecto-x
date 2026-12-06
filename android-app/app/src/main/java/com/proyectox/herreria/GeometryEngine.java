@@ -134,7 +134,8 @@ public class GeometryEngine {
             int copies = Math.max(1, stroke.copies);
             double projSpan = Math.abs(nx) * bW + Math.abs(ny) * bH;
             double step = projSpan / (copies + 1.0);
-            lastGap = Math.max(0.0, step - barW);
+            double effectiveClearSpan = isStraight ? projSpan : bW;
+            lastGap = Math.max(0.0, (effectiveClearSpan - copies * barW) / (copies + 1.0));
 
             double degAxis = Math.abs(finalDeg) % 90.0;
             double sawDeg = Math.abs(90.0 - degAxis);
