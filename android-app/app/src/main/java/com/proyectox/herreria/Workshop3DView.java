@@ -444,9 +444,9 @@ public class Workshop3DView extends View {
         double ny = ux * (faceCm / 2.0);
         double hz = depthCm / 2.0;
 
-        // Extendemos ligeramente los extremos y los recortamos contra las paredes del compartimento
-        // para que los cortes en ángulo/diagonal queden al ras contra el marco o poste.
-        double ext = faceCm;
+        // Extensión generosa en ambos sentidos para que el recorte contra las paredes
+        // y postes forme el ángulo exacto de empalme sin puntas cuadradas.
+        double ext = Math.max(faceCm * 2.5, 4.0);
         double ax1 = x1 - ux * ext;
         double ay1 = y1 - uy * ext;
         double ax2 = x2 + ux * ext;
@@ -460,19 +460,18 @@ public class Workshop3DView extends View {
         };
 
         if (clipToBox) {
-            double cMinX = Math.min(minX, Math.min(x1, x2));
-            double cMaxX = Math.max(maxX, Math.max(x1, x2));
-            double cMinY = Math.min(minY, Math.min(y1, y2));
-            double cMaxY = Math.max(maxY, Math.max(y1, y2));
+            double cMinX = minX;
+            double cMaxX = maxX;
+            double cMinY = minY;
+            double cMaxY = maxY;
 
-            // Si el segmento termina en un poste intermedio dentro del marco, usamos sus límites exactos
             if (Math.abs(x1 - x2) > 0.5) {
-                cMinX = Math.min(x1, x2);
-                cMaxX = Math.max(x1, x2);
+                cMinX = Math.max(minX, Math.min(x1, x2));
+                cMaxX = Math.min(maxX, Math.max(x1, x2));
             }
             if (Math.abs(y1 - y2) > 0.5) {
-                cMinY = Math.min(y1, y2);
-                cMaxY = Math.max(y1, y2);
+                cMinY = Math.max(minY, Math.min(y1, y2));
+                cMaxY = Math.min(maxY, Math.max(y1, y2));
             }
 
             poly = clipPolyToBox(poly, cMinX, cMaxX, cMinY, cMaxY);
