@@ -135,7 +135,7 @@ public class GeometryEngine {
             double spanAlongNormal = Math.abs(nx) * bW + Math.abs(ny) * bH;
             double step = spanAlongNormal / (copies + 1.0);
 
-            double effectiveClearSpan = isStraight ? spanAlongNormal : Math.min(bW, bH) * Math.SQRT2;
+            double effectiveClearSpan = isStraight ? spanAlongNormal : Math.min(bW, bH) * Math.sqrt(2.0);
             lastGap = Math.max(0.0, (effectiveClearSpan - copies * barW) / (copies + 1.0));
 
             double degAxis = Math.abs(finalDeg) % 90.0;
