@@ -142,7 +142,43 @@ public class GeometryEngine {
             double ny = ux;
 
             int copies = Math.max(1, stroke.copies);
-            double spanAlongNormal = Math.abs(nx) * bW + Math.abs(ny) * bH;
+            double distBottom = bBottom;
+            double distTop = bTop;
+            double distLeft = bLeft;
+            double distRight = bRight;
+
+            // Si el trazo es horizontal (o casi horizontal), acotar rango vertical local en sMidX
+            if (Math.abs(uy) < 0.25 && !frozenWalls.isEmpty()) {
+                double locB = bBottom;
+                double locT = bTop;
+                for (ProjectModel.CutPiece w : frozenWalls) {
+                    double wMinX = Math.min(w.x1, w.x2) - halfBar;
+                    double wMaxX = Math.max(w.x1, w.x2) + halfBar;
+                    if (sMidX >= wMinX && sMidX <= wMaxX) {
+                        double wy;
+                        if (Math.abs(w.x2 - w.x1) < 1e-4) {
+                            continue;
+                        } else {
+                            double t = (sMidX - w.x1) / (w.x2 - w.x1);
+                            t = Math.max(0.0, Math.min(1.0, t));
+                            wy = w.y1 + t * (w.y2 - w.y1);
+                        }
+                        if (wy <= sMidY + 0.25 && wy + halfBar > locB) locB = wy + halfBar;
+                        if (wy > sMidY - 0.25 && wy - halfBar < locT) locT = wy - halfBar;
+                    }
+                }
+                if (locT - locB >= 1.0) {
+                    distBottom = locB;
+                    distTop = locT;
+                }
+            }
+
+            double dW = Math.max(2.0, distRight - distLeft);
+            double dH = Math.max(2.0, distTop - distBottom);
+            double dCx = (distLeft + distRight) / 2.0;
+            double dCy = (distBottom + distTop) / 2.0;
+
+            double spanAlongNormal = Math.abs(nx) * dW + Math.abs(ny) * dH;
             double step = spanAlongNormal / (copies + 1.0);
 
             double effectiveClearSpan = isStraight ? spanAlongNormal : Math.min(bW, bH) * Math.sqrt(2.0);
@@ -171,8 +207,8 @@ public class GeometryEngine {
                 double offset = (copies == 1)
                         ? 0.0
                         : (-spanAlongNormal / 2.0 + c * step);
-                double anchorX = bCx + nx * offset;
-                double anchorY = bCy + ny * offset;
+                double anchorX = dCx + nx * offset;
+                double anchorY = dCy + ny * offset;
 
                 double[] seg = clipSegmentToBox(
                         anchorX - ux * rayLen, anchorY - uy * rayLen,
