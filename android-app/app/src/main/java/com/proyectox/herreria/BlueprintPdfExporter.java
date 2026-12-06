@@ -11,7 +11,6 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.text.SimpleDateFormat;
 import java.util.Date;
-import java.util.List;
 import java.util.Locale;
 
 public class BlueprintPdfExporter {
@@ -71,9 +70,13 @@ public class BlueprintPdfExporter {
         frameStroke.setStyle(Paint.Style.STROKE);
         frameStroke.setStrokeWidth(1.2f);
 
-        Paint infillFill = new Paint(Paint.ANTI_ALIAS_FLAG);
-        infillFill.setColor(Color.parseColor("#F59E0B"));
-        infillFill.setStyle(Paint.Style.FILL);
+        Paint angledFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        angledFill.setColor(Color.parseColor("#F59E0B"));
+        angledFill.setStyle(Paint.Style.FILL);
+
+        Paint postFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        postFill.setColor(Color.parseColor("#FBBF24"));
+        postFill.setStyle(Paint.Style.FILL);
 
         Paint infillStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
         infillStroke.setColor(Color.parseColor("#92400E"));
@@ -81,7 +84,43 @@ public class BlueprintPdfExporter {
         infillStroke.setStrokeWidth(1.0f);
 
         float facePx = Math.max(4f, (float) (m.frameFaceCm * sc));
+        double extDiag = Math.min(m.frameFaceCm * 0.75, m.infillFaceCm * 1.15);
 
+        // 1. Diagonales atrás
+        for (ProjectModel.CutPiece seg : m.innerSegments) {
+            double dx = seg.x2 - seg.x1;
+            double dy = seg.y2 - seg.y1;
+            double len = Math.hypot(dx, dy);
+            if (len < 0.1) continue;
+            double ux = dx / len;
+            double uy = dy / len;
+            if (Math.abs(ux) > 0.08 && Math.abs(uy) > 0.08) {
+                Path p = buildBarPolygonPdf(
+                        seg.x1 - ux * extDiag, seg.y1 - uy * extDiag,
+                        seg.x2 + ux * extDiag, seg.y2 + uy * extDiag,
+                        m.infillFaceCm, sc, cx, cy
+                );
+                c.drawPath(p, angledFill);
+                c.drawPath(p, infillStroke);
+            }
+        }
+
+        // 2. Postes verticales / horizontales encima de diagonales
+        for (ProjectModel.CutPiece seg : m.innerSegments) {
+            double dx = seg.x2 - seg.x1;
+            double dy = seg.y2 - seg.y1;
+            double len = Math.hypot(dx, dy);
+            if (len < 0.1) continue;
+            double ux = dx / len;
+            double uy = dy / len;
+            if (!(Math.abs(ux) > 0.08 && Math.abs(uy) > 0.08)) {
+                Path p = buildBarPolygonPdf(seg.x1, seg.y1, seg.x2, seg.y2, m.infillFaceCm, sc, cx, cy);
+                c.drawPath(p, postFill);
+                c.drawPath(p, infillStroke);
+            }
+        }
+
+        // 3. Marco al frente
         if (m.shape == ProjectModel.ShapeType.RECTANGLE && m.frameMitreCut) {
             float hwIn = (float) ((m.innerWidthCm / 2.0) * sc);
             float hhIn = (float) ((m.innerHeightCm / 2.0) * sc);
@@ -113,19 +152,6 @@ public class BlueprintPdfExporter {
                 c.drawPath(p, frameStroke);
             }
         }
-
-        c.save();
-        Path innerClip = buildInnerClipPdf(m, sc, cx, cy);
-        if (innerClip != null) {
-            c.clipPath(innerClip);
-        }
-        for (int i = 0; i < m.innerSegments.size(); i++) {
-            ProjectModel.CutPiece seg = m.innerSegments.get(i);
-            Path p = buildJointTrimmedBarPdf(m.innerSegments, i, seg, m.infillFaceCm, sc, cx, cy);
-            c.drawPath(p, infillFill);
-            c.drawPath(p, infillStroke);
-        }
-        c.restore();
 
         c.drawText(String.format(Locale.US, "Dimensión: %.1f x %.1f cm (%s)",
                 m.widthCm, m.heightCm, m.isOuterMeasure ? "Exterior" : "Interior"), 42, 336, dimP);
@@ -192,92 +218,6 @@ public class BlueprintPdfExporter {
         }
         doc.close();
         return outFile;
-    }
-
-    private static Path buildJointTrimmedBarPdf(List<ProjectModel.CutPiece> allInner,
-                                               int selfIndex,
-                                               ProjectModel.CutPiece seg,
-                                               double faceCm, float sc, float cx, float cy) {
-        double dx = seg.x2 - seg.x1;
-        double dy = seg.y2 - seg.y1;
-        double len = Math.hypot(dx, dy);
-        if (len < 0.1) return new Path();
-
-        double ux = dx / len;
-        double uy = dy / len;
-        double half = Math.max(faceCm, 2.0) / 2.0;
-
-        double tStart = 0.0;
-        double tEnd = len;
-
-        for (int j = 0; j < allInner.size(); j++) {
-            if (j == selfIndex) continue;
-            ProjectModel.CutPiece other = allInner.get(j);
-            double odx = other.x2 - other.x1;
-            double ody = other.y2 - other.y1;
-            double olen = Math.hypot(odx, ody);
-            if (olen < 1.0) continue;
-
-            double cross = Math.abs(ux * (ody / olen) - uy * (odx / olen));
-            if (cross < 0.15) continue;
-
-            double rxs = seg.x2 - seg.x1;
-            double rys = seg.y2 - seg.y1;
-            double qpx = other.x2 - other.x1;
-            double qpy = other.y2 - other.y1;
-            double denom = rxs * qpy - rys * qpx;
-            if (Math.abs(denom) < 1e-7) continue;
-
-            double t = ((other.x1 - seg.x1) * qpy - (other.y1 - seg.y1) * qpx) / denom;
-            double u = ((other.x1 - seg.x1) * rys - (other.y1 - seg.y1) * rxs) / denom;
-            if (t >= -0.05 && t <= 1.05 && u >= -0.05 && u <= 1.05) {
-                double tHit = t * len;
-                double clearance = (half + 0.05) / Math.max(0.25, cross);
-                if (tHit < len * 0.5) {
-                    tStart = Math.max(tStart, tHit + clearance);
-                } else {
-                    tEnd = Math.min(tEnd, tHit - clearance);
-                }
-            }
-        }
-
-        if (tEnd - tStart < 0.4) return new Path();
-
-        return buildBarPolygonPdf(
-                seg.x1 + ux * tStart, seg.y1 + uy * tStart,
-                seg.x1 + ux * tEnd, seg.y1 + uy * tEnd,
-                faceCm, sc, cx, cy
-        );
-    }
-
-    private static Path buildInnerClipPdf(ProjectModel m, float sc, float cx, float cy) {
-        Path p = new Path();
-        if (m.shape == ProjectModel.ShapeType.RECTANGLE) {
-            float hw = (float) ((m.innerWidthCm / 2.0) * sc);
-            float hh = (float) ((m.innerHeightCm / 2.0) * sc);
-            p.moveTo(cx - hw, cy + hh);
-            p.lineTo(cx + hw, cy + hh);
-            p.lineTo(cx + hw, cy - hh);
-            p.lineTo(cx - hw, cy - hh);
-            p.close();
-            return p;
-        }
-        int n = m.shape.sides;
-        double spanOut = m.isOuterMeasure
-                ? Math.max(15.0, m.widthCm)
-                : Math.max(15.0, m.widthCm + 2.0 * m.frameFaceCm);
-        double apothemIn = Math.max(2.0, spanOut / 2.0 - m.frameFaceCm);
-        double radiusIn = apothemIn / Math.cos(Math.PI / n);
-        double startAngle = (n == 6) ? 0.0 : (Math.PI / n);
-        for (int i = 0; i < n; i++) {
-            double ang = startAngle + i * (2.0 * Math.PI / n);
-            float px = (float) (cx + radiusIn * Math.cos(ang) * sc);
-            float py = (float) (cy - radiusIn * Math.sin(ang) * sc);
-            if (i == 0) p.moveTo(px, py);
-            else p.lineTo(px, py);
-        }
-        p.close();
-        return p;
     }
 
     private static Path buildBarPolygonPdf(double x1, double y1, double x2, double y2,

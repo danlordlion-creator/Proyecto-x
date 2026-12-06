@@ -289,10 +289,11 @@ public class Workshop3DView extends View {
             }
         }
 
-        // Capa 1 (atrás): barras diagonales / secundarias extendidas para esconder extremos tras postes y marco
         List<Quad3D> angledQuads = new ArrayList<>();
-        // Capa 2 (adelante de diagonales, detrás de marco): postes verticales / horizontales existentes
         List<Quad3D> primaryPostQuads = new ArrayList<>();
+
+        double maxBoundX = (model.innerWidthCm / 2.0) + frameFace * 0.75;
+        double maxBoundY = (model.innerHeightCm / 2.0) + frameFace * 0.75;
 
         for (ProjectModel.CutPiece seg : model.innerSegments) {
             double dx = seg.x2 - seg.x1;
@@ -304,17 +305,19 @@ public class Workshop3DView extends View {
             boolean isAngled = (Math.abs(ux) > 0.08 && Math.abs(uy) > 0.08);
 
             if (isAngled) {
-                double ext = Math.max(frameFace * 1.4, barFace * 1.6);
-                addExtendedBarQuads(angledQuads, seg.x1, seg.y1, seg.x2, seg.y2,
-                        barFace, barDepth * 0.92, ext, rx, ry, scale, cx, cy,
+                double ext = Math.min(frameFace * 0.75, barFace * 1.15);
+                double[] pts = clampExtendedSegment(seg.x1, seg.y1, seg.x2, seg.y2, ux, uy, ext, maxBoundX, maxBoundY);
+                addExtendedBarQuads(angledQuads, pts[0], pts[1], pts[2], pts[3],
+                        barFace, barDepth * 0.9, 0.0, rx, ry, scale, cx, cy,
                         Color.parseColor("#F59E0B"), Color.parseColor("#B45309"), Color.parseColor("#451A03"));
             } else {
                 addExtendedBarQuads(primaryPostQuads, seg.x1, seg.y1, seg.x2, seg.y2,
-                        barFace, barDepth, barFace * 0.4, rx, ry, scale, cx, cy,
+                        barFace, barDepth, barFace * 0.25, rx, ry, scale, cx, cy,
                         Color.parseColor("#FBBF24"), Color.parseColor("#B45309"), Color.parseColor("#451A03"));
             }
         }
 
+        // Orden estricto de capas para que los postes y el marco oculten los extremos sin asomar afuera
         drawSortedQuads(canvas, angledQuads);
         drawSortedQuads(canvas, primaryPostQuads);
         drawSortedQuads(canvas, outerQuads);
@@ -371,6 +374,41 @@ public class Workshop3DView extends View {
             String spText = "Luz libre: " + LocalizationHelper.formatShortLength(model.clearSpacingCm, model.unitSystem);
             canvas.drawText(spText, 18f, h - 22f, spPaint);
         }
+    }
+
+    private double[] clampExtendedSegment(double x1, double y1, double x2, double y2,
+                                          double ux, double uy, double ext,
+                                          double maxX, double maxY) {
+        double ax1 = x1 - ux * ext;
+        double ay1 = y1 - uy * ext;
+        double ax2 = x2 + ux * ext;
+        double ay2 = y2 + uy * ext;
+
+        if (Math.abs(ax1) > maxX && Math.abs(ux) > 1e-4) {
+            double cx1 = Math.copySign(maxX, ax1);
+            double t = (cx1 - ax1) / (ax2 - ax1);
+            ay1 = ay1 + t * (ay2 - ay1);
+            ax1 = cx1;
+        }
+        if (Math.abs(ay1) > maxY && Math.abs(uy) > 1e-4) {
+            double cy1 = Math.copySign(maxY, ay1);
+            double t = (cy1 - ay1) / (ay2 - ay1);
+            ax1 = ax1 + t * (ax2 - ax1);
+            ay1 = cy1;
+        }
+        if (Math.abs(ax2) > maxX && Math.abs(ux) > 1e-4) {
+            double cx2 = Math.copySign(maxX, ax2);
+            double t = (cx2 - ax1) / (ax2 - ax1);
+            ay2 = ay1 + t * (ay2 - ay1);
+            ax2 = cx2;
+        }
+        if (Math.abs(ay2) > maxY && Math.abs(uy) > 1e-4) {
+            double cy2 = Math.copySign(maxY, ay2);
+            double t = (cy2 - ay1) / (ay2 - ay1);
+            ax2 = ax1 + t * (ax2 - ax1);
+            ay2 = cy2;
+        }
+        return new double[]{ax1, ay1, ax2, ay2};
     }
 
     private void drawSortedQuads(Canvas canvas, List<Quad3D> quads) {
