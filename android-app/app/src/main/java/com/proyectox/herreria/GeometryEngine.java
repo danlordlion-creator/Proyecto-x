@@ -169,7 +169,7 @@ public class GeometryEngine {
                 if (stroke.skippedIndices.contains(c)) continue;
 
                 double offset = (copies == 1)
-                        ? userNormalOffset
+                        ? 0.0
                         : (-spanAlongNormal / 2.0 + c * step);
                 double anchorX = bCx + nx * offset;
                 double anchorY = bCy + ny * offset;
