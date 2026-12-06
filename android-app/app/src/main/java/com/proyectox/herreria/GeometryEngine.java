@@ -107,7 +107,8 @@ public class GeometryEngine {
             double[] p1 = stroke.pointsCm.get(stroke.pointsCm.size() - 1);
             double dx = p1[0] - p0[0];
             double dy = p1[1] - p0[1];
-            if (Math.hypot(dx, dy) < 0.5) continue;
+            double rawLen = Math.hypot(dx, dy);
+            if (rawLen < 0.5) continue;
 
             double sMidX = clamp((p0[0] + p1[0]) / 2.0, -hw + 0.1, hw - 0.1);
             double sMidY = clamp((p0[1] + p1[1]) / 2.0, -hh + 0.1, hh - 0.1);
@@ -148,16 +149,12 @@ public class GeometryEngine {
             double rayLen = Math.hypot(bW, bH) * 2.0;
             List<ProjectModel.CutPiece> strokeGenerated = new ArrayList<>();
 
-            // Centro del espacio donde se ancla el trazo (si es 1 copia, queda centrado en el compartimento)
-            double originX = (copies == 1) ? bCx : bCx;
-            double originY = (copies == 1) ? bCy : bCy;
-
             for (int c = 1; c <= copies; c++) {
                 if (stroke.skippedIndices.contains(c)) continue;
 
                 double offset = (copies == 1) ? 0.0 : (-spanAlongNormal / 2.0 + c * step);
-                double anchorX = originX + nx * offset;
-                double anchorY = originY + ny * offset;
+                double anchorX = bCx + nx * offset;
+                double anchorY = bCy + ny * offset;
 
                 double[] seg = clipSegmentToBox(
                         anchorX - ux * rayLen, anchorY - uy * rayLen,
@@ -176,10 +173,13 @@ public class GeometryEngine {
                 }
 
                 if (seg != null) {
-                    double sx = clamp(seg[0], bLeft, bRight);
-                    double sy = clamp(seg[1], bBottom, bTop);
-                    double ex = clamp(seg[2], bLeft, bRight);
-                    double ey = clamp(seg[3], bBottom, bTop);
+                    double[] trimmed = trimSegmentAgainstDividers(
+                            seg[0], seg[1], seg[2], seg[3], sMidX, sMidY, dividers, halfBar
+                    );
+                    double sx = clamp(trimmed[0], bLeft, bRight);
+                    double sy = clamp(trimmed[1], bBottom, bTop);
+                    double ex = clamp(trimmed[2], bLeft, bRight);
+                    double ey = clamp(trimmed[3], bBottom, bTop);
                     double len = Math.hypot(ex - sx, ey - sy);
                     if (len >= 0.5) {
                         ProjectModel.CutPiece created = addPiece(m, idx, c, len, desc, sx, sy, ex, ey);
@@ -207,6 +207,57 @@ public class GeometryEngine {
                     LocalizationHelper.formatShortLength(Math.max(0.0, lastGap), m.unitSystem),
                     totalPiecesAdded);
         }
+    }
+
+    private static double[] trimSegmentAgainstDividers(double x1, double y1, double x2, double y2,
+                                                         double midX, double midY,
+                                                         List<ProjectModel.CutPiece> dividers,
+                                                         double halfBar) {
+        double dx = x2 - x1;
+        double dy = y2 - y1;
+        double len = Math.hypot(dx, dy);
+        if (len < 1.0) return new double[]{x1, y1, x2, y2};
+
+        double ux = dx / len;
+        double uy = dy / len;
+
+        // Proyección del punto medio del trazo sobre el segmento
+        double tMid = ((midX - x1) * ux + (midY - y1) * uy);
+        tMid = Math.max(0.0, Math.min(len, tMid));
+
+        double tMin = 0.0;
+        double tMax = len;
+
+        for (ProjectModel.CutPiece b : dividers) {
+            double bxMin = Math.min(b.x1, b.x2) - halfBar;
+            double bxMax = Math.max(b.x1, b.x2) + halfBar;
+            double byMin = Math.min(b.y1, b.y2) - halfBar;
+            double byMax = Math.max(b.y1, b.y2) + halfBar;
+
+            // Muestreo a lo largo del segmento para detectar si entra a otro poste/barra
+            int steps = Math.max(20, (int) Math.ceil(len / 1.0));
+            for (int i = 0; i <= steps; i++) {
+                double t = (len * i) / steps;
+                double px = x1 + ux * t;
+                double py = y1 + uy * t;
+                if (px >= bxMin && px <= bxMax && py >= byMin && py <= byMax) {
+                    if (t < tMid) {
+                        tMin = Math.max(tMin, t);
+                    } else if (t > tMid) {
+                        tMax = Math.min(tMax, t);
+                    }
+                }
+            }
+        }
+
+        if (tMax - tMin < 0.5) {
+            return new double[]{x1, y1, x2, y2};
+        }
+
+        return new double[]{
+                x1 + ux * tMin, y1 + uy * tMin,
+                x1 + ux * tMax, y1 + uy * tMax
+        };
     }
 
     private static double clamp(double v, double min, double max) {
