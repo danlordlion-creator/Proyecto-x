@@ -95,7 +95,6 @@ public class GeometryEngine {
         double barW = Math.max(0.5, m.infillFaceCm);
         double halfBar = barW / 2.0;
 
-        // Snapshot inicial de barras base (ej. poste central) para delimitar el sub-marco de cada trazo
         List<ProjectModel.CutPiece> baseBars = new ArrayList<>(m.innerSegments);
         int totalPiecesAdded = 0;
         double lastGap = 0.0;
@@ -108,13 +107,12 @@ public class GeometryEngine {
             double[] p1 = stroke.pointsCm.get(stroke.pointsCm.size() - 1);
             double dx = p1[0] - p0[0];
             double dy = p1[1] - p0[1];
-            double rawLen = Math.hypot(dx, dy);
-            if (rawLen < 1.0) continue;
+            if (Math.hypot(dx, dy) < 0.5) continue;
 
             double midX = clamp((p0[0] + p1[0]) / 2.0, -hw, hw);
             double midY = clamp((p0[1] + p1[1]) / 2.0, -hh, hh);
 
-            // Sub-marco donde se dibujó el trazo (delimitado por marco y barras base)
+            // Sub-marco (compartimento) donde se dibujó el trazo
             double[] bounds = computeSubFrameBounds(midX, midY, hw, hh, baseBars, halfBar);
             double bLeft = bounds[0], bRight = bounds[1], bBottom = bounds[2], bTop = bounds[3];
             double bW = Math.max(2.0, bRight - bLeft);
@@ -161,7 +159,6 @@ public class GeometryEngine {
                         bLeft, bRight, bBottom, bTop
                 );
 
-                // Respaldo si el offset cae justo en el borde del sub-marco
                 if (seg == null) {
                     double cpx = clamp(px, bLeft, bRight);
                     double cpy = clamp(py, bBottom, bTop);
@@ -173,9 +170,13 @@ public class GeometryEngine {
                 }
 
                 if (seg != null) {
-                    double len = Math.hypot(seg[2] - seg[0], seg[3] - seg[1]);
-                    if (len >= 1.0) {
-                        addPiece(m, idx, c, len, desc, seg[0], seg[1], seg[2], seg[3]);
+                    double sx = clamp(seg[0], bLeft, bRight);
+                    double sy = clamp(seg[1], bBottom, bTop);
+                    double ex = clamp(seg[2], bLeft, bRight);
+                    double ey = clamp(seg[3], bBottom, bTop);
+                    double len = Math.hypot(ex - sx, ey - sy);
+                    if (len >= 0.5) {
+                        addPiece(m, idx, c, len, desc, sx, sy, ex, ey);
                         totalPiecesAdded++;
                     }
                 }
@@ -212,7 +213,6 @@ public class GeometryEngine {
             double byMin = Math.min(b.y1, b.y2);
             double byMax = Math.max(b.y1, b.y2);
 
-            // División vertical
             if (Math.abs(b.x2 - b.x1) < 1.5 && (byMax - byMin) > 4.0) {
                 double bx = (b.x1 + b.x2) / 2.0;
                 if (my >= byMin - halfBar * 2.0 && my <= byMax + halfBar * 2.0) {
@@ -220,7 +220,6 @@ public class GeometryEngine {
                     if (bx > mx && bx - halfBar < right) right = bx - halfBar;
                 }
             }
-            // División horizontal
             if (Math.abs(b.y2 - b.y1) < 1.5 && (bxMax - bxMin) > 4.0) {
                 double by = (b.y1 + b.y2) / 2.0;
                 if (mx >= bxMin - halfBar * 2.0 && mx <= bxMax + halfBar * 2.0) {

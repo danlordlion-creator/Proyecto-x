@@ -9,6 +9,10 @@ import android.util.AttributeSet;
 import android.view.MotionEvent;
 import android.view.View;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Locale;
 
 public class Workshop3DView extends View {
@@ -27,9 +31,8 @@ public class Workshop3DView extends View {
 
     private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint gridPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint outerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint outerStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint innerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint faceFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint faceEdgePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint brushPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
@@ -38,7 +41,14 @@ public class Workshop3DView extends View {
     private float lastCy = 0f;
     private double lastRx = 0.0;
     private double lastRy = 0.0;
-    private double lastDepth = 2.0;
+
+    private static class Quad3D {
+        float[] sx = new float[4];
+        float[] sy = new float[4];
+        double avgZ;
+        int fillColor;
+        int edgeColor;
+    }
 
     public Workshop3DView(Context context, AttributeSet attrs) {
         super(context, attrs);
@@ -46,18 +56,10 @@ public class Workshop3DView extends View {
         gridPaint.setColor(Color.parseColor("#1E293B"));
         gridPaint.setStrokeWidth(1.2f);
 
-        outerPaint.setColor(Color.parseColor("#94A3B8"));
-        outerPaint.setStyle(Paint.Style.STROKE);
-        outerPaint.setStrokeCap(Paint.Cap.ROUND);
-        outerPaint.setStrokeJoin(Paint.Join.ROUND);
-
-        outerStrokePaint.setColor(Color.parseColor("#E2E8F0"));
-        outerStrokePaint.setStyle(Paint.Style.STROKE);
-        outerStrokePaint.setStrokeWidth(2f);
-
-        innerPaint.setColor(Color.parseColor("#F59E0B"));
-        innerPaint.setStyle(Paint.Style.STROKE);
-        innerPaint.setStrokeCap(Paint.Cap.ROUND);
+        faceFillPaint.setStyle(Paint.Style.FILL);
+        faceEdgePaint.setStyle(Paint.Style.STROKE);
+        faceEdgePaint.setStrokeWidth(2.0f);
+        faceEdgePaint.setStrokeJoin(Paint.Join.MITER);
 
         brushPaint.setColor(Color.parseColor("#22C55E"));
         brushPaint.setStyle(Paint.Style.STROKE);
@@ -257,32 +259,51 @@ public class Workshop3DView extends View {
 
         double rx = Math.toRadians(rotX);
         double ry = Math.toRadians(rotY);
-        double depth = Math.max(1.5, model.frameDepthCm);
 
         this.lastScale = scale;
         this.lastCx = cx;
         this.lastCy = cy;
         this.lastRx = rx;
         this.lastRy = ry;
-        this.lastDepth = depth;
 
-        float framePx = Math.max(5f, (float) (model.frameFaceCm * scale));
-        float barPx = Math.max(3f, (float) (model.infillFaceCm * scale));
+        // Grosor rectangular visible tanto en vista frontal como en canto/3D
+        double frameFace = Math.max(model.frameFaceCm, 2.8);
+        double frameDepth = Math.max(model.frameDepthCm, 5.5);
+        double barFace = Math.max(model.infillFaceCm, 2.4);
+        double barDepth = Math.max(model.infillDepthCm, 5.0);
 
-        outerPaint.setStrokeWidth(framePx);
-        innerPaint.setStrokeWidth(barPx);
+        List<Quad3D> quads = new ArrayList<>();
 
         for (ProjectModel.CutPiece seg : model.outerSegments) {
-            float[] p1 = project3D(seg.x1, seg.y1, -depth / 2.0, rx, ry, scale, cx, cy);
-            float[] p2 = project3D(seg.x2, seg.y2, -depth / 2.0, rx, ry, scale, cx, cy);
-            canvas.drawLine(p1[0], p1[1], p2[0], p2[1], outerPaint);
-            canvas.drawLine(p1[0], p1[1], p2[0], p2[1], outerStrokePaint);
+            addRectangularBarQuads(quads, seg.x1, seg.y1, seg.x2, seg.y2,
+                    frameFace, frameDepth, rx, ry, scale, cx, cy,
+                    Color.parseColor("#CBD5E1"), Color.parseColor("#64748B"), Color.parseColor("#1E293B"));
         }
 
         for (ProjectModel.CutPiece seg : model.innerSegments) {
-            float[] p1 = project3D(seg.x1, seg.y1, 0.0, rx, ry, scale, cx, cy);
-            float[] p2 = project3D(seg.x2, seg.y2, 0.0, rx, ry, scale, cx, cy);
-            canvas.drawLine(p1[0], p1[1], p2[0], p2[1], innerPaint);
+            addRectangularBarQuads(quads, seg.x1, seg.y1, seg.x2, seg.y2,
+                    barFace, barDepth, rx, ry, scale, cx, cy,
+                    Color.parseColor("#F59E0B"), Color.parseColor("#B45309"), Color.parseColor("#451A03"));
+        }
+
+        Collections.sort(quads, new Comparator<Quad3D>() {
+            @Override
+            public int compare(Quad3D a, Quad3D b) {
+                return Double.compare(a.avgZ, b.avgZ);
+            }
+        });
+
+        for (Quad3D q : quads) {
+            Path p = new Path();
+            p.moveTo(q.sx[0], q.sy[0]);
+            p.lineTo(q.sx[1], q.sy[1]);
+            p.lineTo(q.sx[2], q.sy[2]);
+            p.lineTo(q.sx[3], q.sy[3]);
+            p.close();
+            faceFillPaint.setColor(q.fillColor);
+            faceEdgePaint.setColor(q.edgeColor);
+            canvas.drawPath(p, faceFillPaint);
+            canvas.drawPath(p, faceEdgePaint);
         }
 
         if (brushMode) {
@@ -320,8 +341,72 @@ public class Workshop3DView extends View {
         }
     }
 
+    private void addRectangularBarQuads(List<Quad3D> out,
+                                        double x1, double y1, double x2, double y2,
+                                        double faceCm, double depthCm,
+                                        double rx, double ry, float scale, float cx, float cy,
+                                        int frontColor, int sideColor, int edgeColor) {
+        double dx = x2 - x1;
+        double dy = y2 - y1;
+        double len = Math.hypot(dx, dy);
+        if (len < 0.1) return;
+
+        // Vector perpendicular en XY para ancho de cara rectangular (sin puntas redondas)
+        double nx = (-dy / len) * (faceCm / 2.0);
+        double ny = (dx / len) * (faceCm / 2.0);
+        double hz = depthCm / 2.0;
+
+        double[][] corners = new double[][]{
+                {x1 + nx, y1 + ny, hz},
+                {x2 + nx, y2 + ny, hz},
+                {x2 - nx, y2 - ny, hz},
+                {x1 - nx, y1 - ny, hz},
+                {x1 + nx, y1 + ny, -hz},
+                {x2 + nx, y2 + ny, -hz},
+                {x2 - nx, y2 - ny, -hz},
+                {x1 - nx, y1 - ny, -hz}
+        };
+
+        double[][] p3 = new double[8][3];
+        for (int i = 0; i < 8; i++) {
+            double[] c = corners[i];
+            double xRot = c[0] * Math.cos(ry) + c[2] * Math.sin(ry);
+            double zRot = -c[0] * Math.sin(ry) + c[2] * Math.cos(ry);
+            double yRot = c[1] * Math.cos(rx) - zRot * Math.sin(rx);
+            double zFinal = c[1] * Math.sin(rx) + zRot * Math.cos(rx);
+            p3[i][0] = cx + xRot * scale;
+            p3[i][1] = cy - yRot * scale;
+            p3[i][2] = zFinal;
+        }
+
+        int[][] faceIndices = new int[][]{
+                {0, 1, 2, 3},
+                {4, 5, 6, 7},
+                {0, 1, 5, 4},
+                {3, 2, 6, 7},
+                {0, 3, 7, 4},
+                {1, 2, 6, 5}
+        };
+        int[] colors = new int[]{frontColor, sideColor, sideColor, sideColor, sideColor, sideColor};
+
+        for (int f = 0; f < faceIndices.length; f++) {
+            Quad3D q = new Quad3D();
+            double sumZ = 0.0;
+            for (int k = 0; k < 4; k++) {
+                int idx = faceIndices[f][k];
+                q.sx[k] = (float) p3[idx][0];
+                q.sy[k] = (float) p3[idx][1];
+                sumZ += p3[idx][2];
+            }
+            q.avgZ = sumZ / 4.0;
+            q.fillColor = colors[f];
+            q.edgeColor = edgeColor;
+            out.add(q);
+        }
+    }
+
     private float[] project3D(double x, double y, double z,
-                            double rx, double ry, float scale, float cx, float cy) {
+                              double rx, double ry, float scale, float cx, float cy) {
         double x1 = x * Math.cos(ry) + z * Math.sin(ry);
         double z1 = -x * Math.sin(ry) + z * Math.cos(ry);
         double y2 = y * Math.cos(rx) - z1 * Math.sin(rx);
