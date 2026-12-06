@@ -42,7 +42,7 @@ public class GeometryEngine {
             buildRegularPolygon(m, n, spanOut);
         }
 
-        appendBrushStrokesInSubFrame(m, m.innerWidthCm, m.innerHeightCm);
+        appendCustomStrokes(m, m.innerWidthCm, m.innerHeightCm);
 
         List<Double> frameCuts = new ArrayList<>();
         for (ProjectModel.CutPiece cp : m.cutList) {
@@ -88,14 +88,15 @@ public class GeometryEngine {
         m.totalProjectQuote = m.totalPurchaseCost + m.totalExtrasCost;
     }
 
-    private static void appendBrushStrokesInSubFrame(ProjectModel m, double inW, double inH) {
+    private static void appendCustomStrokes(ProjectModel m, double inW, double inH) {
         if (m.customStrokes.isEmpty()) return;
         double hw = inW / 2.0;
         double hh = inH / 2.0;
         double barW = Math.max(0.5, m.infillFaceCm);
         double halfBar = barW / 2.0;
 
-        List<ProjectModel.CutPiece> existingBars = new ArrayList<>(m.innerSegments);
+        // Snapshot inicial de barras base (ej. poste central) para delimitar el sub-marco de cada trazo
+        List<ProjectModel.CutPiece> baseBars = new ArrayList<>(m.innerSegments);
         int totalPiecesAdded = 0;
         double lastGap = 0.0;
 
@@ -107,17 +108,19 @@ public class GeometryEngine {
             double[] p1 = stroke.pointsCm.get(stroke.pointsCm.size() - 1);
             double dx = p1[0] - p0[0];
             double dy = p1[1] - p0[1];
-            if (Math.hypot(dx, dy) < 1.5) continue;
+            double rawLen = Math.hypot(dx, dy);
+            if (rawLen < 1.0) continue;
 
-            double midX = (p0[0] + p1[0]) / 2.0;
-            double midY = (p0[1] + p1[1]) / 2.0;
+            double midX = clamp((p0[0] + p1[0]) / 2.0, -hw, hw);
+            double midY = clamp((p0[1] + p1[1]) / 2.0, -hh, hh);
 
-            double[] cell = computeSubFrameBounds(midX, midY, hw, hh, existingBars, halfBar);
-            double cLeft = cell[0], cRight = cell[1], cBottom = cell[2], cTop = cell[3];
-            double cellW = Math.max(2.0, cRight - cLeft);
-            double cellH = Math.max(2.0, cTop - cBottom);
-            double cellCenterX = (cLeft + cRight) / 2.0;
-            double cellCenterY = (cBottom + cTop) / 2.0;
+            // Sub-marco donde se dibujó el trazo (delimitado por marco y barras base)
+            double[] bounds = computeSubFrameBounds(midX, midY, hw, hh, baseBars, halfBar);
+            double bLeft = bounds[0], bRight = bounds[1], bBottom = bounds[2], bTop = bounds[3];
+            double bW = Math.max(2.0, bRight - bLeft);
+            double bH = Math.max(2.0, bTop - bBottom);
+            double bCx = (bLeft + bRight) / 2.0;
+            double bCy = (bBottom + bTop) / 2.0;
 
             double drawnDeg = Math.toDegrees(Math.atan2(dy, dx));
             double snappedDeg = snapToNearest45(drawnDeg);
@@ -132,7 +135,7 @@ public class GeometryEngine {
             double ny = ux;
 
             int copies = Math.max(1, stroke.copies);
-            double projSpan = Math.abs(nx) * cellW + Math.abs(ny) * cellH;
+            double projSpan = Math.abs(nx) * bW + Math.abs(ny) * bH;
             double step = (copies > 1) ? (projSpan / (copies + 1.0)) : 0.0;
             lastGap = (copies > 1) ? Math.max(0.0, step - barW) : 0.0;
 
@@ -143,32 +146,38 @@ public class GeometryEngine {
                     "Ext. A: %.1f° tubo (%.1f° tronz.) | Ext. B: %.1f° tubo (%.1f° tronz.) [%s #%d]",
                     degAxis, sawDeg, degAxis, sawDeg, modeLabel, idx + 1);
 
-            double big = Math.hypot(cellW, cellH) * 2.0;
+            double rayLen = Math.hypot(bW, bH) * 2.0;
 
             for (int c = 1; c <= copies; c++) {
                 if (stroke.skippedIndices.contains(c)) continue;
 
                 double offset = (copies == 1) ? 0.0 : (-projSpan / 2.0 + c * step);
-                double px = cellCenterX + nx * offset;
-                double py = cellCenterY + ny * offset;
+                double px = bCx + nx * offset;
+                double py = bCy + ny * offset;
 
-                double[] clipped = clipSegmentToBox(
-                        px - ux * big, py - uy * big,
-                        px + ux * big, py + uy * big,
-                        cLeft, cRight, cBottom, cTop
+                double[] seg = clipSegmentToBox(
+                        px - ux * rayLen, py - uy * rayLen,
+                        px + ux * rayLen, py + uy * rayLen,
+                        bLeft, bRight, bBottom, bTop
                 );
-                if (clipped == null) continue;
 
-                // Asegurar que ambos extremos queden estrictamente dentro del sub-marco
-                double sx = clamp(clipped[0], cLeft, cRight);
-                double sy = clamp(clipped[1], cBottom, cTop);
-                double ex = clamp(clipped[2], cLeft, cRight);
-                double ey = clamp(clipped[3], cBottom, cTop);
+                // Respaldo si el offset cae justo en el borde del sub-marco
+                if (seg == null) {
+                    double cpx = clamp(px, bLeft, bRight);
+                    double cpy = clamp(py, bBottom, bTop);
+                    seg = clipSegmentToBox(
+                            cpx - ux * rayLen, cpy - uy * rayLen,
+                            cpx + ux * rayLen, cpy + uy * rayLen,
+                            bLeft, bRight, bBottom, bTop
+                    );
+                }
 
-                double len = Math.hypot(ex - sx, ey - sy);
-                if (len >= 1.5) {
-                    addPiece(m, idx, c, len, desc, sx, sy, ex, ey);
-                    totalPiecesAdded++;
+                if (seg != null) {
+                    double len = Math.hypot(seg[2] - seg[0], seg[3] - seg[1]);
+                    if (len >= 1.0) {
+                        addPiece(m, idx, c, len, desc, seg[0], seg[1], seg[2], seg[3]);
+                        totalPiecesAdded++;
+                    }
                 }
             }
         }
@@ -203,27 +212,29 @@ public class GeometryEngine {
             double byMin = Math.min(b.y1, b.y2);
             double byMax = Math.max(b.y1, b.y2);
 
-            if (Math.abs(b.x2 - b.x1) < 1.0 && (byMax - byMin) > 5.0) {
+            // División vertical
+            if (Math.abs(b.x2 - b.x1) < 1.5 && (byMax - byMin) > 4.0) {
                 double bx = (b.x1 + b.x2) / 2.0;
-                if (my >= byMin - halfBar && my <= byMax + halfBar) {
-                    if (bx < mx && bx + halfBar > left) left = bx + halfBar;
+                if (my >= byMin - halfBar * 2.0 && my <= byMax + halfBar * 2.0) {
+                    if (bx <= mx && bx + halfBar > left) left = bx + halfBar;
                     if (bx > mx && bx - halfBar < right) right = bx - halfBar;
                 }
             }
-            if (Math.abs(b.y2 - b.y1) < 1.0 && (bxMax - bxMin) > 5.0) {
+            // División horizontal
+            if (Math.abs(b.y2 - b.y1) < 1.5 && (bxMax - bxMin) > 4.0) {
                 double by = (b.y1 + b.y2) / 2.0;
-                if (mx >= bxMin - halfBar && mx <= bxMax + halfBar) {
-                    if (by < my && by + halfBar > bottom) bottom = by + halfBar;
+                if (mx >= bxMin - halfBar * 2.0 && mx <= bxMax + halfBar * 2.0) {
+                    if (by <= my && by + halfBar > bottom) bottom = by + halfBar;
                     if (by > my && by - halfBar < top) top = by - halfBar;
                 }
             }
         }
 
-        if (right <= left + 2.0) {
+        if (right - left < 2.0) {
             left = -hw;
             right = hw;
         }
-        if (top <= bottom + 2.0) {
+        if (top - bottom < 2.0) {
             bottom = -hh;
             top = hh;
         }
