@@ -195,6 +195,44 @@ public class GeometryEngine {
                     double sy = clamp(seg[1], bBottom, bTop);
                     double ex = clamp(seg[2], bLeft, bRight);
                     double ey = clamp(seg[3], bBottom, bTop);
+
+                    // Si la pieza es vertical (o casi vertical), ajustar límites superior/inferior
+                    // según obstáculos horizontales o inclinados en anchorX dentro del sub-marco
+                    if (Math.abs(ux) < 0.25 && !frozenWalls.isEmpty()) {
+                        double localBottom = bBottom;
+                        double localTop = bTop;
+                        double refY = clamp(sMidY, bBottom + 0.1, bTop - 0.1);
+                        for (ProjectModel.CutPiece w : frozenWalls) {
+                            double wMinX = Math.min(w.x1, w.x2) - halfBar;
+                            double wMaxX = Math.max(w.x1, w.x2) + halfBar;
+                            if (anchorX >= wMinX && anchorX <= wMaxX) {
+                                double wy;
+                                if (Math.abs(w.x2 - w.x1) < 1e-4) {
+                                    continue;
+                                } else {
+                                    double t = (anchorX - w.x1) / (w.x2 - w.x1);
+                                    t = Math.max(0.0, Math.min(1.0, t));
+                                    wy = w.y1 + t * (w.y2 - w.y1);
+                                }
+                                if (wy <= refY + 0.25 && wy + halfBar > localBottom) {
+                                    localBottom = wy + halfBar;
+                                }
+                                if (wy > refY - 0.25 && wy - halfBar < localTop) {
+                                    localTop = wy - halfBar;
+                                }
+                            }
+                        }
+                        if (localTop - localBottom >= 1.0) {
+                            sy = clamp(sy, localBottom, localTop);
+                            ey = clamp(ey, localBottom, localTop);
+                            double minY = Math.min(sy, ey);
+                            double maxY = Math.max(sy, ey);
+                            if (maxY - minY >= 0.5) {
+                                sy = minY;
+                                ey = maxY;
+                            }
+                        }
+                    }
                     double len = Math.hypot(ex - sx, ey - sy);
                     if (len >= 0.5) {
                         ProjectModel.CutPiece created = addPiece(m, idx, c, len, desc, sx, sy, ex, ey);
