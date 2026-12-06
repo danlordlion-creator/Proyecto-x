@@ -290,15 +290,15 @@ public class Workshop3DView extends View {
         }
 
         List<Quad3D> innerQuads = new ArrayList<>();
-        for (ProjectModel.CutPiece seg : model.innerSegments) {
-            addRectangularBarQuads(innerQuads, seg.x1, seg.y1, seg.x2, seg.y2,
+        for (int i = 0; i < model.innerSegments.size(); i++) {
+            ProjectModel.CutPiece seg = model.innerSegments.get(i);
+            addJointTrimmedBarQuads(innerQuads, model.innerSegments, i, seg,
                     barFace, barDepth, rx, ry, scale, cx, cy,
                     Color.parseColor("#F59E0B"), Color.parseColor("#B45309"), Color.parseColor("#451A03"));
         }
 
         drawSortedQuads(canvas, outerQuads);
 
-        // Recortar las barras interiores al interior del marco para que nunca sobresalgan a la vista
         canvas.save();
         Path innerClipPath = buildInnerFrameClipPath(rx, ry, scale, cx, cy);
         if (innerClipPath != null) {
@@ -359,6 +359,81 @@ public class Workshop3DView extends View {
             String spText = "Luz libre: " + LocalizationHelper.formatShortLength(model.clearSpacingCm, model.unitSystem);
             canvas.drawText(spText, 18f, h - 22f, spPaint);
         }
+    }
+
+    private void addJointTrimmedBarQuads(List<Quad3D> out,
+                                          List<ProjectModel.CutPiece> allInner,
+                                          int selfIndex,
+                                          ProjectModel.CutPiece seg,
+                                          double faceCm, double depthCm,
+                                          double rx, double ry, float scale, float cx, float cy,
+                                          int frontColor, int sideColor, int edgeColor) {
+        double dx = seg.x2 - seg.x1;
+        double dy = seg.y2 - seg.y1;
+        double len = Math.hypot(dx, dy);
+        if (len < 0.1) return;
+
+        double ux = dx / len;
+        double uy = dy / len;
+        double half = faceCm / 2.0;
+
+        // Recortar cada extremo de la barra si topa perpendicularmente o en ángulo con otro poste
+        double tStart = 0.0;
+        double tEnd = len;
+
+        for (int j = 0; j < allInner.size(); j++) {
+            if (j == selfIndex) continue;
+            ProjectModel.CutPiece other = allInner.get(j);
+            double odx = other.x2 - other.x1;
+            double ody = other.y2 - other.y1;
+            double olen = Math.hypot(odx, ody);
+            if (olen < 1.0) continue;
+
+            // Solo recortar contra postes/travesaños que no sean paralelos a esta barra
+            double cross = Math.abs(ux * (ody / olen) - uy * (odx / olen));
+            if (cross < 0.15) continue;
+
+            double[] hit = segmentIntersection(
+                    seg.x1, seg.y1, seg.x2, seg.y2,
+                    other.x1, other.y1, other.x2, other.y2
+            );
+            if (hit != null) {
+                double tHit = hit[0];
+                double clearance = (half + 0.05) / Math.max(0.25, cross);
+                if (tHit < len * 0.5) {
+                    tStart = Math.max(tStart, tHit + clearance);
+                } else {
+                    tEnd = Math.min(tEnd, tHit - clearance);
+                }
+            }
+        }
+
+        if (tEnd - tStart < 0.4) return;
+
+        double sx1 = seg.x1 + ux * tStart;
+        double sy1 = seg.y1 + uy * tStart;
+        double sx2 = seg.x1 + ux * tEnd;
+        double sy2 = seg.y1 + uy * tEnd;
+
+        addRectangularBarQuads(out, sx1, sy1, sx2, sy2,
+                faceCm, depthCm, rx, ry, scale, cx, cy, frontColor, sideColor, edgeColor);
+    }
+
+    private double[] segmentIntersection(double ax, double ay, double bx, double by,
+                                         double cx, double cy, double dx, double dy) {
+        double rxs = bx - ax;
+        double rys = by - ay;
+        double qpx = dx - cx;
+        double qpy = dy - cy;
+        double denom = rxs * qpy - rys * qpx;
+        if (Math.abs(denom) < 1e-7) return null;
+
+        double t = ((cx - ax) * qpy - (cy - ay) * qpx) / denom;
+        double u = ((cx - ax) * rys - (cy - ay) * rxs) / denom;
+        if (t >= -0.05 && t <= 1.05 && u >= -0.05 && u <= 1.05) {
+            return new double[]{t * Math.hypot(rxs, rys), u};
+        }
+        return null;
     }
 
     private Path buildInnerFrameClipPath(double rx, double ry, float scale, float cx, float cy) {
@@ -482,17 +557,11 @@ public class Workshop3DView extends View {
         double ny = ux * (faceCm / 2.0);
         double hz = depthCm / 2.0;
 
-        double ext = Math.max(faceCm * 1.5, 2.5);
-        double ax1 = x1 - ux * ext;
-        double ay1 = y1 - uy * ext;
-        double ax2 = x2 + ux * ext;
-        double ay2 = y2 + uy * ext;
-
         double[][] poly = new double[][]{
-                {ax1 + nx, ay1 + ny},
-                {ax2 + nx, ay2 + ny},
-                {ax2 - nx, ay2 - ny},
-                {ax1 - nx, ay1 - ny}
+                {x1 + nx, y1 + ny},
+                {x2 + nx, y2 + ny},
+                {x2 - nx, y2 - ny},
+                {x1 - nx, y1 - ny}
         };
 
         addPrismFromPoly(out, poly, hz, rx, ry, scale, cx, cy, frontColor, sideColor, edgeColor);
