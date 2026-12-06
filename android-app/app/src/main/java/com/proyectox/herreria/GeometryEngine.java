@@ -216,11 +216,15 @@ public class GeometryEngine {
             for (int c = 1; c <= allowedCopies; c++) {
                 if (stroke.skippedIndices.contains(c)) continue;
 
+                double centeredIdx = (c - (allowedCopies + 1.0) / 2.0);
                 double offset = (allowedCopies == 1)
                         ? 0.0
-                        : (-spanAlongNormal / 2.0 + c * activeStep);
-                double anchorX = dCx + nx * offset;
-                double anchorY = dCy + ny * offset;
+                        : (centeredIdx * activeStep);
+                double totalShift = offset + (isStraight ? 0.0 : userNormalOffset * 0.5);
+                double originX = isStraight ? dCx : bCx;
+                double originY = isStraight ? dCy : bCy;
+                double anchorX = clamp(originX + nx * totalShift, bLeft + 0.05, bRight - 0.05);
+                double anchorY = clamp(originY + ny * totalShift, bBottom + 0.05, bTop - 0.05);
 
                 double[] seg = clipSegmentToBox(
                         anchorX - ux * rayLen, anchorY - uy * rayLen,
