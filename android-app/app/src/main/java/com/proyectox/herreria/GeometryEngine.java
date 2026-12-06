@@ -207,15 +207,18 @@ public class GeometryEngine {
                 double maxByClear = Math.floor((effectiveClearSpan - minClearCm) / (barW + minClearCm));
                 allowedCopies = Math.max(1, Math.min(copies, (int) maxByClear));
             }
+            double activeStep = spanAlongNormal / (allowedCopies + 1.0);
             if (allowedCopies > 1) {
                 lastGap = Math.max(minClearCm, (effectiveClearSpan - allowedCopies * barW) / (allowedCopies + 1.0));
+            } else {
+                lastGap = Math.max(0.0, effectiveClearSpan - barW);
             }
             for (int c = 1; c <= allowedCopies; c++) {
                 if (stroke.skippedIndices.contains(c)) continue;
 
-                double offset = (copies == 1)
+                double offset = (allowedCopies == 1)
                         ? 0.0
-                        : (-spanAlongNormal / 2.0 + c * step);
+                        : (-spanAlongNormal / 2.0 + c * activeStep);
                 double anchorX = dCx + nx * offset;
                 double anchorY = dCy + ny * offset;
 
