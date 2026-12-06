@@ -26,8 +26,8 @@ public class BlueprintView extends View {
     private boolean brushMode = false;
     private boolean is3D = false;
 
-    private float rotX = -22f;
-    private float rotY = 28f;
+    private float rotX = -20f;
+    private float rotY = 26f;
     private float lastTouchX;
     private float lastTouchY;
 
@@ -62,13 +62,13 @@ public class BlueprintView extends View {
 
         frameFillPaint.setStyle(Paint.Style.FILL);
         frameStrokePaint.setStyle(Paint.Style.STROKE);
-        frameStrokePaint.setColor(Color.parseColor("#475569"));
-        frameStrokePaint.setStrokeWidth(2.2f);
+        frameStrokePaint.setColor(Color.parseColor("#334155"));
+        frameStrokePaint.setStrokeWidth(2.4f);
 
         barFillPaint.setStyle(Paint.Style.FILL);
         barStrokePaint.setStyle(Paint.Style.STROKE);
         barStrokePaint.setColor(Color.parseColor("#78350F"));
-        barStrokePaint.setStrokeWidth(2.2f);
+        barStrokePaint.setStrokeWidth(2.4f);
 
         draftPaint.setStyle(Paint.Style.STROKE);
         draftPaint.setColor(Color.parseColor("#22C55E"));
@@ -108,8 +108,8 @@ public class BlueprintView extends View {
 
     public void setCantoView() {
         this.is3D = true;
-        this.rotX = -12f;
-        this.rotY = 74f;
+        this.rotX = -10f;
+        this.rotY = 68f;
         invalidate();
     }
 
@@ -127,7 +127,7 @@ public class BlueprintView extends View {
         if (model == null) return;
 
         double spanCm = Math.max(40.0, Math.max(model.widthCm, model.heightCm));
-        float avail = Math.min(w, h) * 0.70f;
+        float avail = Math.min(w, h) * 0.68f;
         lastScale = (float) (avail / spanCm);
         lastCenterX = w / 2f;
         lastCenterY = h / 2f;
@@ -147,14 +147,17 @@ public class BlueprintView extends View {
     }
 
     private void draw2D(Canvas canvas) {
+        double visFrameFace = Math.max(model.frameFaceCm, 3.2);
+        double visBarFace = Math.max(model.infillFaceCm, 2.8);
+
         frameFillPaint.setColor(Color.parseColor("#CBD5E1"));
         for (ProjectModel.CutPiece seg : model.outerSegments) {
-            draw2DRectBar(canvas, seg.x1, seg.y1, seg.x2, seg.y2, model.frameFaceCm, frameFillPaint, frameStrokePaint);
+            draw2DRectBar(canvas, seg.x1, seg.y1, seg.x2, seg.y2, visFrameFace, frameFillPaint, frameStrokePaint);
         }
 
         barFillPaint.setColor(Color.parseColor("#F59E0B"));
         for (ProjectModel.CutPiece seg : model.innerSegments) {
-            draw2DRectBar(canvas, seg.x1, seg.y1, seg.x2, seg.y2, model.infillFaceCm, barFillPaint, barStrokePaint);
+            draw2DRectBar(canvas, seg.x1, seg.y1, seg.x2, seg.y2, visBarFace, barFillPaint, barStrokePaint);
         }
 
         for (ProjectModel.CustomStroke s : model.customStrokes) {
@@ -192,18 +195,13 @@ public class BlueprintView extends View {
         int edgeColor;
     }
 
-    /**
-     * Dibuja cada barra como prisma rectangular sólido con sección rectangular visible
-     * en las caras laterales, tapas de corte y frente/reverso.
-     */
     private void draw3DRectangularBars(Canvas canvas) {
         List<Face3D> faces = new ArrayList<>();
 
-        // Escala visual mínima para que el espesor/canto rectangular sea bien legible en pantalla
-        double visFrameFace = Math.max(model.frameFaceCm, 2.6);
-        double visFrameDepth = Math.max(model.frameDepthCm, 4.8);
-        double visBarFace = Math.max(model.infillFaceCm, 2.4);
-        double visBarDepth = Math.max(model.infillDepthCm, 4.6);
+        double visFrameFace = Math.max(model.frameFaceCm, 3.2);
+        double visFrameDepth = Math.max(model.frameDepthCm, 6.0);
+        double visBarFace = Math.max(model.infillFaceCm, 2.8);
+        double visBarDepth = Math.max(model.infillDepthCm, 5.6);
 
         for (ProjectModel.CutPiece seg : model.outerSegments) {
             addRectangularPrism(faces, seg.x1, seg.y1, seg.x2, seg.y2,
@@ -230,7 +228,7 @@ public class BlueprintView extends View {
         fPaint.setStyle(Paint.Style.FILL);
         Paint ePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         ePaint.setStyle(Paint.Style.STROKE);
-        ePaint.setStrokeWidth(2.0f);
+        ePaint.setStrokeWidth(2.2f);
         ePaint.setStrokeJoin(Paint.Join.MITER);
 
         for (Face3D f : faces) {

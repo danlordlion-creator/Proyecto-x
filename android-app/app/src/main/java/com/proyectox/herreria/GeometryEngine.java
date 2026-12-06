@@ -42,7 +42,7 @@ public class GeometryEngine {
             buildRegularPolygon(m, n, spanOut);
         }
 
-        appendBrushStrokesAnchoredAndDistributed(m, m.innerWidthCm, m.innerHeightCm);
+        appendBrushStrokesInSubFrame(m, m.innerWidthCm, m.innerHeightCm);
 
         List<Double> frameCuts = new ArrayList<>();
         for (ProjectModel.CutPiece cp : m.cutList) {
@@ -88,15 +88,19 @@ public class GeometryEngine {
         m.totalProjectQuote = m.totalPurchaseCost + m.totalExtrasCost;
     }
 
-    private static void appendBrushStrokesAnchoredAndDistributed(ProjectModel m, double inW, double inH) {
+    /**
+     * Determina el sub-marco (celda delimitada por el marco y postes existentes) donde se dibuja
+     * el trazo, centra y distribuye de forma uniforme las copias, aplica el ángulo y recorta
+     * cada pieza hasta tocar las fronteras del sub-marco.
+     */
+    private static void appendBrushStrokesInSubFrame(ProjectModel m, double inW, double inH) {
         if (m.customStrokes.isEmpty()) return;
         double hw = inW / 2.0;
         double hh = inH / 2.0;
         double barW = Math.max(0.5, m.infillFaceCm);
         double halfBar = barW / 2.0;
-        double snapRadiusCm = Math.max(12.0, Math.min(inW, inH) * 0.14);
 
-        List<ProjectModel.CutPiece> existingPosts = new ArrayList<>(m.innerSegments);
+        List<ProjectModel.CutPiece> existingBars = new ArrayList<>(m.innerSegments);
         int totalPiecesAdded = 0;
         double lastGap = 0.0;
 
@@ -106,139 +110,64 @@ public class GeometryEngine {
 
             double[] p0 = stroke.pointsCm.get(0);
             double[] p1 = stroke.pointsCm.get(stroke.pointsCm.size() - 1);
-
             double dx = p1[0] - p0[0];
             double dy = p1[1] - p0[1];
-            double rawLen = Math.hypot(dx, dy);
-            if (rawLen < 1.5) continue;
+            if (Math.hypot(dx, dy) < 1.5) continue;
 
-            double baseDeg = detectStraightOrDiagonalDeg(dx, dy);
-            boolean isStraight = (Math.abs(baseDeg % 90.0) < 1.0);
-            int copies = Math.max(1, stroke.copies);
-            double totalDeg = baseDeg + stroke.angleOffsetDeg + m.brushTiltAdjustDeg;
-            double angRad = Math.toRadians(totalDeg);
+            double midX = (p0[0] + p1[0]) / 2.0;
+            double midY = (p0[1] + p1[1]) / 2.0;
 
-            double ux = Math.cos(angRad);
-            double uy = Math.sin(angRad);
+            // Calcular límites del compartimento (sub-marco) alrededor del punto medio del trazo
+            double[] cell = computeSubFrameBounds(midX, midY, hw, hh, existingBars, halfBar);
+            double cLeft = cell[0], cRight = cell[1], cBottom = cell[2], cTop = cell[3];
+            double cellW = Math.max(2.0, cRight - cLeft);
+            double cellH = Math.max(2.0, cTop - cBottom);
+            double cellCenterX = (cLeft + cRight) / 2.0;
+            double cellCenterY = (cBottom + cTop) / 2.0;
+
+            double drawnDeg = Math.toDegrees(Math.atan2(dy, dx));
+            double snappedDeg = snapToNearest45(drawnDeg);
+            double finalDeg = snappedDeg + stroke.angleOffsetDeg + m.brushTiltAdjustDeg;
+            double rad = Math.toRadians(finalDeg);
+
+            double ux = Math.cos(rad);
+            double uy = Math.sin(rad);
+            // Vector perpendicular (normal) para distribuir copias en espacios iguales
             double nx = -uy;
             double ny = ux;
 
-            double degAxis = Math.abs(totalDeg) % 90.0;
+            int copies = Math.max(1, stroke.copies);
+            double projSpan = Math.abs(nx) * cellW + Math.abs(ny) * cellH;
+            double step = (copies > 1) ? (projSpan / (copies + 1.0)) : 0.0;
+            lastGap = (copies > 1) ? Math.max(0.0, step - barW) : 0.0;
+
+            double degAxis = Math.abs(finalDeg) % 90.0;
             double sawDeg = Math.abs(90.0 - degAxis);
-            String modeLabel = isStraight ? "Recta" : "Diagonal";
+            String modeLabel = (Math.abs(snappedDeg % 90.0) < 1.0) ? "Recta" : "Diagonal";
+            String desc = String.format(Locale.US,
+                    "Ext. A: %.1f° tubo (%.1f° tronz.) | Ext. B: %.1f° tubo (%.1f° tronz.) [%s #%d]",
+                    degAxis, sawDeg, degAxis, sawDeg, modeLabel, idx + 1);
 
-            if (isStraight) {
-                double fullNormalSpan = Math.abs(nx) * inW + Math.abs(ny) * inH;
-                double step = (copies > 1) ? (fullNormalSpan / (copies + 1.0)) : 0.0;
-                lastGap = (copies > 1) ? Math.max(0.0, step - barW) : 0.0;
-                double big = Math.hypot(inW, inH) * 2.0;
+            double big = Math.hypot(cellW, cellH) * 2.0;
 
-                for (int c = 1; c <= copies; c++) {
-                    if (stroke.skippedIndices.contains(c)) continue;
-                    double normalOffset = (copies == 1) ? 0.0 : (-fullNormalSpan / 2.0 + c * step);
-                    double cx = nx * normalOffset;
-                    double cy = ny * normalOffset;
+            for (int c = 1; c <= copies; c++) {
+                if (stroke.skippedIndices.contains(c)) continue;
 
-                    double[] clipped = clipSegmentToBox(
-                            cx - ux * big, cy - uy * big,
-                            cx + ux * big, cy + uy * big,
-                            -hw, hw, -hh, hh
-                    );
-                    if (clipped == null) continue;
+                double offset = (copies == 1) ? 0.0 : (-projSpan / 2.0 + c * step);
+                double px = cellCenterX + nx * offset;
+                double py = cellCenterY + ny * offset;
 
-                    double[] trimmed = trimSegmentAtPost(clipped[0], clipped[1], clipped[2], clipped[3], existingPosts);
-                    double sx = trimmed[0], sy = trimmed[1], ex = trimmed[2], ey = trimmed[3];
+                double[] clipped = clipSegmentToBox(
+                        px - ux * big, py - uy * big,
+                        px + ux * big, py + uy * big,
+                        cLeft, cRight, cBottom, cTop
+                );
+                if (clipped == null) continue;
 
-                    boolean hitStartPost = trimmed[4] > 0.5;
-                    boolean hitEndPost = trimmed[5] > 0.5;
-                    if (hitStartPost) {
-                        sx += ux * halfBar;
-                        sy += uy * halfBar;
-                    }
-                    if (hitEndPost) {
-                        ex -= ux * halfBar;
-                        ey -= uy * halfBar;
-                    }
-
-                    double len = Math.hypot(ex - sx, ey - sy);
-                    if (len >= 1.5) {
-                        String desc = buildEndCutsDescription(modeLabel, idx + 1, degAxis, sawDeg,
-                                hitStartPost ? "Poste" : "Marco",
-                                hitEndPost ? "Poste" : "Marco");
-                        addPiece(m, idx, c, len, desc, sx, sy, ex, ey);
-                        totalPiecesAdded++;
-                    }
-                }
-            } else {
-                // Diagonal anclada al poste/marco de inicio y proyectada hacia el poste/marco destino
-                double[] snap0 = snapToNearestPostOrFrame(p0[0], p0[1], existingPosts, hw, hh, snapRadiusCm);
-                double startX = (snap0 != null) ? snap0[0] : p0[0];
-                double startY = (snap0 != null) ? snap0[1] : p0[1];
-
-                // Dirección desde el inicio ajustado hacia el final dibujado (con el ángulo aplicado)
-                double[] snap1 = snapToNearestPostOrFrame(p1[0], p1[1], existingPosts, hw, hh, snapRadiusCm);
-                double targetX = (snap1 != null) ? snap1[0] : p1[0];
-                double targetY = (snap1 != null) ? snap1[1] : p1[1];
-
-                double dirX = targetX - startX;
-                double dirY = targetY - startY;
-                if (Math.hypot(dirX, dirY) > 1.0) {
-                    // Mezclar dirección dibujada con el ángulo diagonal/ajustado
-                    double drawnLen = Math.max(rawLen, Math.hypot(dirX, dirY));
-                    targetX = startX + ux * drawnLen;
-                    targetY = startY + uy * drawnLen;
-                }
-
-                // Recortar al marco y al primer poste que encuentre en el camino
-                double[] boxClip = clipSegmentToBox(startX, startY, targetX, targetY, -hw, hw, -hh, hh);
-                if (boxClip == null) continue;
-
-                double[] postHit = trimSegmentAtPost(boxClip[0], boxClip[1], boxClip[2], boxClip[3], existingPosts);
-                double baseSx = postHit[0];
-                double baseSy = postHit[1];
-                double baseEx = postHit[2];
-                double baseEy = postHit[3];
-                boolean hitStartPost = postHit[4] > 0.5;
-                boolean hitEndPost = postHit[5] > 0.5;
-
-                if (hitStartPost) {
-                    baseSx += ux * halfBar;
-                    baseSy += uy * halfBar;
-                }
-                if (hitEndPost) {
-                    baseEx -= ux * halfBar;
-                    baseEy -= uy * halfBar;
-                }
-
-                double baseLen = Math.hypot(baseEx - baseSx, baseEy - baseSy);
-                if (baseLen < 2.0) continue;
-
-                // Si se multiplica, repartir copias paralelas dentro del ancho del tramo/espacio
-                double spreadSpan = Math.min(baseLen * 0.65, Math.min(inW, inH) * 0.45);
-                double step = (copies > 1) ? (spreadSpan / (copies - 1.0)) : 0.0;
-                lastGap = (copies > 1) ? Math.max(0.0, step - barW) : 0.0;
-
-                for (int c = 1; c <= copies; c++) {
-                    if (stroke.skippedIndices.contains(c)) continue;
-
-                    double off = (copies == 1) ? 0.0 : (-spreadSpan / 2.0 + (c - 1) * step);
-                    double sx = baseSx + nx * off;
-                    double sy = baseSy + ny * off;
-                    double ex = baseEx + nx * off;
-                    double ey = baseEy + ny * off;
-
-                    double[] cClip = clipSegmentToBox(sx, sy, ex, ey, -hw, hw, -hh, hh);
-                    if (cClip == null) continue;
-                    double[] cTrim = trimSegmentAtPost(cClip[0], cClip[1], cClip[2], cClip[3], existingPosts);
-
-                    double len = Math.hypot(cTrim[2] - cTrim[0], cTrim[3] - cTrim[1]);
-                    if (len >= 2.0) {
-                        String desc = buildEndCutsDescription(modeLabel, idx + 1, degAxis, sawDeg,
-                                hitStartPost ? "Poste" : "Marco",
-                                (hitEndPost || cTrim[5] > 0.5) ? "Poste" : "Marco");
-                        addPiece(m, idx, c, len, desc, cTrim[0], cTrim[1], cTrim[2], cTrim[3]);
-                        totalPiecesAdded++;
-                    }
+                double len = Math.hypot(clipped[2] - clipped[0], clipped[3] - clipped[1]);
+                if (len >= 1.5) {
+                    addPiece(m, idx, c, len, desc, clipped[0], clipped[1], clipped[2], clipped[3]);
+                    totalPiecesAdded++;
                 }
             }
         }
@@ -256,14 +185,71 @@ public class GeometryEngine {
         }
     }
 
-    private static String buildEndCutsDescription(String modeLabel, int groupNum,
-                                                  double degAxis, double sawDeg,
-                                                  String startTarget, String endTarget) {
-        return String.format(Locale.US,
-                "Ext. A (%s): %.1f° tubo (%.1f° tronz.) | Ext. B (%s): %.1f° tubo (%.1f° tronz.) [%s #%d]",
-                startTarget, degAxis, sawDeg,
-                endTarget, degAxis, sawDeg,
-                modeLabel, groupNum);
+    /**
+     * Encuentra la celda rectangular {left, right, bottom, top} delimitada por el marco
+     * y las barras interiores existentes donde cae (mx, my).
+     */
+    private static double[] computeSubFrameBounds(double mx, double my, double hw, double hh,
+                                                  List<ProjectModel.CutPiece> bars, double halfBar) {
+        double left = -hw;
+        double right = hw;
+        double bottom = -hh;
+        double top = hh;
+
+        for (ProjectModel.CutPiece b : bars) {
+            double bxMin = Math.min(b.x1, b.x2);
+            double bxMax = Math.max(b.x1, b.x2);
+            double byMin = Math.min(b.y1, b.y2);
+            double byMax = Math.max(b.y1, b.y2);
+
+            // Barra vertical
+            if (Math.abs(b.x2 - b.x1) < 1.0 && (byMax - byMin) > 5.0) {
+                double bx = (b.x1 + b.x2) / 2.0;
+                if (my >= byMin - halfBar && my <= byMax + halfBar) {
+                    if (bx < mx && bx + halfBar > left) left = bx + halfBar;
+                    if (bx > mx && bx - halfBar < right) right = bx - halfBar;
+                }
+            }
+            // Barra horizontal
+            if (Math.abs(b.y2 - b.y1) < 1.0 && (bxMax - bxMin) > 5.0) {
+                double by = (b.y1 + b.y2) / 2.0;
+                if (mx >= bxMin - halfBar && mx <= bxMax + halfBar) {
+                    if (by < my && by + halfBar > bottom) bottom = by + halfBar;
+                    if (by > my && by - halfBar < top) top = by - halfBar;
+                }
+            }
+        }
+
+        if (right <= left + 2.0) {
+            left = -hw;
+            right = hw;
+        }
+        if (top <= bottom + 2.0) {
+            bottom = -hh;
+            top = hh;
+        }
+        return new double[]{left, right, bottom, top};
+    }
+
+    private static double snapToNearest45(double deg) {
+        double[] candidates = new double[]{-135.0, -90.0, -45.0, 0.0, 45.0, 90.0, 135.0, 180.0};
+        double best = 0.0;
+        double bestDiff = Double.MAX_VALUE;
+        for (double cand : candidates) {
+            double diff = Math.abs(normalizeDiffDeg(deg, cand));
+            if (diff < bestDiff) {
+                bestDiff = diff;
+                best = cand;
+            }
+        }
+        return best;
+    }
+
+    private static double normalizeDiffDeg(double a, double b) {
+        double d = (a - b) % 360.0;
+        if (d > 180.0) d -= 360.0;
+        if (d < -180.0) d += 360.0;
+        return d;
     }
 
     private static void addPiece(ProjectModel m, int strokeIdx, int memberIdx, double len, String desc,
@@ -277,108 +263,6 @@ public class GeometryEngine {
         m.cutList.add(new ProjectModel.CutPiece(
                 "Interior", m.infillProfileName, 1, len, desc, 0, 0, 0, 0
         ));
-    }
-
-    private static double[] snapToNearestPostOrFrame(double x, double y,
-                                                     List<ProjectModel.CutPiece> posts,
-                                                     double hw, double hh, double maxDist) {
-        double bestD = maxDist;
-        double[] bestPt = null;
-
-        for (ProjectModel.CutPiece p : posts) {
-            double[] pt = closestPointOnSegment(x, y, p.x1, p.y1, p.x2, p.y2);
-            double d = Math.hypot(x - pt[0], y - pt[1]);
-            if (d < bestD) {
-                bestD = d;
-                bestPt = pt;
-            }
-        }
-
-        double[][] edges = new double[][]{
-                {-hw, -hh, hw, -hh}, {hw, -hh, hw, hh},
-                {hw, hh, -hw, hh}, {-hw, hh, -hw, -hh}
-        };
-        for (double[] e : edges) {
-            double[] pt = closestPointOnSegment(x, y, e[0], e[1], e[2], e[3]);
-            double d = Math.hypot(x - pt[0], y - pt[1]);
-            if (d < bestD) {
-                bestD = d;
-                bestPt = pt;
-            }
-        }
-        return bestPt;
-    }
-
-    private static double[] closestPointOnSegment(double x, double y, double x1, double y1, double x2, double y2) {
-        double vx = x2 - x1;
-        double vy = y2 - y1;
-        double lenSq = vx * vx + vy * vy;
-        double t = (lenSq > 1e-6) ? (((x - x1) * vx + (y - y1) * vy) / lenSq) : 0.0;
-        t = Math.max(0.0, Math.min(1.0, t));
-        return new double[]{x1 + t * vx, y1 + t * vy};
-    }
-
-    private static double detectStraightOrDiagonalDeg(double dx, double dy) {
-        double deg = Math.toDegrees(Math.atan2(dy, dx));
-        double norm = ((deg % 180.0) + 180.0) % 180.0;
-        double dist0 = Math.min(norm, 180.0 - norm);
-        double dist90 = Math.abs(norm - 90.0);
-        double dist45 = Math.abs(norm - 45.0);
-        double dist135 = Math.abs(norm - 135.0);
-
-        double minStraight = Math.min(dist0, dist90);
-        double minDiag = Math.min(dist45, dist135);
-
-        if (minStraight <= minDiag) {
-            return (dist0 <= dist90) ? 0.0 : 90.0;
-        } else {
-            return (dist45 <= dist135) ? 45.0 : 135.0;
-        }
-    }
-
-    private static double[] trimSegmentAtPost(double x1, double y1, double x2, double y2,
-                                             List<ProjectModel.CutPiece> posts) {
-        double bestEndT = 1.0;
-        boolean hitEnd = false;
-
-        double bestStartT = 0.0;
-        boolean hitStart = false;
-
-        for (ProjectModel.CutPiece p : posts) {
-            double[] hit = segmentIntersectParam(x1, y1, x2, y2, p.x1, p.y1, p.x2, p.y2);
-            if (hit != null) {
-                double tSeg = hit[0];
-                double distFromStart = Math.hypot(hit[1] - x1, hit[2] - y1);
-                double distToEnd = Math.hypot(x2 - hit[1], y2 - hit[2]);
-
-                if (distFromStart > 2.5 && tSeg > 0.02 && tSeg < bestEndT) {
-                    bestEndT = tSeg;
-                    hitEnd = true;
-                } else if (distToEnd > 2.5 && tSeg < 0.98 && tSeg > bestStartT) {
-                    bestStartT = tSeg;
-                    hitStart = true;
-                }
-            }
-        }
-
-        double rx1 = x1 + (x2 - x1) * bestStartT;
-        double ry1 = y1 + (y2 - y1) * bestStartT;
-        double rx2 = x1 + (x2 - x1) * bestEndT;
-        double ry2 = y1 + (y2 - y1) * bestEndT;
-
-        return new double[]{rx1, ry1, rx2, ry2, hitStart ? 1.0 : 0.0, hitEnd ? 1.0 : 0.0};
-    }
-
-    private static double[] segmentIntersectParam(double ax, double ay, double bx, double by,
-                                                  double cx, double cy, double dx, double dy) {
-        double rxs = (bx - ax) * (dy - cy) - (by - ay) * (dx - cx);
-        if (Math.abs(rxs) < 1e-7) return null;
-        double t = ((cx - ax) * (dy - cy) - (cy - ay) * (dx - cx)) / rxs;
-        double u = ((cx - ax) * (by - ay) - (cy - ay) * (bx - ax)) / rxs;
-        if (t >= 0.0 && t <= 1.0 && u >= 0.0 && u <= 1.0) {
-            return new double[]{t, ax + t * (bx - ax), ay + t * (by - ay)};
-        }
-        return null;
     }
 
     private static double[] clipSegmentToBox(double x1, double y1, double x2, double y2,
