@@ -3,6 +3,8 @@ package com.proyectox.herreria;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.View;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
@@ -25,12 +27,14 @@ public class MainActivity extends AppCompatActivity {
     private Workshop3DView workshop3DView;
     private TextView tvLiveBanner;
     private TextView tvBarCount;
+    private TextView tvSecondCount;
     private TextView tvResultsReport;
+    private Button btnToggleBrush;
 
     private Spinner spShape, spFrameProfile, spInfillType, spInfillProfile;
     private EditText etWidthCm, etHeightCm, etFrameGauge, etFrameStockLen, etFrameStockPrice;
-    private EditText etInfillPrice, etHubDiameter, etKerfMm, etMinScrapCm, etConsumables, etLaborCost;
-    private CheckBox cbOuterMeasure, cbMitreCut, cbFrameEdgeOn;
+    private EditText etInfillPrice, etHubDiameter, etKerfMm, etMinScrapCm, etConsumables, etLaborCost, etPaintCost;
+    private CheckBox cbOuterMeasure, cbMitreCut, cbFrameEdgeOn, cbSecondDirection, cbShowCenterHub;
 
     private static class ProfileOption {
         final String name;
@@ -70,7 +74,9 @@ public class MainActivity extends AppCompatActivity {
         workshop3DView = findViewById(R.id.workshop3DView);
         tvLiveBanner = findViewById(R.id.tvLiveBanner);
         tvBarCount = findViewById(R.id.tvBarCount);
+        tvSecondCount = findViewById(R.id.tvSecondCount);
         tvResultsReport = findViewById(R.id.tvResultsReport);
+        btnToggleBrush = findViewById(R.id.btnToggleBrush);
 
         spShape = findViewById(R.id.spShape);
         spFrameProfile = findViewById(R.id.spFrameProfile);
@@ -89,14 +95,42 @@ public class MainActivity extends AppCompatActivity {
         etMinScrapCm = findViewById(R.id.etMinScrapCm);
         etConsumables = findViewById(R.id.etConsumables);
         etLaborCost = findViewById(R.id.etLaborCost);
+        etPaintCost = findViewById(R.id.etPaintCost);
 
         cbOuterMeasure = findViewById(R.id.cbOuterMeasure);
         cbMitreCut = findViewById(R.id.cbMitreCut);
         cbFrameEdgeOn = findViewById(R.id.cbFrameEdgeOn);
+        cbSecondDirection = findViewById(R.id.cbSecondDirection);
+        cbShowCenterHub = findViewById(R.id.cbShowCenterHub);
 
         setupSpinners();
+        setupLiveTextWatchers();
         setupButtons();
         recalculateAll();
+    }
+
+    private void setupLiveTextWatchers() {
+        TextWatcher liveWatcher = new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                recalculateAll();
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+            }
+        };
+
+        etWidthCm.addTextChangedListener(liveWatcher);
+        etHeightCm.addTextChangedListener(liveWatcher);
+        etLaborCost.addTextChangedListener(liveWatcher);
+        etConsumables.addTextChangedListener(liveWatcher);
+        etPaintCost.addTextChangedListener(liveWatcher);
+        etHubDiameter.addTextChangedListener(liveWatcher);
     }
 
     private void setupSpinners() {
@@ -111,7 +145,10 @@ public class MainActivity extends AppCompatActivity {
                 ProjectModel.InfillType.VERTICAL.label,
                 ProjectModel.InfillType.HORIZONTAL.label,
                 ProjectModel.InfillType.DIAGONAL.label,
+                ProjectModel.InfillType.CROSS_HV.label,
+                ProjectModel.InfillType.CROSS_X.label,
                 ProjectModel.InfillType.PIZZA_RADIAL.label,
+                ProjectModel.InfillType.CUSTOM_BRUSH.label,
                 ProjectModel.InfillType.NONE.label
         };
         spInfillType.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, infills));
@@ -123,6 +160,9 @@ public class MainActivity extends AppCompatActivity {
         AdapterView.OnItemSelectedListener recalcListener = new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (spInfillType.getSelectedItemPosition() == 6 && !workshop3DView.isBrushMode()) {
+                    enableBrush(true);
+                }
                 recalculateAll();
             }
 
@@ -137,10 +177,45 @@ public class MainActivity extends AppCompatActivity {
         spInfillProfile.setOnItemSelectedListener(recalcListener);
     }
 
+    private void enableBrush(boolean on) {
+        workshop3DView.setBrushMode(on, this::recalculateAll);
+        btnToggleBrush.setText(on ? "Pincel: ON" : "Pincel: OFF");
+    }
+
     private void setupButtons() {
-        findViewById(R.id.btnView2D).setOnClickListener(v -> workshop3DView.setPresetView(0f, 0f));
-        findViewById(R.id.btnView3D).setOnClickListener(v -> workshop3DView.setPresetView(-24f, 32f));
-        findViewById(R.id.btnViewEdge).setOnClickListener(v -> workshop3DView.setPresetView(-12f, 75f));
+        findViewById(R.id.btnView2D).setOnClickListener(v -> {
+            enableBrush(false);
+            workshop3DView.setPresetView(0f, 0f);
+        });
+        findViewById(R.id.btnView3D).setOnClickListener(v -> {
+            enableBrush(false);
+            workshop3DView.setPresetView(-24f, 32f);
+        });
+        findViewById(R.id.btnViewEdge).setOnClickListener(v -> {
+            enableBrush(false);
+            workshop3DView.setPresetView(-12f, 75f);
+        });
+
+        btnToggleBrush.setOnClickListener(v -> {
+            boolean next = !workshop3DView.isBrushMode();
+            enableBrush(next);
+            if (next) {
+                spInfillType.setSelection(6); // Dibujo libre con Pincel
+            }
+            recalculateAll();
+        });
+
+        findViewById(R.id.btnApplyBrush).setOnClickListener(v -> {
+            enableBrush(false);
+            spInfillType.setSelection(6);
+            recalculateAll();
+            Toast.makeText(this, "Trazos convertidos a cortes de material", Toast.LENGTH_SHORT).show();
+        });
+
+        findViewById(R.id.btnClearBrush).setOnClickListener(v -> {
+            model.customStrokes.clear();
+            recalculateAll();
+        });
 
         findViewById(R.id.btnMinusBar).setOnClickListener(v -> {
             if (model.infillCount > 0) {
@@ -158,9 +233,27 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
+        findViewById(R.id.btnMinusSecond).setOnClickListener(v -> {
+            if (model.secondCount > 0) {
+                model.secondCount--;
+                tvSecondCount.setText(String.valueOf(model.secondCount));
+                recalculateAll();
+            }
+        });
+
+        findViewById(R.id.btnPlusSecond).setOnClickListener(v -> {
+            if (model.secondCount < 40) {
+                model.secondCount++;
+                tvSecondCount.setText(String.valueOf(model.secondCount));
+                recalculateAll();
+            }
+        });
+
         cbOuterMeasure.setOnCheckedChangeListener((b, c) -> recalculateAll());
         cbMitreCut.setOnCheckedChangeListener((b, c) -> recalculateAll());
         cbFrameEdgeOn.setOnCheckedChangeListener((b, c) -> recalculateAll());
+        cbSecondDirection.setOnCheckedChangeListener((b, c) -> recalculateAll());
+        cbShowCenterHub.setOnCheckedChangeListener((b, c) -> recalculateAll());
 
         Button btnRecalc = findViewById(R.id.btnRecalculate);
         btnRecalc.setOnClickListener(v -> recalculateAll());
@@ -179,7 +272,10 @@ public class MainActivity extends AppCompatActivity {
         if (iIdx == 0) model.infillType = ProjectModel.InfillType.VERTICAL;
         else if (iIdx == 1) model.infillType = ProjectModel.InfillType.HORIZONTAL;
         else if (iIdx == 2) model.infillType = ProjectModel.InfillType.DIAGONAL;
-        else if (iIdx == 3) model.infillType = ProjectModel.InfillType.PIZZA_RADIAL;
+        else if (iIdx == 3) model.infillType = ProjectModel.InfillType.CROSS_HV;
+        else if (iIdx == 4) model.infillType = ProjectModel.InfillType.CROSS_X;
+        else if (iIdx == 5) model.infillType = ProjectModel.InfillType.PIZZA_RADIAL;
+        else if (iIdx == 6) model.infillType = ProjectModel.InfillType.CUSTOM_BRUSH;
         else model.infillType = ProjectModel.InfillType.NONE;
 
         ProfileOption fp = profileOptions[spFrameProfile.getSelectedItemPosition()];
@@ -197,6 +293,8 @@ public class MainActivity extends AppCompatActivity {
         model.isOuterMeasure = cbOuterMeasure.isChecked();
         model.frameMitreCut = cbMitreCut.isChecked();
         model.frameEdgeOn = cbFrameEdgeOn.isChecked();
+        model.enableSecondDirection = cbSecondDirection.isChecked();
+        model.showCenterHubCircle = cbShowCenterHub.isChecked();
 
         model.frameGauge = etFrameGauge.getText().toString().trim();
         model.frameStockLenM = Math.max(1.0, parseDouble(etFrameStockLen, 6.0));
@@ -204,11 +302,12 @@ public class MainActivity extends AppCompatActivity {
 
         model.infillStockLenM = model.frameStockLenM;
         model.infillStockPrice = Math.max(0.0, parseDouble(etInfillPrice, 240.0));
-        model.centerHubDiameterCm = Math.max(2.0, parseDouble(etHubDiameter, 12.0));
+        model.centerHubDiameterCm = Math.max(0.0, parseDouble(etHubDiameter, 0.0));
         model.kerfMm = Math.max(0.0, parseDouble(etKerfMm, 2.5));
         model.minUsableScrapCm = Math.max(0.0, parseDouble(etMinScrapCm, 25.0));
-        model.consumablesCost = Math.max(0.0, parseDouble(etConsumables, 80.0));
-        model.laborCost = Math.max(0.0, parseDouble(etLaborCost, 450.0));
+        model.laborCost = Math.max(0.0, parseDouble(etLaborCost, 0.0));
+        model.consumablesCost = Math.max(0.0, parseDouble(etConsumables, 0.0));
+        model.paintCost = Math.max(0.0, parseDouble(etPaintCost, 0.0));
 
         GeometryEngine.calculate(model);
         workshop3DView.setModel(model);
@@ -218,7 +317,7 @@ public class MainActivity extends AppCompatActivity {
         StringBuilder sb = new StringBuilder();
         sb.append("=== LISTA DE CORTES ===\n");
         for (ProjectModel.CutPiece cp : model.cutList) {
-            sb.append(String.format(Locale.US, "• %dx %s | %.2f cm | %s\n",
+            sb.append(String.format(Locale.US, "• %dx %s | %.2f cm\n  %s\n",
                     cp.quantity, cp.profileName, cp.lengthCm, cp.cutAngles));
         }
 
@@ -230,18 +329,20 @@ public class MainActivity extends AppCompatActivity {
         }
 
         sb.append("\n=== RESUMEN DE COSTOS ===\n");
-        sb.append(String.format(Locale.US, "• Costo Tramos Completos: $%.2f MXN\n", model.totalPurchaseCost));
-        sb.append(String.format(Locale.US, "• Consumibles + Mano Obra: $%.2f MXN\n", model.consumablesCost + model.laborCost));
-        sb.append(String.format(Locale.US, "• TOTAL SUGERIDO CLIENTE: $%.2f MXN\n", model.totalProjectQuote));
+        sb.append(String.format(Locale.US, "• Tramos de material: $%.2f MXN\n", model.totalPurchaseCost));
+        sb.append(String.format(Locale.US, "• Mano de obra:     $%.2f MXN\n", model.laborCost));
+        sb.append(String.format(Locale.US, "• Consumibles:      $%.2f MXN\n", model.consumablesCost));
+        sb.append(String.format(Locale.US, "• Pintura:          $%.2f MXN\n", model.paintCost));
+        sb.append(String.format(Locale.US, "• TOTAL GENERAL:    $%.2f MXN\n", model.totalProjectQuote));
 
         tvResultsReport.setText(sb.toString());
     }
 
     private void appendStockText(StringBuilder sb, ProjectModel.StockResult sr) {
         sb.append(sr.roleTitle).append(" - ").append(sr.profileDesc).append("\n");
-        sb.append(String.format(Locale.US, "  Tramos a comprar: %d (Costo: $%.2f MXN)\n",
+        sb.append(String.format(Locale.US, "  Tramos a comprar: %d ($%.2f MXN)\n",
                 sr.stockBarsNeeded, sr.purchaseCost));
-        sb.append(String.format(Locale.US, "  Sobrante útil: %.1f cm | Merma no usable: %.1f cm\n",
+        sb.append(String.format(Locale.US, "  Sobrante útil: %.1f cm | Merma: %.1f cm\n",
                 sr.usableScrapCm, sr.wasteScrapCm));
         for (String layout : sr.barLayouts) {
             sb.append("  ").append(layout).append("\n");

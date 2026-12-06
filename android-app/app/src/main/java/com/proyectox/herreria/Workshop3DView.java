@@ -13,13 +13,21 @@ import java.util.Locale;
 
 public class Workshop3DView extends View {
 
+    public interface OnBrushStrokeListener {
+        void onStrokeFinished();
+    }
+
     private ProjectModel model;
+    private boolean brushMode = false;
+    private OnBrushStrokeListener strokeListener;
+
     private float rotX = -24f;
     private float rotY = 30f;
     private float zoom = 1.0f;
 
     private float lastTouchX;
     private float lastTouchY;
+    private ProjectModel.CustomStroke activeStroke;
 
     private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint gridPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -29,6 +37,7 @@ public class Workshop3DView extends View {
     private final Paint infillFrontPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint infillSidePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint edgePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint brushPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint dimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     public Workshop3DView(Context context) {
@@ -65,8 +74,13 @@ public class Workshop3DView extends View {
         edgePaint.setStyle(Paint.Style.STROKE);
         edgePaint.setStrokeWidth(2.0f);
 
+        brushPaint.setColor(Color.parseColor("#22C55E"));
+        brushPaint.setStyle(Paint.Style.STROKE);
+        brushPaint.setStrokeWidth(5f);
+        brushPaint.setStrokeCap(Paint.Cap.ROUND);
+
         dimPaint.setColor(Color.parseColor("#38BDF8"));
-        dimPaint.setTextSize(30f);
+        dimPaint.setTextSize(28f);
         dimPaint.setFakeBoldText(true);
     }
 
@@ -75,15 +89,68 @@ public class Workshop3DView extends View {
         invalidate();
     }
 
+    public void setBrushMode(boolean enabled, OnBrushStrokeListener listener) {
+        this.brushMode = enabled;
+        this.strokeListener = listener;
+        if (enabled) {
+            rotX = 0f;
+            rotY = 0f;
+        }
+        invalidate();
+    }
+
+    public boolean isBrushMode() {
+        return brushMode;
+    }
+
     public void setPresetView(float rx, float ry) {
+        this.brushMode = false;
         this.rotX = rx;
         this.rotY = ry;
         invalidate();
     }
 
+    private float currentScale(int w, int h) {
+        double maxDim = (model != null) ? Math.max(model.widthCm, model.heightCm) : 100.0;
+        if (maxDim <= 0) maxDim = 100.0;
+        return (float) ((Math.min(w, h) * 0.62) / maxDim) * zoom;
+    }
+
     @Override
     public boolean onTouchEvent(MotionEvent event) {
         getParent().requestDisallowInterceptTouchEvent(true);
+        if (model == null) return false;
+
+        if (brushMode) {
+            float sc = currentScale(getWidth(), getHeight());
+            float cx = getWidth() / 2f;
+            float cy = getHeight() / 2f + 10f;
+            double xCm = (event.getX() - cx) / sc;
+            double yCm = (event.getY() - cy) / sc;
+
+            int act = event.getActionMasked();
+            if (act == MotionEvent.ACTION_DOWN) {
+                activeStroke = new ProjectModel.CustomStroke();
+                activeStroke.pointsCm.add(new double[]{xCm, yCm});
+                model.customStrokes.add(activeStroke);
+                invalidate();
+                return true;
+            } else if (act == MotionEvent.ACTION_MOVE && activeStroke != null) {
+                double[] prev = activeStroke.pointsCm.get(activeStroke.pointsCm.size() - 1);
+                if (Math.hypot(xCm - prev[0], yCm - prev[1]) >= 2.0) {
+                    activeStroke.pointsCm.add(new double[]{xCm, yCm});
+                    invalidate();
+                }
+                return true;
+            } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                activeStroke = null;
+                if (strokeListener != null) strokeListener.onStrokeFinished();
+                invalidate();
+                return true;
+            }
+            return true;
+        }
+
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 lastTouchX = event.getX();
@@ -115,10 +182,7 @@ public class Workshop3DView extends View {
 
         if (model == null) return;
 
-        double maxDim = Math.max(model.widthCm, model.heightCm);
-        if (maxDim <= 0) maxDim = 100.0;
-        float scale = (float) ((Math.min(w, h) * 0.62) / maxDim) * zoom;
-
+        float scale = currentScale(w, h);
         float cx = w / 2f;
         float cy = h / 2f + 10f;
 
@@ -128,7 +192,7 @@ public class Workshop3DView extends View {
                     cx, cy, scale, infillFrontPaint, infillSidePaint, infillSidePaint);
         }
 
-        if (model.infillType == ProjectModel.InfillType.PIZZA_RADIAL && !model.innerSegments.isEmpty()) {
+        if (model.infillType == ProjectModel.InfillType.PIZZA_RADIAL && model.showCenterHubCircle && model.centerHubDiameterCm > 0.5) {
             drawCenterHub(canvas, model.centerHubDiameterCm / 2.0, model.infillDepthCm, cx, cy, scale);
         }
 
@@ -138,15 +202,27 @@ public class Workshop3DView extends View {
                     cx, cy, scale, faceFrontPaint, faceSidePaint, faceTopPaint);
         }
 
+        // Dibujar trazos libres del pincel si existen
+        for (ProjectModel.CustomStroke stroke : model.customStrokes) {
+            if (stroke.pointsCm.size() < 2) continue;
+            Path p = new Path();
+            for (int i = 0; i < stroke.pointsCm.size(); i++) {
+                float[] pt = project(stroke.pointsCm.get(i)[0], stroke.pointsCm.get(i)[1], 0, cx, cy, scale);
+                if (i == 0) p.moveTo(pt[0], pt[1]);
+                else p.lineTo(pt[0], pt[1]);
+            }
+            canvas.drawPath(p, brushPaint);
+        }
+
+        String modeLabel = brushMode ? "PINCEL ACTIVO (Dibuja líneas)" : String.format(Locale.US, "3D (X:%.0f° Y:%.0f°)", rotX, rotY % 360);
         canvas.drawText(
-                String.format(Locale.US, "Vista 3D (Giro X:%.0f° Y:%.0f°) | Perfil: %.1f x %.1f cm",
-                        rotX, rotY % 360, model.frameFaceCm, model.frameDepthCm),
-                24f, 40f, dimPaint
+                String.format(Locale.US, "%s | Perfil: %.1f x %.1f cm", modeLabel, model.frameFaceCm, model.frameDepthCm),
+                20f, 36f, dimPaint
         );
         if (model.clearSpacingCm > 0) {
             canvas.drawText(
                     String.format(Locale.US, "Luz libre entre barrotes: %.1f cm", model.clearSpacingCm),
-                    24f, h - 24f, dimPaint
+                    20f, h - 20f, dimPaint
             );
         }
     }

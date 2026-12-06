@@ -22,7 +22,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Desliza la figura para girar en 3D • Calcula ángulos, tramos de 6m y plano PDF"
+            android:text="Gira en 3D o usa Pincel • Ángulos, tramos de 6m, costos y plano PDF"
             android:textColor="#94A3B8"
             android:textSize="12sp"
             android:layout_marginBottom="8dp" />
@@ -30,8 +30,46 @@
         <com.proyectox.herreria.Workshop3DView
             android:id="@+id/workshop3DView"
             android:layout_width="match_parent"
-            android:layout_height="250dp" />
+            android:layout_height="260dp" />
 
+        <!-- Fila 1 de vistas: sin cortes en botones -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="8dp">
+
+            <Button
+                android:id="@+id/btnView2D"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:maxLines="1"
+                android:text="2D Frente"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnView3D"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:layout_marginStart="6dp"
+                android:maxLines="1"
+                android:text="3D Isométrica"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnViewEdge"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:layout_marginStart="6dp"
+                android:maxLines="1"
+                android:text="Canto"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <!-- Fila 2: Pincel para dibujar barrotes -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -40,29 +78,40 @@
             android:layout_marginBottom="8dp">
 
             <Button
-                android:id="@+id/btnView2D"
+                android:id="@+id/btnToggleBrush"
                 android:layout_width="0dp"
-                android:layout_height="40dp"
-                android:layout_weight="1"
-                android:text="2D Frente"
-                android:textSize="12sp" />
+                android:layout_height="46dp"
+                android:layout_weight="1.3"
+                android:backgroundTint="#22C55E"
+                android:maxLines="1"
+                android:text="Pincel: OFF"
+                android:textColor="#0F172A"
+                android:textSize="12sp"
+                android:textStyle="bold" />
 
             <Button
-                android:id="@+id/btnView3D"
+                android:id="@+id/btnApplyBrush"
                 android:layout_width="0dp"
-                android:layout_height="40dp"
-                android:layout_weight="1"
+                android:layout_height="46dp"
+                android:layout_weight="1.2"
                 android:layout_marginStart="6dp"
-                android:text="3D Isométrica"
-                android:textSize="12sp" />
+                android:backgroundTint="#38BDF8"
+                android:maxLines="1"
+                android:text="A Material"
+                android:textColor="#0F172A"
+                android:textSize="12sp"
+                android:textStyle="bold" />
 
             <Button
-                android:id="@+id/btnViewEdge"
+                android:id="@+id/btnClearBrush"
                 android:layout_width="0dp"
-                android:layout_height="40dp"
-                android:layout_weight="1"
+                android:layout_height="46dp"
+                android:layout_weight="0.9"
                 android:layout_marginStart="6dp"
-                android:text="Vista Canto"
+                android:backgroundTint="#475569"
+                android:maxLines="1"
+                android:text="Borrar"
+                android:textColor="#FFFFFF"
                 android:textSize="12sp" />
         </LinearLayout>
 
@@ -77,10 +126,11 @@
             android:textStyle="bold"
             android:layout_marginBottom="10dp" />
 
+        <!-- 1. FIGURA Y MEDIDAS -->
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="1. FIGURA Y MEDIDAS GENERALES"
+            android:text="1. FIGURA Y MEDIDAS (CAMBIO EN VIVO)"
             android:textColor="#F59E0B"
             android:textStyle="bold"
             android:textSize="14sp" />
@@ -151,6 +201,7 @@
                 android:textColor="#E2E8F0" />
         </LinearLayout>
 
+        <!-- 2. PERFIL DE MARCO -->
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -179,7 +230,7 @@
                 android:layout_height="44dp"
                 android:layout_weight="1"
                 android:background="#1E293B"
-                android:hint="Calibre (ej. 16)"
+                android:hint="Calibre"
                 android:padding="8dp"
                 android:text="Cal. 16"
                 android:textColor="#FFFFFF" />
@@ -216,13 +267,14 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:checked="true"
-            android:text="Perfil de canto (lado angosto al frente, lado ancho de fondo)"
+            android:text="Perfil de canto (lado angosto al frente, ancho de fondo)"
             android:textColor="#E2E8F0" />
 
+        <!-- 3. BARROTES / DISEÑO INTERIOR -->
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="3. PROTECTORES / PIEZAS DE EN MEDIO"
+            android:text="3. BARROTES / DISEÑO INTERIOR Y DOBLE SENTIDO"
             android:textColor="#F59E0B"
             android:textStyle="bold"
             android:textSize="14sp"
@@ -252,7 +304,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Cantidad barrotes:"
+                android:text="Barrotes / Rayos:"
                 android:textColor="#E2E8F0"
                 android:textSize="13sp" />
 
@@ -265,7 +317,7 @@
 
             <TextView
                 android:id="@+id/tvBarCount"
-                android:layout_width="40dp"
+                android:layout_width="38dp"
                 android:layout_height="wrap_content"
                 android:gravity="center"
                 android:text="4"
@@ -293,11 +345,61 @@
                 android:textColor="#FFFFFF" />
         </LinearLayout>
 
+        <!-- Doble sentido / cuadrícula -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
-            android:layout_marginTop="6dp">
+            android:gravity="center_vertical"
+            android:layout_marginTop="4dp">
+
+            <CheckBox
+                android:id="@+id/cbSecondDirection"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1.5"
+                android:text="2do sentido / cuadrícula"
+                android:textColor="#E2E8F0"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/btnMinusSecond"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:text="-" />
+
+            <TextView
+                android:id="@+id/tvSecondCount"
+                android:layout_width="32dp"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:text="3"
+                android:textColor="#FFFFFF"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnPlusSecond"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:text="+" />
+        </LinearLayout>
+
+        <!-- Centro / disco opcional + disco corte + sobrante útil -->
+        <CheckBox
+            android:id="@+id/cbShowCenterHub"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:checked="false"
+            android:text="Mostrar aro/centro en modo Radial (si no, llegan directo al centro)"
+            android:textColor="#E2E8F0"
+            android:textSize="12sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="4dp">
 
             <EditText
                 android:id="@+id/etHubDiameter"
@@ -305,10 +407,10 @@
                 android:layout_height="44dp"
                 android:layout_weight="1"
                 android:background="#1E293B"
-                android:hint="Núcleo Pizza Ø (cm)"
+                android:hint="Centro Ø (cm)"
                 android:inputType="numberDecimal"
                 android:padding="8dp"
-                android:text="12"
+                android:text="0"
                 android:textColor="#FFFFFF" />
 
             <EditText
@@ -318,7 +420,7 @@
                 android:layout_weight="1"
                 android:layout_marginStart="6dp"
                 android:background="#1E293B"
-                android:hint="Disco corte (mm)"
+                android:hint="Disco (mm)"
                 android:inputType="numberDecimal"
                 android:padding="8dp"
                 android:text="2.5"
@@ -331,12 +433,22 @@
                 android:layout_weight="1"
                 android:layout_marginStart="6dp"
                 android:background="#1E293B"
-                android:hint="Sobrante útil (cm)"
+                android:hint="Sobrante útil"
                 android:inputType="numberDecimal"
                 android:padding="8dp"
                 android:text="25"
                 android:textColor="#FFFFFF" />
         </LinearLayout>
+
+        <!-- 4. COSTOS PROPIOS DEL USUARIO -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="4. TUS COSTOS: MANO DE OBRA, CONSUMIBLES Y PINTURA"
+            android:textColor="#F59E0B"
+            android:textStyle="bold"
+            android:textSize="14sp"
+            android:layout_marginTop="10dp" />
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -345,39 +457,54 @@
             android:layout_marginTop="6dp">
 
             <EditText
-                android:id="@+id/etConsumables"
+                android:id="@+id/etLaborCost"
                 android:layout_width="0dp"
                 android:layout_height="44dp"
                 android:layout_weight="1"
                 android:background="#1E293B"
-                android:hint="Consumibles ($)"
+                android:hint="Mano obra ($)"
                 android:inputType="numberDecimal"
                 android:padding="8dp"
-                android:text="80"
+                android:text="0"
                 android:textColor="#FFFFFF" />
 
             <EditText
-                android:id="@+id/etLaborCost"
+                android:id="@+id/etConsumables"
                 android:layout_width="0dp"
                 android:layout_height="44dp"
                 android:layout_weight="1"
                 android:layout_marginStart="6dp"
                 android:background="#1E293B"
-                android:hint="Mano de obra ($)"
+                android:hint="Consumibles ($)"
                 android:inputType="numberDecimal"
                 android:padding="8dp"
-                android:text="450"
+                android:text="0"
+                android:textColor="#FFFFFF" />
+
+            <EditText
+                android:id="@+id/etPaintCost"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:layout_marginStart="6dp"
+                android:background="#1E293B"
+                android:hint="Pintura ($)"
+                android:inputType="numberDecimal"
+                android:padding="8dp"
+                android:text="0"
                 android:textColor="#FFFFFF" />
         </LinearLayout>
 
         <Button
             android:id="@+id/btnRecalculate"
             android:layout_width="match_parent"
-            android:layout_height="48dp"
+            android:layout_height="50dp"
             android:layout_marginTop="10dp"
             android:backgroundTint="#10B981"
-            android:text="CALCULAR CORTES, TRAMOS DE 6M Y COSTOS"
+            android:maxLines="1"
+            android:text="ACTUALIZAR CORTES, TRAMOS Y TOTAL"
             android:textColor="#0F172A"
+            android:textSize="13sp"
             android:textStyle="bold" />
 
         <TextView
@@ -404,7 +531,8 @@
                 android:layout_height="48dp"
                 android:layout_weight="1"
                 android:backgroundTint="#3B82F6"
-                android:text="PDF Hoja Taller"
+                android:maxLines="1"
+                android:text="PDF Taller"
                 android:textSize="12sp" />
 
             <Button
@@ -414,6 +542,7 @@
                 android:layout_weight="1"
                 android:layout_marginStart="8dp"
                 android:backgroundTint="#F59E0B"
+                android:maxLines="1"
                 android:text="PDF Cotización"
                 android:textColor="#0F172A"
                 android:textSize="12sp" />

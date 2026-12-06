@@ -21,13 +21,20 @@ public class ProjectModel {
         NONE("Sin relleno (Solo marco)"),
         VERTICAL("Barrotes Verticales"),
         HORIZONTAL("Barrotes Horizontales"),
-        DIAGONAL("Barrotes Diagonales (45°/60°)"),
-        PIZZA_RADIAL("Radial tipo 'Pizza' al centro");
+        DIAGONAL("Barrotes Diagonales"),
+        CROSS_HV("Cruz (+ Horizontal y Vertical)"),
+        CROSS_X("Equis (X Esquina a Esquina)"),
+        PIZZA_RADIAL("Radial tipo 'Pizza' al centro"),
+        CUSTOM_BRUSH("Dibujo libre con Pincel");
 
         public final String label;
         InfillType(String label) {
             this.label = label;
         }
+    }
+
+    public static class CustomStroke {
+        public final List<double[]> pointsCm = new ArrayList<>(); // {xCm, yCm}
     }
 
     public static class CutPiece {
@@ -72,6 +79,7 @@ public class ProjectModel {
     public double widthCm = 100.0;
     public double heightCm = 100.0;
 
+    // Marco
     public String frameProfileName = "Tubular 2\" x 1\"";
     public String frameGauge = "Cal. 16 (1.52 mm)";
     public double frameSideAIn = 2.0;
@@ -81,9 +89,13 @@ public class ProjectModel {
     public double frameStockLenM = 6.0;
     public double frameStockPrice = 380.0;
 
+    // Relleno / protectores
     public InfillType infillType = InfillType.VERTICAL;
     public int infillCount = 4;
-    public double centerHubDiameterCm = 12.0;
+    public boolean enableSecondDirection = false; // Para cuadrícula / doble sentido
+    public int secondCount = 3;
+    public boolean showCenterHubCircle = false; // Apagado por defecto para que no estorbe
+    public double centerHubDiameterCm = 0.0;
     public String infillProfileName = "Tubular 1\" x 1\"";
     public String infillGauge = "Cal. 18 (1.21 mm)";
     public double infillSideAIn = 1.0;
@@ -92,11 +104,17 @@ public class ProjectModel {
     public double infillStockLenM = 6.0;
     public double infillStockPrice = 240.0;
 
+    // Trazos dibujados por el usuario con el pincel (en cm relativos al centro)
+    public final List<CustomStroke> customStrokes = new ArrayList<>();
+
+    // Taller y costos ingresados por el usuario
     public double kerfMm = 2.5;
     public double minUsableScrapCm = 25.0;
-    public double consumablesCost = 80.0;
-    public double laborCost = 450.0;
+    public double consumablesCost = 0.0;
+    public double laborCost = 0.0;
+    public double paintCost = 0.0;
 
+    // Salidas calculadas
     public double frameFaceCm;
     public double frameDepthCm;
     public double infillFaceCm;
@@ -115,5 +133,6 @@ public class ProjectModel {
     public StockResult frameStockResult;
     public StockResult infillStockResult;
     public double totalPurchaseCost;
+    public double totalExtrasCost;
     public double totalProjectQuote;
 }
