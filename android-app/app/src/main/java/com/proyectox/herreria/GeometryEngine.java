@@ -95,7 +95,9 @@ public class GeometryEngine {
         double barW = Math.max(0.5, m.infillFaceCm);
         double halfBar = barW / 2.0;
 
-        List<ProjectModel.CutPiece> baseBars = new ArrayList<>(m.innerSegments);
+        // Se van acumulando las piezas interiores creadas para que cada compartimento
+        // actúe como frontera para trazos posteriores en otras zonas.
+        List<ProjectModel.CutPiece> dividers = new ArrayList<>(m.innerSegments);
         int totalPiecesAdded = 0;
         double lastGap = 0.0;
 
@@ -112,8 +114,7 @@ public class GeometryEngine {
             double midX = clamp((p0[0] + p1[0]) / 2.0, -hw, hw);
             double midY = clamp((p0[1] + p1[1]) / 2.0, -hh, hh);
 
-            // Sub-marco (compartimento) donde se dibujó el trazo
-            double[] bounds = computeSubFrameBounds(midX, midY, hw, hh, baseBars, halfBar);
+            double[] bounds = computeSubFrameBounds(midX, midY, hw, hh, dividers, halfBar);
             double bLeft = bounds[0], bRight = bounds[1], bBottom = bounds[2], bTop = bounds[3];
             double bW = Math.max(2.0, bRight - bLeft);
             double bH = Math.max(2.0, bTop - bBottom);
@@ -145,23 +146,32 @@ public class GeometryEngine {
                     degAxis, sawDeg, degAxis, sawDeg, modeLabel, idx + 1);
 
             double rayLen = Math.hypot(bW, bH) * 2.0;
+            List<ProjectModel.CutPiece> strokeGenerated = new ArrayList<>();
 
             for (int c = 1; c <= copies; c++) {
                 if (stroke.skippedIndices.contains(c)) continue;
 
-                double offset = (copies == 1) ? 0.0 : (-projSpan / 2.0 + c * step);
-                double px = bCx + nx * offset;
-                double py = bCy + ny * offset;
+                double anchorX, anchorY;
+                if (copies == 1 && Math.abs(stroke.angleOffsetDeg) < 1e-6 && Math.abs(m.brushTiltAdjustDeg) < 1e-6) {
+                    // Anclada en el punto medio del trazo dentro de su compartimento,
+                    // extendida en su dirección hasta tocar los bordes del compartimento.
+                    anchorX = clamp(midX, bLeft, bRight);
+                    anchorY = clamp(midY, bBottom, bTop);
+                } else {
+                    double offset = (copies == 1) ? 0.0 : (-projSpan / 2.0 + c * step);
+                    anchorX = bCx + nx * offset;
+                    anchorY = bCy + ny * offset;
+                }
 
                 double[] seg = clipSegmentToBox(
-                        px - ux * rayLen, py - uy * rayLen,
-                        px + ux * rayLen, py + uy * rayLen,
+                        anchorX - ux * rayLen, anchorY - uy * rayLen,
+                        anchorX + ux * rayLen, anchorY + uy * rayLen,
                         bLeft, bRight, bBottom, bTop
                 );
 
                 if (seg == null) {
-                    double cpx = clamp(px, bLeft, bRight);
-                    double cpy = clamp(py, bBottom, bTop);
+                    double cpx = clamp(anchorX, bLeft, bRight);
+                    double cpy = clamp(anchorY, bBottom, bTop);
                     seg = clipSegmentToBox(
                             cpx - ux * rayLen, cpy - uy * rayLen,
                             cpx + ux * rayLen, cpy + uy * rayLen,
@@ -176,9 +186,18 @@ public class GeometryEngine {
                     double ey = clamp(seg[3], bBottom, bTop);
                     double len = Math.hypot(ex - sx, ey - sy);
                     if (len >= 0.5) {
-                        addPiece(m, idx, c, len, desc, sx, sy, ex, ey);
+                        ProjectModel.CutPiece created = addPiece(m, idx, c, len, desc, sx, sy, ex, ey);
+                        strokeGenerated.add(created);
                         totalPiecesAdded++;
                     }
+                }
+            }
+
+            // Si este trazo quedó como división clara (vertical u horizontal), sirve de frontera
+            // para siguientes trazos en compartimentos contiguos.
+            for (ProjectModel.CutPiece g : strokeGenerated) {
+                if (Math.abs(g.x2 - g.x1) < 2.0 || Math.abs(g.y2 - g.y1) < 2.0) {
+                    dividers.add(g);
                 }
             }
         }
@@ -261,8 +280,8 @@ public class GeometryEngine {
         return d;
     }
 
-    private static void addPiece(ProjectModel m, int strokeIdx, int memberIdx, double len, String desc,
-                                 double x1, double y1, double x2, double y2) {
+    private static ProjectModel.CutPiece addPiece(ProjectModel m, int strokeIdx, int memberIdx, double len, String desc,
+                                                double x1, double y1, double x2, double y2) {
         ProjectModel.CutPiece piece = new ProjectModel.CutPiece(
                 "Interior", m.infillProfileName, 1, len, desc, x1, y1, x2, y2
         );
@@ -272,6 +291,7 @@ public class GeometryEngine {
         m.cutList.add(new ProjectModel.CutPiece(
                 "Interior", m.infillProfileName, 1, len, desc, 0, 0, 0, 0
         ));
+        return piece;
     }
 
     private static double[] clipSegmentToBox(double x1, double y1, double x2, double y2,

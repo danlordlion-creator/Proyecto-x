@@ -33,6 +33,7 @@ public class Workshop3DView extends View {
     private final Paint gridPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint faceFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint faceEdgePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint miterLinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint brushPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
@@ -60,6 +61,10 @@ public class Workshop3DView extends View {
         faceEdgePaint.setStyle(Paint.Style.STROKE);
         faceEdgePaint.setStrokeWidth(2.0f);
         faceEdgePaint.setStrokeJoin(Paint.Join.MITER);
+
+        miterLinePaint.setStyle(Paint.Style.STROKE);
+        miterLinePaint.setColor(Color.parseColor("#334155"));
+        miterLinePaint.setStrokeWidth(2.2f);
 
         brushPaint.setColor(Color.parseColor("#22C55E"));
         brushPaint.setStyle(Paint.Style.STROKE);
@@ -266,7 +271,6 @@ public class Workshop3DView extends View {
         this.lastRx = rx;
         this.lastRy = ry;
 
-        // Grosor rectangular visible tanto en vista frontal como en canto/3D
         double frameFace = Math.max(model.frameFaceCm, 2.8);
         double frameDepth = Math.max(model.frameDepthCm, 5.5);
         double barFace = Math.max(model.infillFaceCm, 2.4);
@@ -274,10 +278,16 @@ public class Workshop3DView extends View {
 
         List<Quad3D> quads = new ArrayList<>();
 
-        for (ProjectModel.CutPiece seg : model.outerSegments) {
-            addRectangularBarQuads(quads, seg.x1, seg.y1, seg.x2, seg.y2,
+        if (model.shape == ProjectModel.ShapeType.RECTANGLE && model.frameMitreCut) {
+            addMiteredRectangleFrameQuads(quads, model.innerWidthCm, model.innerHeightCm,
                     frameFace, frameDepth, rx, ry, scale, cx, cy,
                     Color.parseColor("#CBD5E1"), Color.parseColor("#64748B"), Color.parseColor("#1E293B"));
+        } else {
+            for (ProjectModel.CutPiece seg : model.outerSegments) {
+                addRectangularBarQuads(quads, seg.x1, seg.y1, seg.x2, seg.y2,
+                        frameFace, frameDepth, rx, ry, scale, cx, cy,
+                        Color.parseColor("#CBD5E1"), Color.parseColor("#64748B"), Color.parseColor("#1E293B"));
+            }
         }
 
         for (ProjectModel.CutPiece seg : model.innerSegments) {
@@ -304,6 +314,26 @@ public class Workshop3DView extends View {
             faceEdgePaint.setColor(q.edgeColor);
             canvas.drawPath(p, faceFillPaint);
             canvas.drawPath(p, faceEdgePaint);
+        }
+
+        // Líneas de unión a 45° en las 4 esquinas cuando está activo Corte Inglete (45°)
+        if (model.shape == ProjectModel.ShapeType.RECTANGLE && model.frameMitreCut) {
+            double hwIn = model.innerWidthCm / 2.0;
+            double hhIn = model.innerHeightCm / 2.0;
+            double hwOut = hwIn + frameFace;
+            double hhOut = hhIn + frameFace;
+            double hz = frameDepth / 2.0;
+            double[][] corners = new double[][]{
+                    {-hwIn, -hhIn, -hwOut, -hhOut},
+                    {hwIn, -hhIn, hwOut, -hhOut},
+                    {hwIn, hhIn, hwOut, hhOut},
+                    {-hwIn, hhIn, -hwOut, hhOut}
+            };
+            for (double[] cPt : corners) {
+                float[] a = project3D(cPt[0], cPt[1], hz, rx, ry, scale, cx, cy);
+                float[] b = project3D(cPt[2], cPt[3], hz, rx, ry, scale, cx, cy);
+                canvas.drawLine(a[0], a[1], b[0], b[1], miterLinePaint);
+            }
         }
 
         if (brushMode) {
@@ -341,6 +371,52 @@ public class Workshop3DView extends View {
         }
     }
 
+    private void addMiteredRectangleFrameQuads(List<Quad3D> out,
+                                               double innerW, double innerH,
+                                               double frameFace, double frameDepth,
+                                               double rx, double ry, float scale, float cx, float cy,
+                                               int frontColor, int sideColor, int edgeColor) {
+        double hwIn = innerW / 2.0;
+        double hhIn = innerH / 2.0;
+        double hwOut = hwIn + frameFace;
+        double hhOut = hhIn + frameFace;
+        double hz = frameDepth / 2.0;
+
+        // 4 trapecios/tramos con corte a 45° en las esquinas
+        double[][][] trapezoids = new double[][][]{
+                // Inferior
+                {{-hwOut, -hhOut}, {hwOut, -hhOut}, {hwIn, -hhIn}, {-hwIn, -hhIn}},
+                // Superior
+                {{-hwIn, hhIn}, {hwIn, hhIn}, {hwOut, hhOut}, {-hwOut, hhOut}},
+                // Izquierdo
+                {{-hwOut, -hhOut}, {-hwIn, -hhIn}, {-hwIn, hhIn}, {-hwOut, hhOut}},
+                // Derecho
+                {{hwIn, -hhIn}, {hwOut, -hhOut}, {hwOut, hhOut}, {hwIn, hhIn}}
+        };
+
+        for (double[][] poly : trapezoids) {
+            addPrismFromPoly(out, poly, hz, rx, ry, scale, cx, cy, frontColor, sideColor, edgeColor);
+        }
+    }
+
+    private void addPrismFromPoly(List<Quad3D> out, double[][] poly, double hz,
+                                  double rx, double ry, float scale, float cx, float cy,
+                                  int frontColor, int sideColor, int edgeColor) {
+        double[][] fPts = new double[4][3];
+        double[][] bPts = new double[4][3];
+        for (int i = 0; i < 4; i++) {
+            fPts[i] = project3DWithZ(poly[i][0], poly[i][1], hz, rx, ry, scale, cx, cy);
+            bPts[i] = project3DWithZ(poly[i][0], poly[i][1], -hz, rx, ry, scale, cx, cy);
+        }
+
+        out.add(makeQuad(fPts[0], fPts[1], fPts[2], fPts[3], frontColor, edgeColor));
+        out.add(makeQuad(bPts[0], bPts[1], bPts[2], bPts[3], sideColor, edgeColor));
+        for (int i = 0; i < 4; i++) {
+            int next = (i + 1) % 4;
+            out.add(makeQuad(fPts[i], fPts[next], bPts[next], bPts[i], sideColor, edgeColor));
+        }
+    }
+
     private void addRectangularBarQuads(List<Quad3D> out,
                                         double x1, double y1, double x2, double y2,
                                         double faceCm, double depthCm,
@@ -351,67 +427,43 @@ public class Workshop3DView extends View {
         double len = Math.hypot(dx, dy);
         if (len < 0.1) return;
 
-        // Vector perpendicular en XY para ancho de cara rectangular (sin puntas redondas)
         double nx = (-dy / len) * (faceCm / 2.0);
         double ny = (dx / len) * (faceCm / 2.0);
         double hz = depthCm / 2.0;
 
-        double[][] corners = new double[][]{
-                {x1 + nx, y1 + ny, hz},
-                {x2 + nx, y2 + ny, hz},
-                {x2 - nx, y2 - ny, hz},
-                {x1 - nx, y1 - ny, hz},
-                {x1 + nx, y1 + ny, -hz},
-                {x2 + nx, y2 + ny, -hz},
-                {x2 - nx, y2 - ny, -hz},
-                {x1 - nx, y1 - ny, -hz}
+        double[][] poly = new double[][]{
+                {x1 + nx, y1 + ny},
+                {x2 + nx, y2 + ny},
+                {x2 - nx, y2 - ny},
+                {x1 - nx, y1 - ny}
         };
+        addPrismFromPoly(out, poly, hz, rx, ry, scale, cx, cy, frontColor, sideColor, edgeColor);
+    }
 
-        double[][] p3 = new double[8][3];
-        for (int i = 0; i < 8; i++) {
-            double[] c = corners[i];
-            double xRot = c[0] * Math.cos(ry) + c[2] * Math.sin(ry);
-            double zRot = -c[0] * Math.sin(ry) + c[2] * Math.cos(ry);
-            double yRot = c[1] * Math.cos(rx) - zRot * Math.sin(rx);
-            double zFinal = c[1] * Math.sin(rx) + zRot * Math.cos(rx);
-            p3[i][0] = cx + xRot * scale;
-            p3[i][1] = cy - yRot * scale;
-            p3[i][2] = zFinal;
-        }
+    private Quad3D makeQuad(double[] a, double[] b, double[] c, double[] d, int fill, int edge) {
+        Quad3D q = new Quad3D();
+        q.sx[0] = (float) a[0]; q.sy[0] = (float) a[1];
+        q.sx[1] = (float) b[0]; q.sy[1] = (float) b[1];
+        q.sx[2] = (float) c[0]; q.sy[2] = (float) c[1];
+        q.sx[3] = (float) d[0]; q.sy[3] = (float) d[1];
+        q.avgZ = (a[2] + b[2] + c[2] + d[2]) / 4.0;
+        q.fillColor = fill;
+        q.edgeColor = edge;
+        return q;
+    }
 
-        int[][] faceIndices = new int[][]{
-                {0, 1, 2, 3},
-                {4, 5, 6, 7},
-                {0, 1, 5, 4},
-                {3, 2, 6, 7},
-                {0, 3, 7, 4},
-                {1, 2, 6, 5}
-        };
-        int[] colors = new int[]{frontColor, sideColor, sideColor, sideColor, sideColor, sideColor};
-
-        for (int f = 0; f < faceIndices.length; f++) {
-            Quad3D q = new Quad3D();
-            double sumZ = 0.0;
-            for (int k = 0; k < 4; k++) {
-                int idx = faceIndices[f][k];
-                q.sx[k] = (float) p3[idx][0];
-                q.sy[k] = (float) p3[idx][1];
-                sumZ += p3[idx][2];
-            }
-            q.avgZ = sumZ / 4.0;
-            q.fillColor = colors[f];
-            q.edgeColor = edgeColor;
-            out.add(q);
-        }
+    private double[] project3DWithZ(double x, double y, double z,
+                                    double rx, double ry, float scale, float cx, float cy) {
+        double x1 = x * Math.cos(ry) + z * Math.sin(ry);
+        double z1 = -x * Math.sin(ry) + z * Math.cos(ry);
+        double y2 = y * Math.cos(rx) - z1 * Math.sin(rx);
+        double zFinal = y * Math.sin(rx) + z1 * Math.cos(rx);
+        return new double[]{cx + x1 * scale, cy - y2 * scale, zFinal};
     }
 
     private float[] project3D(double x, double y, double z,
                               double rx, double ry, float scale, float cx, float cy) {
-        double x1 = x * Math.cos(ry) + z * Math.sin(ry);
-        double z1 = -x * Math.sin(ry) + z * Math.cos(ry);
-        double y2 = y * Math.cos(rx) - z1 * Math.sin(rx);
-        float sx = (float) (cx + x1 * scale);
-        float sy = (float) (cy - y2 * scale);
-        return new float[]{sx, sy};
+        double[] p = project3DWithZ(x, y, z, rx, ry, scale, cx, cy);
+        return new float[]{(float) p[0], (float) p[1]};
     }
 }
