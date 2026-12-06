@@ -33,6 +33,7 @@ public class MainActivity extends AppCompatActivity {
     private TextView tvTiltAngle;
     private TextView tvResultsReport;
     private Button btnToggleBrush;
+    private Button btnDeletePost;
 
     private Spinner spLanguage, spUnitSystem, spCurrency;
     private Spinner spShape, spFrameProfile, spInfillType, spInfillProfile;
@@ -86,6 +87,7 @@ public class MainActivity extends AppCompatActivity {
         tvTiltAngle = findViewById(R.id.tvTiltAngle);
         tvResultsReport = findViewById(R.id.tvResultsReport);
         btnToggleBrush = findViewById(R.id.btnToggleBrush);
+        btnDeletePost = findViewById(R.id.btnDeletePost);
 
         spLanguage = findViewById(R.id.spLanguage);
         spUnitSystem = findViewById(R.id.spUnitSystem);
@@ -133,15 +135,17 @@ public class MainActivity extends AppCompatActivity {
     private void syncStrokeControls() {
         ProjectModel.CustomStroke s = activeStroke();
         if (s == null) {
-            tvBrushStrokeLabel.setText("Trazo:");
+            tvBrushStrokeLabel.setText("Grupo:");
             tvStrokeCount.setText("1");
             tvTiltAngle.setText(String.format(Locale.US, "%+.0f°", model.brushTiltAdjustDeg));
         } else {
             int idx = model.customStrokes.indexOf(s) + 1;
-            tvBrushStrokeLabel.setText("Trazo #" + idx + ":");
+            tvBrushStrokeLabel.setText("Grupo #" + idx + ":");
             tvStrokeCount.setText(String.valueOf(Math.max(1, s.copies)));
             tvTiltAngle.setText(String.format(Locale.US, "%+.0f°", s.angleOffsetDeg));
         }
+        btnToggleBrush.setText(workshop3DView.isBrushMode() ? "Pincel: ON" : "Pincel: OFF");
+        btnDeletePost.setText(workshop3DView.isDeletePostMode() ? "Borrando: ON" : "Borrar Poste");
     }
 
     private void setupLocaleAndUnitsSpinners() {
@@ -273,7 +277,6 @@ public class MainActivity extends AppCompatActivity {
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
                 if (syncingInputs) return;
                 if (parent == spInfillType && position == 6) {
-                    // Al elegir "Dibujo libre con Pincel" se activa el pincel con el marco limpio
                     enableBrush(true);
                     return;
                 }
@@ -294,40 +297,50 @@ public class MainActivity extends AppCompatActivity {
     private void enableBrush(boolean on) {
         if (on) {
             syncingInputs = true;
-            spInfillType.setSelection(6); // CUSTOM_BRUSH: marco limpio para dibujar
+            spInfillType.setSelection(6);
             syncingInputs = false;
         }
         workshop3DView.setBrushMode(on, this::recalculateAll);
-        btnToggleBrush.setText(on ? "Pincel: ON" : "Pincel: OFF");
+        recalculateAll();
+    }
+
+    private void toggleDeletePostMode() {
+        boolean next = !workshop3DView.isDeletePostMode();
+        if (next) {
+            syncingInputs = true;
+            spInfillType.setSelection(6);
+            syncingInputs = false;
+        }
+        workshop3DView.setDeletePostMode(next, this::recalculateAll);
         recalculateAll();
     }
 
     private void setupButtons() {
         findViewById(R.id.btnView2D).setOnClickListener(v -> {
+            workshop3DView.setDeletePostMode(false, null);
             enableBrush(false);
             workshop3DView.setPresetView(0f, 0f);
         });
         findViewById(R.id.btnView3D).setOnClickListener(v -> {
+            workshop3DView.setDeletePostMode(false, null);
             enableBrush(false);
             workshop3DView.setPresetView(-24f, 32f);
         });
         findViewById(R.id.btnViewEdge).setOnClickListener(v -> {
+            workshop3DView.setDeletePostMode(false, null);
             enableBrush(false);
             workshop3DView.setPresetView(-12f, 75f);
         });
 
         btnToggleBrush.setOnClickListener(v -> enableBrush(!workshop3DView.isBrushMode()));
 
-        findViewById(R.id.btnApplyBrush).setOnClickListener(v -> {
-            enableBrush(false);
-            recalculateAll();
-            Toast.makeText(this, "Trazos convertidos a material", Toast.LENGTH_SHORT).show();
-        });
+        btnDeletePost.setOnClickListener(v -> toggleDeletePostMode());
 
         findViewById(R.id.btnClearBrush).setOnClickListener(v -> {
             model.customStrokes.clear();
             model.activeStrokeIndex = -1;
             model.brushTiltAdjustDeg = 0.0;
+            workshop3DView.setDeletePostMode(false, null);
             recalculateAll();
         });
 
@@ -335,14 +348,16 @@ public class MainActivity extends AppCompatActivity {
             ProjectModel.CustomStroke s = activeStroke();
             if (s != null && s.copies > 1) {
                 s.copies--;
+                s.skippedIndices.clear();
                 recalculateAll();
             }
         });
 
         findViewById(R.id.btnStrokePlus).setOnClickListener(v -> {
             ProjectModel.CustomStroke s = activeStroke();
-            if (s != null && s.copies < 30) {
+            if (s != null && s.copies < 40) {
                 s.copies++;
+                s.skippedIndices.clear();
                 recalculateAll();
             }
         });

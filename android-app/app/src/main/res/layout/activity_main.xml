@@ -102,7 +102,7 @@
                 android:id="@+id/btnToggleBrush"
                 android:layout_width="0dp"
                 android:layout_height="46dp"
-                android:layout_weight="1.2"
+                android:layout_weight="1.15"
                 android:backgroundTint="#22C55E"
                 android:maxLines="1"
                 android:text="Pincel: OFF"
@@ -111,15 +111,15 @@
                 android:textStyle="bold" />
 
             <Button
-                android:id="@+id/btnApplyBrush"
+                android:id="@+id/btnDeletePost"
                 android:layout_width="0dp"
                 android:layout_height="46dp"
-                android:layout_weight="1.2"
+                android:layout_weight="1.25"
                 android:layout_marginStart="6dp"
-                android:backgroundTint="#38BDF8"
+                android:backgroundTint="#EF4444"
                 android:maxLines="1"
-                android:text="A Material"
-                android:textColor="#0F172A"
+                android:text="Borrar Poste"
+                android:textColor="#FFFFFF"
                 android:textSize="12sp"
                 android:textStyle="bold" />
 
@@ -127,16 +127,16 @@
                 android:id="@+id/btnClearBrush"
                 android:layout_width="0dp"
                 android:layout_height="46dp"
-                android:layout_weight="0.9"
+                android:layout_weight="0.85"
                 android:layout_marginStart="6dp"
                 android:backgroundTint="#475569"
                 android:maxLines="1"
-                android:text="Borrar"
+                android:text="Limpiar"
                 android:textColor="#FFFFFF"
                 android:textSize="12sp" />
         </LinearLayout>
 
-        <!-- Control del trazo activo dibujado con pincel -->
+        <!-- Control del grupo / trazo activo: cantidad e inclinación -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -150,7 +150,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1.2"
-                android:text="Trazo:"
+                android:text="Grupo:"
                 android:textColor="#E2E8F0"
                 android:textSize="12sp" />
 

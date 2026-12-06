@@ -42,8 +42,8 @@ public class GeometryEngine {
             buildRegularPolygon(m, n, spanOut);
         }
 
-        // Aplicar trazos dibujados con pincel (cada trazo respeta su largo y se duplica con igual separación)
-        appendBrushStrokesWithCopies(m, m.innerWidthCm, m.innerHeightCm);
+        // Distribuir trazos dibujados con pincel de forma uniforme dentro del marco interior
+        appendBrushStrokesDistributed(m, m.innerWidthCm, m.innerHeightCm);
 
         List<Double> frameCuts = new ArrayList<>();
         for (ProjectModel.CutPiece cp : m.cutList) {
@@ -90,17 +90,18 @@ public class GeometryEngine {
     }
 
     /**
-     * Cada trazo se endereza justo entre su inicio y fin (no de esquina a esquina).
-     * Si el usuario sube la cantidad (copies > 1), replica el trazo de forma paralela
-     * guardando la misma separación uniforme dentro del marco interior.
+     * Cada trazo define la dirección/inclinación base y se distribuye uniformemente
+     * a lo largo del marco según su cantidad (`copies`). Si el usuario borra un poste
+     * específico (`skippedIndices`), ese poste se omite y los demás conservan su posición.
      */
-    private static void appendBrushStrokesWithCopies(ProjectModel m, double inW, double inH) {
+    private static void appendBrushStrokesDistributed(ProjectModel m, double inW, double inH) {
         if (m.customStrokes.isEmpty()) return;
         double hw = inW / 2.0;
         double hh = inH / 2.0;
-        double barW = Math.max(1.0, m.infillFaceCm);
 
         int totalPiecesAdded = 0;
+        double lastGap = 0.0;
+
         for (int idx = 0; idx < m.customStrokes.size(); idx++) {
             ProjectModel.CustomStroke stroke = m.customStrokes.get(idx);
             if (stroke.pointsCm.size() < 2) continue;
@@ -110,49 +111,52 @@ public class GeometryEngine {
 
             double dx = p1[0] - p0[0];
             double dy = p1[1] - p0[1];
-            double len = Math.hypot(dx, dy);
-            if (len < 2.0) continue;
+            if (Math.hypot(dx, dy) < 1.5) continue;
 
             int copies = Math.max(1, stroke.copies);
             double totalTiltDeg = stroke.angleOffsetDeg + m.brushTiltAdjustDeg;
             double angRad = Math.atan2(dy, dx) + Math.toRadians(totalTiltDeg);
 
+            // Vector unitario a lo largo del poste y normal perpendicular para distribuir en el marco
             double ux = Math.cos(angRad);
             double uy = Math.sin(angRad);
             double nx = -uy;
             double ny = ux;
 
-            double cx = (p0[0] + p1[0]) / 2.0;
-            double cy = (p0[1] + p1[1]) / 2.0;
-            double halfLen = len / 2.0;
-
-            // Separación uniforme entre copias alrededor del trazo dibujado
-            double spacing = Math.max(barW + 2.0, Math.min(inW, inH) / (copies + 1.0));
-            double startOffset = -((copies - 1) * spacing) / 2.0;
+            // Proyección del marco interior sobre la normal para repartir uniformemente
+            double spanNormal = Math.abs(nx) * inW + Math.abs(ny) * inH;
+            double step = spanNormal / (copies + 1.0);
+            lastGap = Math.max(0.0, step - m.infillFaceCm);
 
             double degAxis = Math.abs(Math.toDegrees(angRad)) % 90.0;
             double sawDeg = Math.abs(90.0 - degAxis);
             String desc = String.format(Locale.US,
-                    "Ext. A/B: %.1f° tubo (%.1f° tronz.) [Pincel #%d]", degAxis, sawDeg, idx + 1);
+                    "Ext. A/B: %.1f° tubo (%.1f° tronz.) [Grupo #%d]", degAxis, sawDeg, idx + 1);
 
-            for (int c = 0; c < copies; c++) {
-                double off = startOffset + c * spacing;
-                double ox = cx + nx * off;
-                double oy = cy + ny * off;
+            for (int c = 1; c <= copies; c++) {
+                if (stroke.skippedIndices.contains(c)) continue;
 
-                double sx1 = ox - ux * halfLen;
-                double sy1 = oy - uy * halfLen;
-                double sx2 = ox + ux * halfLen;
-                double sy2 = oy + uy * halfLen;
+                double dOffset = -spanNormal / 2.0 + c * step;
+                double ox = nx * dOffset;
+                double oy = ny * dOffset;
+
+                double bigSpan = Math.hypot(inW, inH) * 2.0;
+                double sx1 = ox - ux * bigSpan;
+                double sy1 = oy - uy * bigSpan;
+                double sx2 = ox + ux * bigSpan;
+                double sy2 = oy + uy * bigSpan;
 
                 double[] clipped = clipSegmentToBox(sx1, sy1, sx2, sy2, -hw, hw, -hh, hh);
                 if (clipped != null) {
                     double finalLen = Math.hypot(clipped[2] - clipped[0], clipped[3] - clipped[1]);
                     if (finalLen >= 1.0) {
-                        m.innerSegments.add(new ProjectModel.CutPiece(
+                        ProjectModel.CutPiece piece = new ProjectModel.CutPiece(
                                 "Interior", m.infillProfileName, 1, finalLen, desc,
                                 clipped[0], clipped[1], clipped[2], clipped[3]
-                        ));
+                        );
+                        piece.sourceStrokeIndex = idx;
+                        piece.generatedMemberIndex = c;
+                        m.innerSegments.add(piece);
                         m.cutList.add(new ProjectModel.CutPiece(
                                 "Interior", m.infillProfileName, 1, finalLen, desc, 0, 0, 0, 0
                         ));
@@ -163,12 +167,15 @@ public class GeometryEngine {
         }
 
         if (totalPiecesAdded > 0) {
+            m.clearSpacingCm = lastGap;
             int activeIdx = (m.activeStrokeIndex >= 0 && m.activeStrokeIndex < m.customStrokes.size())
                     ? m.activeStrokeIndex : m.customStrokes.size() - 1;
             ProjectModel.CustomStroke act = m.customStrokes.get(activeIdx);
             m.spacingAdvisory = String.format(Locale.US,
-                    "Trazo #%d: %d pz | Ángulo %+.0f° (Total: %d pz de pincel).",
-                    activeIdx + 1, act.copies, act.angleOffsetDeg, totalPiecesAdded);
+                    "Grupo #%d: %d pz | Ángulo %+.0f° | Luz libre: %s (%d pz activas).",
+                    activeIdx + 1, act.copies, act.angleOffsetDeg,
+                    LocalizationHelper.formatShortLength(Math.max(0.0, lastGap), m.unitSystem),
+                    totalPiecesAdded);
         }
     }
 

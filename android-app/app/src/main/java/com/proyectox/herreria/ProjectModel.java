@@ -47,6 +47,7 @@ public class ProjectModel {
         public final List<double[]> pointsCm = new ArrayList<>(); // {xCm, yCm}
         public int copies = 1;
         public double angleOffsetDeg = 0.0;
+        public final List<Integer> skippedIndices = new ArrayList<>();
     }
 
     public static class CutPiece {
@@ -56,6 +57,8 @@ public class ProjectModel {
         public double lengthCm;
         public String cutAngles;
         public double x1, y1, x2, y2;
+        public int sourceStrokeIndex = -1;
+        public int generatedMemberIndex = -1;
 
         public CutPiece(String group, String profileName, int quantity, double lengthCm, String cutAngles,
                         double x1, double y1, double x2, double y2) {
