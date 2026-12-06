@@ -242,6 +242,47 @@ public class GeometryEngine {
         return Math.max(min, Math.min(max, v));
     }
 
+    private static double[] computeSubFrameBounds(double mx, double my, double hw, double hh,
+                                                    List<ProjectModel.CutPiece> bars, double halfBar) {
+        double left = -hw;
+        double right = hw;
+        double bottom = -hh;
+        double top = hh;
+
+        for (ProjectModel.CutPiece b : bars) {
+            double bxMin = Math.min(b.x1, b.x2);
+            double bxMax = Math.max(b.x1, b.x2);
+            double byMin = Math.min(b.y1, b.y2);
+            double byMax = Math.max(b.y1, b.y2);
+
+            if (Math.abs(b.x2 - b.x1) < 1.5 && (byMax - byMin) > 4.0) {
+                double bx = (b.x1 + b.x2) / 2.0;
+                if (my >= byMin - halfBar * 2.0 && my <= byMax + halfBar * 2.0) {
+                    if (bx <= mx && bx + halfBar > left) left = bx + halfBar;
+                    if (bx > mx && bx - halfBar < right) right = bx - halfBar;
+                }
+            }
+
+            if (Math.abs(b.y2 - b.y1) < 1.5 && (bxMax - bxMin) > 4.0) {
+                double by = (b.y1 + b.y2) / 2.0;
+                if (mx >= bxMin - halfBar * 2.0 && mx <= bxMax + halfBar * 2.0) {
+                    if (by <= my && by + halfBar > bottom) bottom = by + halfBar;
+                    if (by > my && by - halfBar < top) top = by - halfBar;
+                }
+            }
+        }
+
+        if (right - left < 2.0) {
+            left = -hw;
+            right = hw;
+        }
+        if (top - bottom < 2.0) {
+            bottom = -hh;
+            top = hh;
+        }
+        return new double[]{left, right, bottom, top};
+    }
+
     private static double snapToNearest45(double deg) {
         double[] candidates = new double[]{-135.0, -90.0, -45.0, 0.0, 45.0, 90.0, 135.0, 180.0};
         double best = 0.0;
