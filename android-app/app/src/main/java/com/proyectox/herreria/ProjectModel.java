@@ -47,6 +47,49 @@ public class ProjectModel {
         public final List<double[]> pointsCm = new ArrayList<>(); // {xCm, yCm}
     }
 
+    /**
+     * Una orientación (1 o 2) dentro de un espacio/claro específico.
+     */
+    public static class PocketOrientationGroup {
+        public int slotIndex; // 0 = Ori 1, 1 = Ori 2
+        public boolean active = false;
+        public double baseAngleDeg = 45.0;
+        public double tiltOffsetDeg = 0.0;
+        public int count = 1;
+        public double anchorXCm = 0.0;
+        public double anchorYCm = 0.0;
+        public double strokeLenCm = 20.0;
+    }
+
+    /**
+     * Representa un espacio/claro (ej. entre dos postes o entre poste y marco)
+     * con hasta 2 orientaciones independientes.
+     */
+    public static class PocketSection {
+        public int pocketId;
+        public String label;
+        public double xMin, xMax, yMin, yMax;
+        public final PocketOrientationGroup[] orientations = new PocketOrientationGroup[]{
+                new PocketOrientationGroup(),
+                new PocketOrientationGroup()
+        };
+
+        public PocketSection(int pocketId, String label, double xMin, double xMax, double yMin, double yMax) {
+            this.pocketId = pocketId;
+            this.label = label;
+            this.xMin = xMin;
+            this.xMax = xMax;
+            this.yMin = yMin;
+            this.yMax = yMax;
+            orientations[0].slotIndex = 0;
+            orientations[1].slotIndex = 1;
+        }
+
+        public boolean hasAnyActive() {
+            return orientations[0].active || orientations[1].active;
+        }
+    }
+
     public static class CutPiece {
         public String group;
         public String profileName;
@@ -83,7 +126,7 @@ public class ProjectModel {
     }
 
     // Idioma, sistema y divisa
-    public int languageIndex = 0; // 0 = Español
+    public int languageIndex = 0;
     public UnitSystem unitSystem = UnitSystem.METRIC;
     public String currencyCode = "MXN";
     public String currencySymbol = "$";
@@ -120,8 +163,11 @@ public class ProjectModel {
     public double infillStockLenM = 6.0;
     public double infillStockPrice = 240.0;
 
-    // Trazos dibujados con pincel + inclinación extra
+    // Trazos dibujados + secciones por espacio (hasta 2 orientaciones por espacio)
     public final List<CustomStroke> customStrokes = new ArrayList<>();
+    public final List<PocketSection> pocketSections = new ArrayList<>();
+    public int selectedPocketIndex = 0;
+    public int selectedOrientationSlot = 0; // 0 = Ori 1, 1 = Ori 2
     public double brushTiltAdjustDeg = 0.0;
 
     // Costos y taller
