@@ -77,6 +77,12 @@ public class LocalizationHelper {
         return String.format(Locale.US, "%.1f cm", cm);
     }
 
+    public static String formatProfileDims(double sideAIn, double sideBIn, boolean edgeOn, ProjectModel.UnitSystem system) {
+        double faceCm = (edgeOn ? sideBIn : sideAIn) * 2.54;
+        double depthCm = (edgeOn ? sideAIn : sideBIn) * 2.54;
+        return formatShortLength(faceCm, system) + " x " + formatShortLength(depthCm, system);
+    }
+
     public static String formatStockLength(double stockLenM, ProjectModel.UnitSystem system) {
         if (system == ProjectModel.UnitSystem.IMPERIAL) {
             double feet = (stockLenM * 100.0) / 30.48;
