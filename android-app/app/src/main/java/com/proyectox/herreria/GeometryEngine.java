@@ -182,7 +182,7 @@ public class GeometryEngine {
             double step = spanAlongNormal / (copies + 1.0);
 
             double effectiveClearSpan = isStraight ? spanAlongNormal : Math.min(bW, bH) * Math.sqrt(2.0);
-            lastGap = (allowedCopies > 1) ? Math.max(minClearCm, (effectiveClearSpan - allowedCopies * barW) / (allowedCopies + 1.0)) : Math.max(0.0, effectiveClearSpan - barW);
+            lastGap = Math.max(0.0, (effectiveClearSpan - copies * barW) / (copies + 1.0));
 
             double degAxis = Math.abs(finalDeg) % 90.0;
             double sawDeg = Math.abs(90.0 - degAxis);
@@ -206,6 +206,9 @@ public class GeometryEngine {
             if (copies > 1) {
                 double maxByClear = Math.floor((effectiveClearSpan - minClearCm) / (barW + minClearCm));
                 allowedCopies = Math.max(1, Math.min(copies, (int) maxByClear));
+            }
+            if (allowedCopies > 1) {
+                lastGap = Math.max(minClearCm, (effectiveClearSpan - allowedCopies * barW) / (allowedCopies + 1.0));
             }
             for (int c = 1; c <= allowedCopies; c++) {
                 if (stroke.skippedIndices.contains(c)) continue;
