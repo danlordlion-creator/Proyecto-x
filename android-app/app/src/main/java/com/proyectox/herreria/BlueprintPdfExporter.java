@@ -104,6 +104,7 @@ public class BlueprintPdfExporter {
                         m.infillFaceCm, sc, cx, cy
                 );
                 c.drawPath(p, angledFill);
+                c.drawPath(p, infillStroke);
             }
         }
 
@@ -117,25 +118,6 @@ public class BlueprintPdfExporter {
             if (!(Math.abs(ux) > 0.08 && Math.abs(uy) > 0.08)) {
                 Path p = buildBarPolygonPdf(seg.x1, seg.y1, seg.x2, seg.y2, m.infillFaceCm, sc, cx, cy);
                 c.drawPath(p, postFill);
-            }
-        }
-
-        // 2. Contorno suave encima sin esquinas salientes de diagonales
-        for (ProjectModel.CutPiece seg : m.innerSegments) {
-            double dx = seg.x2 - seg.x1;
-            double dy = seg.y2 - seg.y1;
-            double len = Math.hypot(dx, dy);
-            if (len < 0.1) continue;
-            double ux = dx / len;
-            double uy = dy / len;
-            boolean isDiag = (Math.abs(ux) > 0.08 && Math.abs(uy) > 0.08);
-            double trim = isDiag ? 0.0 : 0.0;
-            Path p = buildBarPolygonPdf(
-                    seg.x1 + ux * trim, seg.y1 + uy * trim,
-                    seg.x2 - ux * trim, seg.y2 - uy * trim,
-                    m.infillFaceCm, sc, cx, cy
-            );
-            if (!isDiag) {
                 c.drawPath(p, infillStroke);
             }
         }

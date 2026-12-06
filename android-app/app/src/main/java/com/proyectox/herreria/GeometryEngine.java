@@ -182,7 +182,7 @@ public class GeometryEngine {
             double step = spanAlongNormal / (copies + 1.0);
 
             double effectiveClearSpan = isStraight ? spanAlongNormal : Math.min(bW, bH) * Math.sqrt(2.0);
-            lastGap = Math.max(0.0, (effectiveClearSpan - copies * barW) / (copies + 1.0));
+            lastGap = (allowedCopies > 1) ? Math.max(minClearCm, (effectiveClearSpan - allowedCopies * barW) / (allowedCopies + 1.0)) : Math.max(0.0, effectiveClearSpan - barW);
 
             double degAxis = Math.abs(finalDeg) % 90.0;
             double sawDeg = Math.abs(90.0 - degAxis);
@@ -201,7 +201,13 @@ public class GeometryEngine {
             double rayLen = Math.hypot(bW, bH) * 2.0;
             List<ProjectModel.CutPiece> strokeGenerated = new ArrayList<>();
 
-            for (int c = 1; c <= copies; c++) {
+            double minClearCm = 1.0;
+            int allowedCopies = copies;
+            if (copies > 1) {
+                double maxByClear = Math.floor((effectiveClearSpan - minClearCm) / (barW + minClearCm));
+                allowedCopies = Math.max(1, Math.min(copies, (int) maxByClear));
+            }
+            for (int c = 1; c <= allowedCopies; c++) {
                 if (stroke.skippedIndices.contains(c)) continue;
 
                 double offset = (copies == 1)
