@@ -149,8 +149,6 @@ public class GeometryEngine {
             for (int c = 1; c <= copies; c++) {
                 if (stroke.skippedIndices.contains(c)) continue;
 
-                // Siempre centrado en el compartimento (c=1 => offset=0 => centro exacto)
-                // y distribuido en espacios iguales al aumentar cantidad.
                 double offset = -projSpan / 2.0 + c * step;
                 double anchorX = bCx + nx * offset;
                 double anchorY = bCy + ny * offset;

@@ -276,45 +276,36 @@ public class Workshop3DView extends View {
         double barFace = Math.max(model.infillFaceCm, 2.4);
         double barDepth = Math.max(model.infillDepthCm, 5.0);
 
-        List<Quad3D> quads = new ArrayList<>();
-
+        List<Quad3D> outerQuads = new ArrayList<>();
         if (model.shape == ProjectModel.ShapeType.RECTANGLE && model.frameMitreCut) {
-            addMiteredRectangleFrameQuads(quads, model.innerWidthCm, model.innerHeightCm,
+            addMiteredRectangleFrameQuads(outerQuads, model.innerWidthCm, model.innerHeightCm,
                     frameFace, frameDepth, rx, ry, scale, cx, cy,
                     Color.parseColor("#CBD5E1"), Color.parseColor("#64748B"), Color.parseColor("#1E293B"));
         } else {
             for (ProjectModel.CutPiece seg : model.outerSegments) {
-                addRectangularBarQuads(quads, seg.x1, seg.y1, seg.x2, seg.y2,
+                addRectangularBarQuads(outerQuads, seg.x1, seg.y1, seg.x2, seg.y2,
                         frameFace, frameDepth, rx, ry, scale, cx, cy,
                         Color.parseColor("#CBD5E1"), Color.parseColor("#64748B"), Color.parseColor("#1E293B"));
             }
         }
 
+        List<Quad3D> innerQuads = new ArrayList<>();
         for (ProjectModel.CutPiece seg : model.innerSegments) {
-            addRectangularBarQuads(quads, seg.x1, seg.y1, seg.x2, seg.y2,
+            addRectangularBarQuads(innerQuads, seg.x1, seg.y1, seg.x2, seg.y2,
                     barFace, barDepth, rx, ry, scale, cx, cy,
                     Color.parseColor("#F59E0B"), Color.parseColor("#B45309"), Color.parseColor("#451A03"));
         }
 
-        Collections.sort(quads, new Comparator<Quad3D>() {
-            @Override
-            public int compare(Quad3D a, Quad3D b) {
-                return Double.compare(a.avgZ, b.avgZ);
-            }
-        });
+        drawSortedQuads(canvas, outerQuads);
 
-        for (Quad3D q : quads) {
-            Path p = new Path();
-            p.moveTo(q.sx[0], q.sy[0]);
-            p.lineTo(q.sx[1], q.sy[1]);
-            p.lineTo(q.sx[2], q.sy[2]);
-            p.lineTo(q.sx[3], q.sy[3]);
-            p.close();
-            faceFillPaint.setColor(q.fillColor);
-            faceEdgePaint.setColor(q.edgeColor);
-            canvas.drawPath(p, faceFillPaint);
-            canvas.drawPath(p, faceEdgePaint);
+        // Recortar las barras interiores al interior del marco para que nunca sobresalgan a la vista
+        canvas.save();
+        Path innerClipPath = buildInnerFrameClipPath(rx, ry, scale, cx, cy);
+        if (innerClipPath != null) {
+            canvas.clipPath(innerClipPath);
         }
+        drawSortedQuads(canvas, innerQuads);
+        canvas.restore();
 
         if (model.shape == ProjectModel.ShapeType.RECTANGLE && model.frameMitreCut) {
             double hwIn = model.innerWidthCm / 2.0;
@@ -370,6 +361,61 @@ public class Workshop3DView extends View {
         }
     }
 
+    private Path buildInnerFrameClipPath(double rx, double ry, float scale, float cx, float cy) {
+        Path path = new Path();
+        if (model.shape == ProjectModel.ShapeType.RECTANGLE) {
+            double hw = model.innerWidthCm / 2.0;
+            double hh = model.innerHeightCm / 2.0;
+            float[] p0 = project3D(-hw, -hh, 0.0, rx, ry, scale, cx, cy);
+            float[] p1 = project3D(hw, -hh, 0.0, rx, ry, scale, cx, cy);
+            float[] p2 = project3D(hw, hh, 0.0, rx, ry, scale, cx, cy);
+            float[] p3 = project3D(-hw, hh, 0.0, rx, ry, scale, cx, cy);
+            path.moveTo(p0[0], p0[1]);
+            path.lineTo(p1[0], p1[1]);
+            path.lineTo(p2[0], p2[1]);
+            path.lineTo(p3[0], p3[1]);
+            path.close();
+            return path;
+        }
+        int n = model.shape.sides;
+        double spanOut = model.isOuterMeasure
+                ? Math.max(15.0, model.widthCm)
+                : Math.max(15.0, model.widthCm + 2.0 * model.frameFaceCm);
+        double apothemIn = Math.max(2.0, spanOut / 2.0 - model.frameFaceCm);
+        double radiusIn = apothemIn / Math.cos(Math.PI / n);
+        double startAngle = (n == 6) ? 0.0 : (Math.PI / n);
+        for (int i = 0; i < n; i++) {
+            double ang = startAngle + i * (2.0 * Math.PI / n);
+            float[] sp = project3D(radiusIn * Math.cos(ang), radiusIn * Math.sin(ang), 0.0, rx, ry, scale, cx, cy);
+            if (i == 0) path.moveTo(sp[0], sp[1]);
+            else path.lineTo(sp[0], sp[1]);
+        }
+        path.close();
+        return path;
+    }
+
+    private void drawSortedQuads(Canvas canvas, List<Quad3D> quads) {
+        Collections.sort(quads, new Comparator<Quad3D>() {
+            @Override
+            public int compare(Quad3D a, Quad3D b) {
+                return Double.compare(a.avgZ, b.avgZ);
+            }
+        });
+
+        for (Quad3D q : quads) {
+            Path p = new Path();
+            p.moveTo(q.sx[0], q.sy[0]);
+            p.lineTo(q.sx[1], q.sy[1]);
+            p.lineTo(q.sx[2], q.sy[2]);
+            p.lineTo(q.sx[3], q.sy[3]);
+            p.close();
+            faceFillPaint.setColor(q.fillColor);
+            faceEdgePaint.setColor(q.edgeColor);
+            canvas.drawPath(p, faceFillPaint);
+            canvas.drawPath(p, faceEdgePaint);
+        }
+    }
+
     private void addMiteredRectangleFrameQuads(List<Quad3D> out,
                                                double innerW, double innerH,
                                                double frameFace, double frameDepth,
@@ -409,7 +455,6 @@ public class Workshop3DView extends View {
             out.add(makeQuad(fPts[0], fPts[1], fPts[2], fPts[3], frontColor, edgeColor));
             out.add(makeQuad(bPts[0], bPts[1], bPts[2], bPts[3], sideColor, edgeColor));
         } else {
-            // Abanico limpio desde vértice 0 sin cruzar aristas internas
             for (int i = 1; i + 1 < n; i++) {
                 out.add(makeQuad(fPts[0], fPts[i], fPts[i + 1], fPts[i + 1], frontColor, frontColor));
                 out.add(makeQuad(bPts[0], bPts[i], bPts[i + 1], bPts[i + 1], sideColor, sideColor));
@@ -437,8 +482,6 @@ public class Workshop3DView extends View {
         double ny = ux * (faceCm / 2.0);
         double hz = depthCm / 2.0;
 
-        // Extensión en ambos extremos para que el recorte contra la pared/poste forme
-        // el ángulo exacto de empalme sin puntas cuadradas.
         double ext = Math.max(faceCm * 1.5, 2.5);
         double ax1 = x1 - ux * ext;
         double ay1 = y1 - uy * ext;
