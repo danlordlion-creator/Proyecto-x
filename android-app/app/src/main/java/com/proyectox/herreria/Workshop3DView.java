@@ -292,7 +292,7 @@ public class Workshop3DView extends View {
         List<Quad3D> innerQuads = new ArrayList<>();
         for (int i = 0; i < model.innerSegments.size(); i++) {
             ProjectModel.CutPiece seg = model.innerSegments.get(i);
-            addJointTrimmedBarQuads(innerQuads, model.innerSegments, i, seg,
+            addAngledBarQuads(innerQuads, model.innerSegments, i, seg,
                     barFace, barDepth, rx, ry, scale, cx, cy,
                     Color.parseColor("#F59E0B"), Color.parseColor("#B45309"), Color.parseColor("#451A03"));
         }
@@ -361,13 +361,13 @@ public class Workshop3DView extends View {
         }
     }
 
-    private void addJointTrimmedBarQuads(List<Quad3D> out,
-                                          List<ProjectModel.CutPiece> allInner,
-                                          int selfIndex,
-                                          ProjectModel.CutPiece seg,
-                                          double faceCm, double depthCm,
-                                          double rx, double ry, float scale, float cx, float cy,
-                                          int frontColor, int sideColor, int edgeColor) {
+    private void addAngledBarQuads(List<Quad3D> out,
+                                   List<ProjectModel.CutPiece> allInner,
+                                   int selfIndex,
+                                   ProjectModel.CutPiece seg,
+                                   double faceCm, double depthCm,
+                                   double rx, double ry, float scale, float cx, float cy,
+                                   int frontColor, int sideColor, int edgeColor) {
         double dx = seg.x2 - seg.x1;
         double dy = seg.y2 - seg.y1;
         double len = Math.hypot(dx, dy);
@@ -377,63 +377,87 @@ public class Workshop3DView extends View {
         double uy = dy / len;
         double half = faceCm / 2.0;
 
-        // Recortar cada extremo de la barra si topa perpendicularmente o en ángulo con otro poste
-        double tStart = 0.0;
-        double tEnd = len;
+        // Si el barrote es diagonal (no puramente horizontal ni vertical),
+        // se recorta limpiamente el extremo que llega a otro poste sin acortar los postes principales.
+        boolean isAngled = (Math.abs(ux) > 0.08 && Math.abs(uy) > 0.08);
+        double ax1 = seg.x1;
+        double ay1 = seg.y1;
+        double ax2 = seg.x2;
+        double ay2 = seg.y2;
 
-        for (int j = 0; j < allInner.size(); j++) {
-            if (j == selfIndex) continue;
-            ProjectModel.CutPiece other = allInner.get(j);
-            double odx = other.x2 - other.x1;
-            double ody = other.y2 - other.y1;
-            double olen = Math.hypot(odx, ody);
-            if (olen < 1.0) continue;
+        if (isAngled) {
+            for (int j = 0; j < allInner.size(); j++) {
+                if (j == selfIndex) continue;
+                ProjectModel.CutPiece other = allInner.get(j);
+                double odx = other.x2 - other.x1;
+                double ody = other.y2 - other.y1;
+                double olen = Math.hypot(odx, ody);
+                if (olen < 2.0) continue;
 
-            // Solo recortar contra postes/travesaños que no sean paralelos a esta barra
-            double cross = Math.abs(ux * (ody / olen) - uy * (odx / olen));
-            if (cross < 0.15) continue;
+                // Solo si el otro es un poste vertical o travesaño horizontal
+                boolean otherVert = Math.abs(odx) < 1.0;
+                boolean otherHoriz = Math.abs(ody) < 1.0;
+                if (!otherVert && !otherHoriz) continue;
 
-            double[] hit = segmentIntersection(
-                    seg.x1, seg.y1, seg.x2, seg.y2,
-                    other.x1, other.y1, other.x2, other.y2
-            );
-            if (hit != null) {
-                double tHit = hit[0];
-                double clearance = (half + 0.05) / Math.max(0.25, cross);
-                if (tHit < len * 0.5) {
-                    tStart = Math.max(tStart, tHit + clearance);
-                } else {
-                    tEnd = Math.min(tEnd, tHit - clearance);
+                double[] inter = lineLineIntersection(
+                        seg.x1, seg.y1, seg.x2, seg.y2,
+                        other.x1, other.y1, other.x2, other.y2
+                );
+                if (inter == null) continue;
+                double ix = inter[0];
+                double iy = inter[1];
+
+                // Verificar si el punto de cruce cae dentro de la longitud del otro poste
+                double oMinX = Math.min(other.x1, other.x2) - half;
+                double oMaxX = Math.max(other.x1, other.x2) + half;
+                double oMinY = Math.min(other.y1, other.y2) - half;
+                double oMaxY = Math.max(other.y1, other.y2) + half;
+                if (ix < oMinX || ix > oMaxX || iy < oMinY || iy > oMaxY) continue;
+
+                double dStart = Math.hypot(ix - seg.x1, iy - seg.y1);
+                double dEnd = Math.hypot(ix - seg.x2, iy - seg.y2);
+
+                if (dEnd < dStart && dEnd < faceCm * 2.5) {
+                    // Extremo 2 llega al poste: retroceder hasta el filo exterior del poste
+                    if (otherVert && Math.abs(ux) > 1e-4) {
+                        double targetX = ix + (seg.x1 < ix ? -half : half);
+                        double t = (targetX - seg.x1) / (seg.x2 - seg.x1);
+                        ax2 = seg.x1 + t * (seg.x2 - seg.x1);
+                        ay2 = seg.y1 + t * (seg.y2 - seg.y1);
+                    } else if (otherHoriz && Math.abs(uy) > 1e-4) {
+                        double targetY = iy + (seg.y1 < iy ? -half : half);
+                        double t = (targetY - seg.y1) / (seg.y2 - seg.y1);
+                        ax2 = seg.x1 + t * (seg.x2 - seg.x1);
+                        ay2 = seg.y1 + t * (seg.y2 - seg.y1);
+                    }
+                } else if (dStart < dEnd && dStart < faceCm * 2.5) {
+                    // Extremo 1 llega al poste: avanzar hasta el filo exterior del poste
+                    if (otherVert && Math.abs(ux) > 1e-4) {
+                        double targetX = ix + (seg.x2 < ix ? -half : half);
+                        double t = (targetX - seg.x1) / (seg.x2 - seg.x1);
+                        ax1 = seg.x1 + t * (seg.x2 - seg.x1);
+                        ay1 = seg.y1 + t * (seg.y2 - seg.y1);
+                    } else if (otherHoriz && Math.abs(uy) > 1e-4) {
+                        double targetY = iy + (seg.y2 < iy ? -half : half);
+                        double t = (targetY - seg.y1) / (seg.y2 - seg.y1);
+                        ax1 = seg.x1 + t * (seg.x2 - seg.x1);
+                        ay1 = seg.y1 + t * (seg.y2 - seg.y1);
+                    }
                 }
             }
         }
 
-        if (tEnd - tStart < 0.4) return;
-
-        double sx1 = seg.x1 + ux * tStart;
-        double sy1 = seg.y1 + uy * tStart;
-        double sx2 = seg.x1 + ux * tEnd;
-        double sy2 = seg.y1 + uy * tEnd;
-
-        addRectangularBarQuads(out, sx1, sy1, sx2, sy2,
+        addRectangularBarQuads(out, ax1, ay1, ax2, ay2,
                 faceCm, depthCm, rx, ry, scale, cx, cy, frontColor, sideColor, edgeColor);
     }
 
-    private double[] segmentIntersection(double ax, double ay, double bx, double by,
-                                         double cx, double cy, double dx, double dy) {
-        double rxs = bx - ax;
-        double rys = by - ay;
-        double qpx = dx - cx;
-        double qpy = dy - cy;
-        double denom = rxs * qpy - rys * qpx;
+    private double[] lineLineIntersection(double x1, double y1, double x2, double y2,
+                                          double x3, double y3, double x4, double y4) {
+        double denom = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4);
         if (Math.abs(denom) < 1e-7) return null;
-
-        double t = ((cx - ax) * qpy - (cy - ay) * qpx) / denom;
-        double u = ((cx - ax) * rys - (cy - ay) * rxs) / denom;
-        if (t >= -0.05 && t <= 1.05 && u >= -0.05 && u <= 1.05) {
-            return new double[]{t * Math.hypot(rxs, rys), u};
-        }
-        return null;
+        double px = ((x1 * y2 - y1 * x2) * (x3 - x4) - (x1 - x2) * (x3 * y4 - y3 * x4)) / denom;
+        double py = ((x1 * y2 - y1 * x2) * (y3 - y4) - (y1 - y2) * (x3 * y4 - y3 * x4)) / denom;
+        return new double[]{px, py};
     }
 
     private Path buildInnerFrameClipPath(double rx, double ry, float scale, float cx, float cy) {
