@@ -232,6 +232,45 @@ public class GeometryEngine {
                     double ex = clamp(seg[2], bLeft, bRight);
                     double ey = clamp(seg[3], bBottom, bTop);
 
+                    // Frenar contra segmentos existentes (diagonales/postes) a lo largo de (ux, uy)
+                    // para que al inclinar no crucen hacia otro compartimento
+                    double maxPosT = Math.hypot(ex - anchorX, ey - anchorY);
+                    double maxNegT = Math.hypot(anchorX - sx, anchorY - sy);
+                    for (ProjectModel.CutPiece w : frozenWalls) {
+                        double wx1 = w.x1, wy1 = w.y1, wx2 = w.x2, wy2 = w.y2;
+                        double wdx = wx2 - wx1, wdy = wy2 - wy1;
+                        double wLen = Math.hypot(wdx, wdy);
+                        if (wLen < 1e-4) continue;
+                        double wnx = -wdy / wLen, wny = wdx / wLen;
+
+                        // Desplazar pared ligeramente hacia el lado de anchorX, anchorY por halfBar
+                        double sideSign = (((anchorX - wx1) * wnx + (anchorY - wy1) * wny) >= 0) ? 1.0 : -1.0;
+                        double ox1 = wx1 + wnx * halfBar * sideSign;
+                        double oy1 = wy1 + wny * halfBar * sideSign;
+                        double ox2 = wx2 + wnx * halfBar * sideSign;
+                        double oy2 = wy2 + wny * halfBar * sideSign;
+
+                        // Intersección rayo anchor + t * u con segmento o1 -> o2
+                        double rdx = ox2 - ox1, rdy = oy2 - oy1;
+                        double denom = ux * rdy - uy * rdx;
+                        if (Math.abs(denom) > 1e-6) {
+                            double qpx = ox1 - anchorX, qpy = oy1 - anchorY;
+                            double tRay = (qpx * rdy - qpy * rdx) / denom;
+                            double uSeg = (qpx * uy - qpy * ux) / denom;
+                            if (uSeg >= -0.05 && uSeg <= 1.05) {
+                                if (tRay > 0.25 && tRay < maxPosT) {
+                                    maxPosT = tRay;
+                                } else if (tRay < -0.25 && -tRay < maxNegT) {
+                                    maxNegT = -tRay;
+                                }
+                            }
+                        }
+                    }
+                    sx = clamp(anchorX - ux * maxNegT, bLeft, bRight);
+                    sy = clamp(anchorY - uy * maxNegT, bBottom, bTop);
+                    ex = clamp(anchorX + ux * maxPosT, bLeft, bRight);
+                    ey = clamp(anchorY + uy * maxPosT, bBottom, bTop);
+
                     // Si la pieza es vertical (o casi vertical), ajustar límites superior/inferior
                     // según obstáculos horizontales o inclinados en anchorX dentro del sub-marco
                     if (Math.abs(ux) < 0.25 && !frozenWalls.isEmpty()) {
