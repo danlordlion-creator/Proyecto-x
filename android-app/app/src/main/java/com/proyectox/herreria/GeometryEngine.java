@@ -42,8 +42,8 @@ public class GeometryEngine {
             buildRegularPolygon(m, n, spanOut);
         }
 
-        // Distribuir trazos dibujados con pincel de forma uniforme dentro del marco interior
-        appendBrushStrokesDistributed(m, m.innerWidthCm, m.innerHeightCm);
+        // Centrar automáticamente al medio del marco y ajustar inicio/fin a postes o marco
+        appendBrushStrokesCenteredAndSnapped(m, m.innerWidthCm, m.innerHeightCm);
 
         List<Double> frameCuts = new ArrayList<>();
         for (ProjectModel.CutPiece cp : m.cutList) {
@@ -90,14 +90,16 @@ public class GeometryEngine {
     }
 
     /**
-     * Cada trazo define la dirección/inclinación base y se distribuye uniformemente
-     * a lo largo del marco según su cantidad (`copies`). Si el usuario borra un poste
-     * específico (`skippedIndices`), ese poste se omite y los demás conservan su posición.
+     * - Si es el primer grupo o cantidad = 1: se centra exactamente a la mitad del marco (0, 0).
+     * - Al aumentar cantidad: se reparte simétricamente alrededor del centro con igual separación.
+     * - El inicio se ajusta al poste más cercano si está dentro del umbral de snap,
+     *   y el tramo se recorta al chocar con el siguiente poste o el borde del marco.
      */
-    private static void appendBrushStrokesDistributed(ProjectModel m, double inW, double inH) {
+    private static void appendBrushStrokesCenteredAndSnapped(ProjectModel m, double inW, double inH) {
         if (m.customStrokes.isEmpty()) return;
         double hw = inW / 2.0;
         double hh = inH / 2.0;
+        double snapRadiusCm = Math.max(6.0, Math.min(inW, inH) * 0.08);
 
         int totalPiecesAdded = 0;
         double lastGap = 0.0;
@@ -111,22 +113,23 @@ public class GeometryEngine {
 
             double dx = p1[0] - p0[0];
             double dy = p1[1] - p0[1];
-            if (Math.hypot(dx, dy) < 1.5) continue;
+            double drawLen = Math.hypot(dx, dy);
+            if (drawLen < 1.5) continue;
 
             int copies = Math.max(1, stroke.copies);
             double totalTiltDeg = stroke.angleOffsetDeg + m.brushTiltAdjustDeg;
             double angRad = Math.atan2(dy, dx) + Math.toRadians(totalTiltDeg);
 
-            // Vector unitario a lo largo del poste y normal perpendicular para distribuir en el marco
             double ux = Math.cos(angRad);
             double uy = Math.sin(angRad);
             double nx = -uy;
             double ny = ux;
 
-            // Proyección del marco interior sobre la normal para repartir uniformemente
+            // Si hay un solo grupo y 1 pieza, arranca centrado exactamente en (0, 0)
+            boolean centerAtOrigin = (m.customStrokes.size() == 1 && copies == 1);
             double spanNormal = Math.abs(nx) * inW + Math.abs(ny) * inH;
-            double step = spanNormal / (copies + 1.0);
-            lastGap = Math.max(0.0, step - m.infillFaceCm);
+            double step = (copies > 1) ? (spanNormal / (copies + 1.0)) : 0.0;
+            lastGap = (copies > 1) ? Math.max(0.0, step - m.infillFaceCm) : 0.0;
 
             double degAxis = Math.abs(Math.toDegrees(angRad)) % 90.0;
             double sawDeg = Math.abs(90.0 - degAxis);
@@ -136,32 +139,62 @@ public class GeometryEngine {
             for (int c = 1; c <= copies; c++) {
                 if (stroke.skippedIndices.contains(c)) continue;
 
-                double dOffset = -spanNormal / 2.0 + c * step;
-                double ox = nx * dOffset;
-                double oy = ny * dOffset;
+                double ox, oy;
+                if (centerAtOrigin) {
+                    ox = 0.0;
+                    oy = 0.0;
+                } else if (copies == 1) {
+                    // Centrar sobre el eje principal del marco
+                    double projCenter = p0[0] * nx + p0[1] * ny;
+                    ox = nx * projCenter;
+                    oy = ny * projCenter;
+                } else {
+                    double dOffset = -spanNormal / 2.0 + c * step;
+                    ox = nx * dOffset;
+                    oy = ny * dOffset;
+                }
 
-                double bigSpan = Math.hypot(inW, inH) * 2.0;
-                double sx1 = ox - ux * bigSpan;
-                double sy1 = oy - uy * bigSpan;
-                double sx2 = ox + ux * bigSpan;
-                double sy2 = oy + uy * bigSpan;
-
-                double[] clipped = clipSegmentToBox(sx1, sy1, sx2, sy2, -hw, hw, -hh, hh);
-                if (clipped != null) {
-                    double finalLen = Math.hypot(clipped[2] - clipped[0], clipped[3] - clipped[1]);
-                    if (finalLen >= 1.0) {
-                        ProjectModel.CutPiece piece = new ProjectModel.CutPiece(
-                                "Interior", m.infillProfileName, 1, finalLen, desc,
-                                clipped[0], clipped[1], clipped[2], clipped[3]
-                        );
-                        piece.sourceStrokeIndex = idx;
-                        piece.generatedMemberIndex = c;
-                        m.innerSegments.add(piece);
-                        m.cutList.add(new ProjectModel.CutPiece(
-                                "Interior", m.infillProfileName, 1, finalLen, desc, 0, 0, 0, 0
-                        ));
-                        totalPiecesAdded++;
+                // Punto inicial desde donde se traza, ajustado al poste más cercano si aplica
+                double startX = centerAtOrigin ? (-ux * (drawLen / 2.0)) : (p0[0] + (ox - p0[0]));
+                double startY = centerAtOrigin ? (-uy * (drawLen / 2.0)) : (p0[1] + (oy - p0[1]));
+                if (copies == 1 || centerAtOrigin) {
+                    startX = -ux * (inW + inH);
+                    startY = -uy * (inW + inH);
+                } else {
+                    double[] snapped = snapToNearestPostPoint(startX, startY, m.innerSegments, snapRadiusCm);
+                    if (snapped != null) {
+                        startX = snapped[0];
+                        startY = snapped[1];
                     }
+                }
+
+                // Proyectar hacia adelante hasta el borde del marco o el primer poste que cruce
+                double maxRay = Math.hypot(inW, inH) * 2.0;
+                double endX = startX + ux * maxRay;
+                double endY = startY + uy * maxRay;
+
+                double[] clipped = clipSegmentToBox(startX, startY, endX, endY, -hw, hw, -hh, hh);
+                if (clipped == null) continue;
+
+                // Recortar al poste más cercano que intersecte el rayo (si no es el mismo poste de origen)
+                double[] trimmed = trimRayAtNearestPost(
+                        clipped[0], clipped[1], clipped[2], clipped[3],
+                        ux, uy, m.innerSegments, idx
+                );
+
+                double finalLen = Math.hypot(trimmed[2] - trimmed[0], trimmed[3] - trimmed[1]);
+                if (finalLen >= 1.5) {
+                    ProjectModel.CutPiece piece = new ProjectModel.CutPiece(
+                            "Interior", m.infillProfileName, 1, finalLen, desc,
+                            trimmed[0], trimmed[1], trimmed[2], trimmed[3]
+                    );
+                    piece.sourceStrokeIndex = idx;
+                    piece.generatedMemberIndex = c;
+                    m.innerSegments.add(piece);
+                    m.cutList.add(new ProjectModel.CutPiece(
+                            "Interior", m.infillProfileName, 1, finalLen, desc, 0, 0, 0, 0
+                    ));
+                    totalPiecesAdded++;
                 }
             }
         }
@@ -177,6 +210,55 @@ public class GeometryEngine {
                     LocalizationHelper.formatShortLength(Math.max(0.0, lastGap), m.unitSystem),
                     totalPiecesAdded);
         }
+    }
+
+    private static double[] snapToNearestPostPoint(double x, double y, List<ProjectModel.CutPiece> posts, double maxDist) {
+        double bestD = maxDist;
+        double[] bestPt = null;
+        for (ProjectModel.CutPiece p : posts) {
+            double vx = p.x2 - p.x1;
+            double vy = p.y2 - p.y1;
+            double lenSq = vx * vx + vy * vy;
+            double t = (lenSq > 1e-6) ? (((x - p.x1) * vx + (y - p.y1) * vy) / lenSq) : 0.0;
+            t = Math.max(0.0, Math.min(1.0, t));
+            double px = p.x1 + t * vx;
+            double py = p.y1 + t * vy;
+            double d = Math.hypot(x - px, y - py);
+            if (d < bestD) {
+                bestD = d;
+                bestPt = new double[]{px, py};
+            }
+        }
+        return bestPt;
+    }
+
+    private static double[] trimRayAtNearestPost(double x1, double y1, double x2, double y2,
+                                                 double ux, double uy,
+                                                 List<ProjectModel.CutPiece> posts, int currentStrokeIdx) {
+        double bestT = Math.hypot(x2 - x1, y2 - y1);
+        for (ProjectModel.CutPiece p : posts) {
+            if (p.sourceStrokeIndex == currentStrokeIdx) continue;
+            double[] hit = segmentIntersect(x1, y1, x2, y2, p.x1, p.y1, p.x2, p.y2);
+            if (hit != null) {
+                double dist = Math.hypot(hit[0] - x1, hit[1] - y1);
+                if (dist > 2.0 && dist < bestT) {
+                    bestT = dist;
+                }
+            }
+        }
+        return new double[]{x1, y1, x1 + ux * bestT, y1 + uy * bestT};
+    }
+
+    private static double[] segmentIntersect(double ax, double ay, double bx, double by,
+                                             double cx, double cy, double dx, double dy) {
+        double rxs = (bx - ax) * (dy - cy) - (by - ay) * (dx - cx);
+        if (Math.abs(rxs) < 1e-7) return null;
+        double t = ((cx - ax) * (dy - cy) - (cy - ay) * (dx - cx)) / rxs;
+        double u = ((cx - ax) * (by - ay) - (cy - ay) * (bx - ax)) / rxs;
+        if (t >= 0.0 && t <= 1.0 && u >= 0.0 && u <= 1.0) {
+            return new double[]{ax + t * (bx - ax), ay + t * (by - ay)};
+        }
+        return null;
     }
 
     private static double[] clipSegmentToBox(double x1, double y1, double x2, double y2,
