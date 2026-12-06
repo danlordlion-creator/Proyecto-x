@@ -109,10 +109,10 @@ public class GeometryEngine {
             double dy = p1[1] - p0[1];
             if (Math.hypot(dx, dy) < 0.5) continue;
 
-            double midX = clamp((p0[0] + p1[0]) / 2.0, -hw, hw);
-            double midY = clamp((p0[1] + p1[1]) / 2.0, -hh, hh);
+            double sMidX = clamp((p0[0] + p1[0]) / 2.0, -hw + 0.1, hw - 0.1);
+            double sMidY = clamp((p0[1] + p1[1]) / 2.0, -hh + 0.1, hh - 0.1);
 
-            double[] bounds = computeSubFrameBounds(midX, midY, hw, hh, dividers, halfBar);
+            double[] bounds = computeSubFrameBounds(sMidX, sMidY, hw, hh, dividers, halfBar);
             double bLeft = bounds[0], bRight = bounds[1], bBottom = bounds[2], bTop = bounds[3];
             double bW = Math.max(2.0, bRight - bLeft);
             double bH = Math.max(2.0, bTop - bBottom);
@@ -132,9 +132,10 @@ public class GeometryEngine {
             double ny = ux;
 
             int copies = Math.max(1, stroke.copies);
-            double projSpan = Math.abs(nx) * bW + Math.abs(ny) * bH;
-            double step = projSpan / (copies + 1.0);
-            double effectiveClearSpan = isStraight ? projSpan : bW;
+            double spanAlongNormal = Math.abs(nx) * bW + Math.abs(ny) * bH;
+            double step = spanAlongNormal / (copies + 1.0);
+
+            double effectiveClearSpan = isStraight ? spanAlongNormal : Math.min(bW, bH) * Math.SQRT2;
             lastGap = Math.max(0.0, (effectiveClearSpan - copies * barW) / (copies + 1.0));
 
             double degAxis = Math.abs(finalDeg) % 90.0;
@@ -147,12 +148,16 @@ public class GeometryEngine {
             double rayLen = Math.hypot(bW, bH) * 2.0;
             List<ProjectModel.CutPiece> strokeGenerated = new ArrayList<>();
 
+            // Centro del espacio donde se ancla el trazo (si es 1 copia, queda centrado en el compartimento)
+            double originX = (copies == 1) ? bCx : bCx;
+            double originY = (copies == 1) ? bCy : bCy;
+
             for (int c = 1; c <= copies; c++) {
                 if (stroke.skippedIndices.contains(c)) continue;
 
-                double offset = -projSpan / 2.0 + c * step;
-                double anchorX = bCx + nx * offset;
-                double anchorY = bCy + ny * offset;
+                double offset = (copies == 1) ? 0.0 : (-spanAlongNormal / 2.0 + c * step);
+                double anchorX = originX + nx * offset;
+                double anchorY = originY + ny * offset;
 
                 double[] seg = clipSegmentToBox(
                         anchorX - ux * rayLen, anchorY - uy * rayLen,
