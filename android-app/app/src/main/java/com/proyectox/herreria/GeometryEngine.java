@@ -42,8 +42,8 @@ public class GeometryEngine {
             buildRegularPolygon(m, n, spanOut);
         }
 
-        // Construir espacios/claros disponibles entre postes/marco y aplicar grupos dibujados por espacio
-        rebuildPocketSectionsAndApplyStrokes(m);
+        // Aplicar trazos dibujados con pincel (cada trazo respeta su largo y se duplica con igual separación)
+        appendBrushStrokesWithCopies(m, m.innerWidthCm, m.innerHeightCm);
 
         List<Double> frameCuts = new ArrayList<>();
         for (ProjectModel.CutPiece cp : m.cutList) {
@@ -90,210 +90,86 @@ public class GeometryEngine {
     }
 
     /**
-     * Genera los espacios (claros) entre postes/marco, asigna los trazos nuevos a su espacio
-     * y orientación (hasta 2 orientaciones por espacio), y genera las piezas multiplicadas/inclinadas
-     * dentro de cada espacio.
+     * Cada trazo se endereza justo entre su inicio y fin (no de esquina a esquina).
+     * Si el usuario sube la cantidad (copies > 1), replica el trazo de forma paralela
+     * guardando la misma separación uniforme dentro del marco interior.
      */
-    private static void rebuildPocketSectionsAndApplyStrokes(ProjectModel m) {
-        double hw = m.innerWidthCm / 2.0;
-        double hh = m.innerHeightCm / 2.0;
-        double barW = m.infillFaceCm;
+    private static void appendBrushStrokesWithCopies(ProjectModel m, double inW, double inH) {
+        if (m.customStrokes.isEmpty()) return;
+        double hw = inW / 2.0;
+        double hh = inH / 2.0;
+        double barW = Math.max(1.0, m.infillFaceCm);
 
-        // Guardar configuraciones previas por pocketId
-        List<ProjectModel.PocketSection> prevSections = new ArrayList<>(m.pocketSections);
-        m.pocketSections.clear();
+        int totalPiecesAdded = 0;
+        for (int idx = 0; idx < m.customStrokes.size(); idx++) {
+            ProjectModel.CustomStroke stroke = m.customStrokes.get(idx);
+            if (stroke.pointsCm.size() < 2) continue;
 
-        if (m.shape == ProjectModel.ShapeType.RECTANGLE && m.infillType == ProjectModel.InfillType.VERTICAL && m.infillCount > 0) {
-            int count = m.infillCount;
-            double freeTotal = Math.max(1.0, m.innerWidthCm - count * barW);
-            double gap = freeTotal / (count + 1);
-            double startX = -hw;
-            int spaces = count + 1;
-            for (int s = 0; s < spaces; s++) {
-                double leftEdge = (s == 0) ? -hw : (startX + s * gap + (s - 0.5) * barW + barW / 2.0);
-                double rightEdge = (s == spaces - 1) ? hw : (startX + (s + 1) * gap + (s + 0.5) * barW - barW / 2.0);
-                m.pocketSections.add(new ProjectModel.PocketSection(
-                        s, "Espacio " + (s + 1) + "/" + spaces, leftEdge, rightEdge, -hh, hh
-                ));
-            }
-        } else if (m.shape == ProjectModel.ShapeType.RECTANGLE && m.infillType == ProjectModel.InfillType.HORIZONTAL && m.infillCount > 0) {
-            int count = m.infillCount;
-            double freeTotal = Math.max(1.0, m.innerHeightCm - count * barW);
-            double gap = freeTotal / (count + 1);
-            double startY = -hh;
-            int spaces = count + 1;
-            for (int s = 0; s < spaces; s++) {
-                double botEdge = (s == 0) ? -hh : (startY + s * gap + (s - 0.5) * barW + barW / 2.0);
-                double topEdge = (s == spaces - 1) ? hh : (startY + (s + 1) * gap + (s + 0.5) * barW - barW / 2.0);
-                m.pocketSections.add(new ProjectModel.PocketSection(
-                        s, "Espacio " + (s + 1) + "/" + spaces, -hw, hw, botEdge, topEdge
-                ));
-            }
-        } else {
-            m.pocketSections.add(new ProjectModel.PocketSection(0, "Espacio General", -hw, hw, -hh, hh));
-        }
+            double[] p0 = stroke.pointsCm.get(0);
+            double[] p1 = stroke.pointsCm.get(stroke.pointsCm.size() - 1);
 
-        // Restaurar estados activos/conteos/ángulos previos en los espacios que coincidan
-        for (ProjectModel.PocketSection newSec : m.pocketSections) {
-            for (ProjectModel.PocketSection oldSec : prevSections) {
-                if (oldSec.pocketId == newSec.pocketId) {
-                    for (int k = 0; k < 2; k++) {
-                        newSec.orientations[k].active = oldSec.orientations[k].active;
-                        newSec.orientations[k].baseAngleDeg = oldSec.orientations[k].baseAngleDeg;
-                        newSec.orientations[k].tiltOffsetDeg = oldSec.orientations[k].tiltOffsetDeg;
-                        newSec.orientations[k].count = oldSec.orientations[k].count;
-                        newSec.orientations[k].anchorXCm = oldSec.orientations[k].anchorXCm;
-                        newSec.orientations[k].anchorYCm = oldSec.orientations[k].anchorYCm;
-                        newSec.orientations[k].strokeLenCm = oldSec.orientations[k].strokeLenCm;
+            double dx = p1[0] - p0[0];
+            double dy = p1[1] - p0[1];
+            double len = Math.hypot(dx, dy);
+            if (len < 2.0) continue;
+
+            int copies = Math.max(1, stroke.copies);
+            double totalTiltDeg = stroke.angleOffsetDeg + m.brushTiltAdjustDeg;
+            double angRad = Math.atan2(dy, dx) + Math.toRadians(totalTiltDeg);
+
+            double ux = Math.cos(angRad);
+            double uy = Math.sin(angRad);
+            double nx = -uy;
+            double ny = ux;
+
+            double cx = (p0[0] + p1[0]) / 2.0;
+            double cy = (p0[1] + p1[1]) / 2.0;
+            double halfLen = len / 2.0;
+
+            // Separación uniforme entre copias alrededor del trazo dibujado
+            double spacing = Math.max(barW + 2.0, Math.min(inW, inH) / (copies + 1.0));
+            double startOffset = -((copies - 1) * spacing) / 2.0;
+
+            double degAxis = Math.abs(Math.toDegrees(angRad)) % 90.0;
+            double sawDeg = Math.abs(90.0 - degAxis);
+            String desc = String.format(Locale.US,
+                    "Ext. A/B: %.1f° tubo (%.1f° tronz.) [Pincel #%d]", degAxis, sawDeg, idx + 1);
+
+            for (int c = 0; c < copies; c++) {
+                double off = startOffset + c * spacing;
+                double ox = cx + nx * off;
+                double oy = cy + ny * off;
+
+                double sx1 = ox - ux * halfLen;
+                double sy1 = oy - uy * halfLen;
+                double sx2 = ox + ux * halfLen;
+                double sy2 = oy + uy * halfLen;
+
+                double[] clipped = clipSegmentToBox(sx1, sy1, sx2, sy2, -hw, hw, -hh, hh);
+                if (clipped != null) {
+                    double finalLen = Math.hypot(clipped[2] - clipped[0], clipped[3] - clipped[1]);
+                    if (finalLen >= 1.0) {
+                        m.innerSegments.add(new ProjectModel.CutPiece(
+                                "Interior", m.infillProfileName, 1, finalLen, desc,
+                                clipped[0], clipped[1], clipped[2], clipped[3]
+                        ));
+                        m.cutList.add(new ProjectModel.CutPiece(
+                                "Interior", m.infillProfileName, 1, finalLen, desc, 0, 0, 0, 0
+                        ));
+                        totalPiecesAdded++;
                     }
                 }
             }
         }
 
-        // Consumir trazos dibujados por el usuario y asignarlos al espacio + orientación (1 o 2)
-        if (!m.customStrokes.isEmpty()) {
-            for (ProjectModel.CustomStroke stroke : m.customStrokes) {
-                if (stroke.pointsCm.size() < 2) continue;
-                double[] p0 = stroke.pointsCm.get(0);
-                double[] p1 = stroke.pointsCm.get(stroke.pointsCm.size() - 1);
-                double dx = p1[0] - p0[0];
-                double dy = p1[1] - p0[1];
-                double len = Math.hypot(dx, dy);
-                if (len < 2.0) continue;
-
-                double mx = (p0[0] + p1[0]) / 2.0;
-                double my = (p0[1] + p1[1]) / 2.0;
-                double angDeg = Math.toDegrees(Math.atan2(dy, dx));
-
-                int pIdx = findPocketIndexForPoint(m.pocketSections, mx, my);
-                ProjectModel.PocketSection sec = m.pocketSections.get(pIdx);
-
-                int slotToUse = 0;
-                if (!sec.orientations[0].active) {
-                    slotToUse = 0;
-                } else {
-                    double diff0 = Math.abs(angleDiffDeg(angDeg, sec.orientations[0].baseAngleDeg));
-                    if (diff0 <= 25.0) {
-                        slotToUse = 0;
-                    } else if (!sec.orientations[1].active) {
-                        slotToUse = 1;
-                    } else {
-                        double diff1 = Math.abs(angleDiffDeg(angDeg, sec.orientations[1].baseAngleDeg));
-                        slotToUse = (diff1 < diff0) ? 1 : 0;
-                    }
-                }
-
-                ProjectModel.PocketOrientationGroup grp = sec.orientations[slotToUse];
-                grp.active = true;
-                grp.baseAngleDeg = angDeg;
-                grp.anchorXCm = mx;
-                grp.anchorYCm = my;
-                grp.strokeLenCm = len;
-                if (grp.count < 1) grp.count = 1;
-
-                m.selectedPocketIndex = pIdx;
-                m.selectedOrientationSlot = slotToUse;
-            }
-            m.customStrokes.clear();
-        }
-
-        // Clamp indices
-        if (m.selectedPocketIndex < 0) m.selectedPocketIndex = 0;
-        if (m.selectedPocketIndex >= m.pocketSections.size()) m.selectedPocketIndex = m.pocketSections.size() - 1;
-        if (m.selectedOrientationSlot < 0) m.selectedOrientationSlot = 0;
-        if (m.selectedOrientationSlot > 1) m.selectedOrientationSlot = 1;
-
-        // Generar piezas de cada sección y cada orientación activa (1 y 2)
-        int activeGroupsCount = 0;
-        for (ProjectModel.PocketSection sec : m.pocketSections) {
-            for (int slot = 0; slot < 2; slot++) {
-                ProjectModel.PocketOrientationGroup grp = sec.orientations[slot];
-                if (!grp.active) continue;
-                activeGroupsCount++;
-
-                int nBars = Math.max(1, grp.count);
-                double totalAngleDeg = grp.baseAngleDeg + grp.tiltOffsetDeg;
-                double rad = Math.toRadians(totalAngleDeg);
-                double ux = Math.cos(rad);
-                double uy = Math.sin(rad);
-                double nx = -uy;
-                double ny = ux;
-
-                double pW = Math.max(1.0, sec.xMax - sec.xMin);
-                double pH = Math.max(1.0, sec.yMax - sec.yMin);
-                double pCx = (sec.xMin + sec.xMax) / 2.0;
-                double pCy = (sec.yMin + sec.yMax) / 2.0;
-
-                double halfProj = (Math.abs(nx) * pW + Math.abs(ny) * pH) / 2.0;
-                double step = (halfProj * 2.0) / (nBars + 1);
-
-                double degAxis = Math.abs(totalAngleDeg) % 90.0;
-                double sawDeg = Math.abs(90.0 - degAxis);
-                String desc = String.format(Locale.US,
-                        "Ext. A/B: %.1f° tubo (%.1f° tronz.) [%s · Ori %d]",
-                        degAxis, sawDeg, sec.label, slot + 1);
-
-                for (int i = 1; i <= nBars; i++) {
-                    double off = -halfProj + i * step;
-                    double lx = pCx + nx * off;
-                    double ly = pCy + ny * off;
-                    double span = Math.max(pW, pH) * 1.6;
-                    double[] seg = clipSegmentToBox(
-                            lx - ux * span, ly - uy * span,
-                            lx + ux * span, ly + uy * span,
-                            sec.xMin, sec.xMax, sec.yMin, sec.yMax
-                    );
-                    if (seg != null) {
-                        double segLen = Math.hypot(seg[2] - seg[0], seg[3] - seg[1]);
-                        if (segLen >= 1.0) {
-                            m.innerSegments.add(new ProjectModel.CutPiece(
-                                    "Interior", m.infillProfileName, 1, segLen, desc,
-                                    seg[0], seg[1], seg[2], seg[3]
-                            ));
-                            m.cutList.add(new ProjectModel.CutPiece(
-                                    "Interior", m.infillProfileName, 1, segLen, desc, 0, 0, 0, 0
-                            ));
-                        }
-                    }
-                }
-            }
-        }
-
-        if (activeGroupsCount > 0) {
-            ProjectModel.PocketSection curSec = m.pocketSections.get(m.selectedPocketIndex);
-            ProjectModel.PocketOrientationGroup curGrp = curSec.orientations[m.selectedOrientationSlot];
+        if (totalPiecesAdded > 0) {
+            int activeIdx = (m.activeStrokeIndex >= 0 && m.activeStrokeIndex < m.customStrokes.size())
+                    ? m.activeStrokeIndex : m.customStrokes.size() - 1;
+            ProjectModel.CustomStroke act = m.customStrokes.get(activeIdx);
             m.spacingAdvisory = String.format(Locale.US,
-                    "%s · Ori %d (%d pz | Ángulo %+.0f°): se multiplica y recorta dentro del espacio.",
-                    curSec.label, m.selectedOrientationSlot + 1, curGrp.count, curGrp.tiltOffsetDeg);
+                    "Trazo #%d: %d pz | Ángulo %+.0f° (Total: %d pz de pincel).",
+                    activeIdx + 1, act.copies, act.angleOffsetDeg, totalPiecesAdded);
         }
-    }
-
-    private static int findPocketIndexForPoint(List<ProjectModel.PocketSection> sections, double x, double y) {
-        for (int i = 0; i < sections.size(); i++) {
-            ProjectModel.PocketSection s = sections.get(i);
-            if (x >= s.xMin - 4.0 && x <= s.xMax + 4.0 && y >= s.yMin - 4.0 && y <= s.yMax + 4.0) {
-                return i;
-            }
-        }
-        int bestIdx = 0;
-        double bestDist = Double.MAX_VALUE;
-        for (int i = 0; i < sections.size(); i++) {
-            ProjectModel.PocketSection s = sections.get(i);
-            double cx = (s.xMin + s.xMax) / 2.0;
-            double cy = (s.yMin + s.yMax) / 2.0;
-            double d = Math.hypot(x - cx, y - cy);
-            if (d < bestDist) {
-                bestDist = d;
-                bestIdx = i;
-            }
-        }
-        return bestIdx;
-    }
-
-    private static double angleDiffDeg(double a, double b) {
-        double d = (a - b + 180.0) % 360.0;
-        if (d < 0) d += 360.0;
-        return d - 180.0;
     }
 
     private static double[] clipSegmentToBox(double x1, double y1, double x2, double y2,

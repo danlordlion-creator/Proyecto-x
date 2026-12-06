@@ -1,7 +1,6 @@
 package com.proyectox.herreria;
 
 import android.content.Intent;
-import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
 import android.text.Editable;
@@ -29,11 +28,11 @@ public class MainActivity extends AppCompatActivity {
     private TextView tvLiveBanner;
     private TextView tvBarCount;
     private TextView tvSecondCount;
-    private TextView tvPocketLabel;
-    private TextView tvGroupCount;
+    private TextView tvBrushStrokeLabel;
+    private TextView tvStrokeCount;
     private TextView tvTiltAngle;
     private TextView tvResultsReport;
-    private Button btnToggleBrush, btnOri1, btnOri2;
+    private Button btnToggleBrush;
 
     private Spinner spLanguage, spUnitSystem, spCurrency;
     private Spinner spShape, spFrameProfile, spInfillType, spInfillProfile;
@@ -82,13 +81,11 @@ public class MainActivity extends AppCompatActivity {
         tvLiveBanner = findViewById(R.id.tvLiveBanner);
         tvBarCount = findViewById(R.id.tvBarCount);
         tvSecondCount = findViewById(R.id.tvSecondCount);
-        tvPocketLabel = findViewById(R.id.tvPocketLabel);
-        tvGroupCount = findViewById(R.id.tvGroupCount);
+        tvBrushStrokeLabel = findViewById(R.id.tvBrushStrokeLabel);
+        tvStrokeCount = findViewById(R.id.tvStrokeCount);
         tvTiltAngle = findViewById(R.id.tvTiltAngle);
         tvResultsReport = findViewById(R.id.tvResultsReport);
         btnToggleBrush = findViewById(R.id.btnToggleBrush);
-        btnOri1 = findViewById(R.id.btnOri1);
-        btnOri2 = findViewById(R.id.btnOri2);
 
         spLanguage = findViewById(R.id.spLanguage);
         spUnitSystem = findViewById(R.id.spUnitSystem);
@@ -126,34 +123,24 @@ public class MainActivity extends AppCompatActivity {
         recalculateAll();
     }
 
-    private ProjectModel.PocketOrientationGroup currentGroup() {
-        if (model.pocketSections.isEmpty()) return null;
-        int pIdx = Math.max(0, Math.min(model.selectedPocketIndex, model.pocketSections.size() - 1));
-        int oIdx = Math.max(0, Math.min(model.selectedOrientationSlot, 1));
-        return model.pocketSections.get(pIdx).orientations[oIdx];
+    private ProjectModel.CustomStroke activeStroke() {
+        if (model.customStrokes.isEmpty()) return null;
+        int idx = (model.activeStrokeIndex >= 0 && model.activeStrokeIndex < model.customStrokes.size())
+                ? model.activeStrokeIndex : model.customStrokes.size() - 1;
+        return model.customStrokes.get(idx);
     }
 
-    private void syncPocketGroupControls() {
-        if (model.pocketSections.isEmpty()) return;
-        int pIdx = Math.max(0, Math.min(model.selectedPocketIndex, model.pocketSections.size() - 1));
-        ProjectModel.PocketSection sec = model.pocketSections.get(pIdx);
-        int oIdx = Math.max(0, Math.min(model.selectedOrientationSlot, 1));
-        ProjectModel.PocketOrientationGroup grp = sec.orientations[oIdx];
-
-        tvPocketLabel.setText(sec.label);
-        tvGroupCount.setText(String.valueOf(Math.max(1, grp.count)));
-        tvTiltAngle.setText(String.format(Locale.US, "%+.0f°", grp.tiltOffsetDeg));
-
-        if (oIdx == 0) {
-            btnOri1.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#38BDF8")));
-            btnOri1.setTextColor(Color.parseColor("#0F172A"));
-            btnOri2.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#475569")));
-            btnOri2.setTextColor(Color.WHITE);
+    private void syncStrokeControls() {
+        ProjectModel.CustomStroke s = activeStroke();
+        if (s == null) {
+            tvBrushStrokeLabel.setText("Trazo:");
+            tvStrokeCount.setText("1");
+            tvTiltAngle.setText(String.format(Locale.US, "%+.0f°", model.brushTiltAdjustDeg));
         } else {
-            btnOri2.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#38BDF8")));
-            btnOri2.setTextColor(Color.parseColor("#0F172A"));
-            btnOri1.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#475569")));
-            btnOri1.setTextColor(Color.WHITE);
+            int idx = model.customStrokes.indexOf(s) + 1;
+            tvBrushStrokeLabel.setText("Trazo #" + idx + ":");
+            tvStrokeCount.setText(String.valueOf(Math.max(1, s.copies)));
+            tvTiltAngle.setText(String.format(Locale.US, "%+.0f°", s.angleOffsetDeg));
         }
     }
 
@@ -285,6 +272,11 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
                 if (syncingInputs) return;
+                if (parent == spInfillType && position == 6) {
+                    // Al elegir "Dibujo libre con Pincel" se activa el pincel con el marco limpio
+                    enableBrush(true);
+                    return;
+                }
                 recalculateAll();
             }
 
@@ -300,8 +292,14 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void enableBrush(boolean on) {
+        if (on) {
+            syncingInputs = true;
+            spInfillType.setSelection(6); // CUSTOM_BRUSH: marco limpio para dibujar
+            syncingInputs = false;
+        }
         workshop3DView.setBrushMode(on, this::recalculateAll);
         btnToggleBrush.setText(on ? "Pincel: ON" : "Pincel: OFF");
+        recalculateAll();
     }
 
     private void setupButtons() {
@@ -323,89 +321,50 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.btnApplyBrush).setOnClickListener(v -> {
             enableBrush(false);
             recalculateAll();
-            Toast.makeText(this, "Secciones aplicadas al espacio y orientación", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Trazos convertidos a material", Toast.LENGTH_SHORT).show();
         });
 
         findViewById(R.id.btnClearBrush).setOnClickListener(v -> {
             model.customStrokes.clear();
-            model.pocketSections.clear();
-            model.selectedPocketIndex = 0;
-            model.selectedOrientationSlot = 0;
+            model.activeStrokeIndex = -1;
+            model.brushTiltAdjustDeg = 0.0;
             recalculateAll();
         });
 
-        findViewById(R.id.btnPrevPocket).setOnClickListener(v -> {
-            if (!model.pocketSections.isEmpty()) {
-                model.selectedPocketIndex = (model.selectedPocketIndex - 1 + model.pocketSections.size()) % model.pocketSections.size();
-                syncPocketGroupControls();
+        findViewById(R.id.btnStrokeMinus).setOnClickListener(v -> {
+            ProjectModel.CustomStroke s = activeStroke();
+            if (s != null && s.copies > 1) {
+                s.copies--;
                 recalculateAll();
             }
         });
 
-        findViewById(R.id.btnNextPocket).setOnClickListener(v -> {
-            if (!model.pocketSections.isEmpty()) {
-                model.selectedPocketIndex = (model.selectedPocketIndex + 1) % model.pocketSections.size();
-                syncPocketGroupControls();
-                recalculateAll();
-            }
-        });
-
-        btnOri1.setOnClickListener(v -> {
-            model.selectedOrientationSlot = 0;
-            syncPocketGroupControls();
-            recalculateAll();
-        });
-
-        btnOri2.setOnClickListener(v -> {
-            model.selectedOrientationSlot = 1;
-            ProjectModel.PocketOrientationGroup g = currentGroup();
-            if (g != null && !g.active) {
-                g.active = true;
-                g.baseAngleDeg = -45.0;
-                if (g.count < 1) g.count = 1;
-            }
-            syncPocketGroupControls();
-            recalculateAll();
-        });
-
-        findViewById(R.id.btnGroupMinus).setOnClickListener(v -> {
-            ProjectModel.PocketOrientationGroup g = currentGroup();
-            if (g != null && g.count > 1) {
-                g.active = true;
-                g.count--;
-                syncPocketGroupControls();
-                recalculateAll();
-            }
-        });
-
-        findViewById(R.id.btnGroupPlus).setOnClickListener(v -> {
-            ProjectModel.PocketOrientationGroup g = currentGroup();
-            if (g != null && g.count < 25) {
-                g.active = true;
-                g.count++;
-                syncPocketGroupControls();
+        findViewById(R.id.btnStrokePlus).setOnClickListener(v -> {
+            ProjectModel.CustomStroke s = activeStroke();
+            if (s != null && s.copies < 30) {
+                s.copies++;
                 recalculateAll();
             }
         });
 
         findViewById(R.id.btnTiltMinus).setOnClickListener(v -> {
-            ProjectModel.PocketOrientationGroup g = currentGroup();
-            if (g != null) {
-                g.active = true;
-                g.tiltOffsetDeg = Math.max(-75.0, g.tiltOffsetDeg - 5.0);
-                syncPocketGroupControls();
-                recalculateAll();
+            ProjectModel.CustomStroke s = activeStroke();
+            if (s != null) {
+                s.angleOffsetDeg = Math.max(-75.0, s.angleOffsetDeg - 5.0);
+            } else {
+                model.brushTiltAdjustDeg = Math.max(-75.0, model.brushTiltAdjustDeg - 5.0);
             }
+            recalculateAll();
         });
 
         findViewById(R.id.btnTiltPlus).setOnClickListener(v -> {
-            ProjectModel.PocketOrientationGroup g = currentGroup();
-            if (g != null) {
-                g.active = true;
-                g.tiltOffsetDeg = Math.min(75.0, g.tiltOffsetDeg + 5.0);
-                syncPocketGroupControls();
-                recalculateAll();
+            ProjectModel.CustomStroke s = activeStroke();
+            if (s != null) {
+                s.angleOffsetDeg = Math.min(75.0, s.angleOffsetDeg + 5.0);
+            } else {
+                model.brushTiltAdjustDeg = Math.min(75.0, model.brushTiltAdjustDeg + 5.0);
             }
+            recalculateAll();
         });
 
         findViewById(R.id.btnMinusBar).setOnClickListener(v -> {
@@ -509,7 +468,7 @@ public class MainActivity extends AppCompatActivity {
         model.paintCost = Math.max(0.0, parseDouble(etPaintCost, 0.0));
 
         GeometryEngine.calculate(model);
-        syncPocketGroupControls();
+        syncStrokeControls();
         workshop3DView.setModel(model);
 
         tvLiveBanner.setText(model.cornerAngleSummary + "\n" + model.spacingAdvisory);

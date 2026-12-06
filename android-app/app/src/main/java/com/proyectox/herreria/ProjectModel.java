@@ -45,49 +45,8 @@ public class ProjectModel {
 
     public static class CustomStroke {
         public final List<double[]> pointsCm = new ArrayList<>(); // {xCm, yCm}
-    }
-
-    /**
-     * Una orientación (1 o 2) dentro de un espacio/claro específico.
-     */
-    public static class PocketOrientationGroup {
-        public int slotIndex; // 0 = Ori 1, 1 = Ori 2
-        public boolean active = false;
-        public double baseAngleDeg = 45.0;
-        public double tiltOffsetDeg = 0.0;
-        public int count = 1;
-        public double anchorXCm = 0.0;
-        public double anchorYCm = 0.0;
-        public double strokeLenCm = 20.0;
-    }
-
-    /**
-     * Representa un espacio/claro (ej. entre dos postes o entre poste y marco)
-     * con hasta 2 orientaciones independientes.
-     */
-    public static class PocketSection {
-        public int pocketId;
-        public String label;
-        public double xMin, xMax, yMin, yMax;
-        public final PocketOrientationGroup[] orientations = new PocketOrientationGroup[]{
-                new PocketOrientationGroup(),
-                new PocketOrientationGroup()
-        };
-
-        public PocketSection(int pocketId, String label, double xMin, double xMax, double yMin, double yMax) {
-            this.pocketId = pocketId;
-            this.label = label;
-            this.xMin = xMin;
-            this.xMax = xMax;
-            this.yMin = yMin;
-            this.yMax = yMax;
-            orientations[0].slotIndex = 0;
-            orientations[1].slotIndex = 1;
-        }
-
-        public boolean hasAnyActive() {
-            return orientations[0].active || orientations[1].active;
-        }
+        public int copies = 1;
+        public double angleOffsetDeg = 0.0;
     }
 
     public static class CutPiece {
@@ -125,7 +84,6 @@ public class ProjectModel {
         public List<String> barLayouts = new ArrayList<>();
     }
 
-    // Idioma, sistema y divisa
     public int languageIndex = 0;
     public UnitSystem unitSystem = UnitSystem.METRIC;
     public String currencyCode = "MXN";
@@ -138,7 +96,6 @@ public class ProjectModel {
     public double widthCm = 100.0;
     public double heightCm = 100.0;
 
-    // Marco
     public String frameProfileName = "Tubular 2\" x 1\"";
     public String frameGauge = "Cal. 16 (1.52 mm)";
     public double frameSideAIn = 2.0;
@@ -148,7 +105,6 @@ public class ProjectModel {
     public double frameStockLenM = 6.0;
     public double frameStockPrice = 380.0;
 
-    // Relleno / protectores
     public InfillType infillType = InfillType.VERTICAL;
     public int infillCount = 4;
     public boolean enableSecondDirection = false;
@@ -163,21 +119,16 @@ public class ProjectModel {
     public double infillStockLenM = 6.0;
     public double infillStockPrice = 240.0;
 
-    // Trazos dibujados + secciones por espacio (hasta 2 orientaciones por espacio)
     public final List<CustomStroke> customStrokes = new ArrayList<>();
-    public final List<PocketSection> pocketSections = new ArrayList<>();
-    public int selectedPocketIndex = 0;
-    public int selectedOrientationSlot = 0; // 0 = Ori 1, 1 = Ori 2
+    public int activeStrokeIndex = -1;
     public double brushTiltAdjustDeg = 0.0;
 
-    // Costos y taller
     public double kerfMm = 2.5;
     public double minUsableScrapCm = 25.0;
     public double consumablesCost = 0.0;
     public double laborCost = 0.0;
     public double paintCost = 0.0;
 
-    // Salidas calculadas
     public double frameFaceCm;
     public double frameDepthCm;
     public double infillFaceCm;
