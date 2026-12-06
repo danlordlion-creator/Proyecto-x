@@ -42,8 +42,7 @@ public class GeometryEngine {
             buildRegularPolygon(m, n, spanOut);
         }
 
-        // Centrar automáticamente al medio del marco y ajustar inicio/fin a postes o marco
-        appendBrushStrokesCenteredAndSnapped(m, m.innerWidthCm, m.innerHeightCm);
+        appendBrushStrokesSmart(m, m.innerWidthCm, m.innerHeightCm);
 
         List<Double> frameCuts = new ArrayList<>();
         for (ProjectModel.CutPiece cp : m.cutList) {
@@ -90,16 +89,18 @@ public class GeometryEngine {
     }
 
     /**
-     * - Si es el primer grupo o cantidad = 1: se centra exactamente a la mitad del marco (0, 0).
-     * - Al aumentar cantidad: se reparte simétricamente alrededor del centro con igual separación.
-     * - El inicio se ajusta al poste más cercano si está dentro del umbral de snap,
-     *   y el tramo se recorta al chocar con el siguiente poste o el borde del marco.
+     * Detecta si el trazo es más recto (0° / 90°) o más diagonal (45° / 135°),
+     * lo distribuye uniformemente en el espacio del trazo (sin forzar al centro del marco),
+     * ajusta el inicio al poste más cercano y recorta al chocar con otro poste o marco.
      */
-    private static void appendBrushStrokesCenteredAndSnapped(ProjectModel m, double inW, double inH) {
+    private static void appendBrushStrokesSmart(ProjectModel m, double inW, double inH) {
         if (m.customStrokes.isEmpty()) return;
         double hw = inW / 2.0;
         double hh = inH / 2.0;
-        double snapRadiusCm = Math.max(6.0, Math.min(inW, inH) * 0.08);
+        double snapRadiusCm = Math.max(7.0, Math.min(inW, inH) * 0.09);
+
+        // Guardar postes previos para detectar huecos/colisiones de forma limpia
+        List<ProjectModel.CutPiece> existingPosts = new ArrayList<>(m.innerSegments);
 
         int totalPiecesAdded = 0;
         double lastGap = 0.0;
@@ -116,70 +117,73 @@ public class GeometryEngine {
             double drawLen = Math.hypot(dx, dy);
             if (drawLen < 1.5) continue;
 
+            // Detectar si intenta dibujar recta (0°/90°) o diagonal (45°/135°)
+            double snappedBaseDeg = detectStraightOrDiagonalDeg(dx, dy);
             int copies = Math.max(1, stroke.copies);
-            double totalTiltDeg = stroke.angleOffsetDeg + m.brushTiltAdjustDeg;
-            double angRad = Math.atan2(dy, dx) + Math.toRadians(totalTiltDeg);
+            double totalDeg = snappedBaseDeg + stroke.angleOffsetDeg + m.brushTiltAdjustDeg;
+            double angRad = Math.toRadians(totalDeg);
 
             double ux = Math.cos(angRad);
             double uy = Math.sin(angRad);
             double nx = -uy;
             double ny = ux;
 
-            // Si hay un solo grupo y 1 pieza, arranca centrado exactamente en (0, 0)
-            boolean centerAtOrigin = (m.customStrokes.size() == 1 && copies == 1);
-            double spanNormal = Math.abs(nx) * inW + Math.abs(ny) * inH;
-            double step = (copies > 1) ? (spanNormal / (copies + 1.0)) : 0.0;
+            // Calcular el ancho disponible a lo largo de la normal alrededor del punto dibujado
+            double[] bounds = computeAvailableNormalSpan(p0[0], p0[1], nx, ny, inW, inH, existingPosts);
+            double minOff = bounds[0];
+            double maxOff = bounds[1];
+            double availSpan = Math.max(10.0, maxOff - minOff);
+
+            double step = (copies > 1) ? (availSpan / (copies + 1.0)) : 0.0;
             lastGap = (copies > 1) ? Math.max(0.0, step - m.infillFaceCm) : 0.0;
 
-            double degAxis = Math.abs(Math.toDegrees(angRad)) % 90.0;
+            double degAxis = Math.abs(totalDeg) % 90.0;
             double sawDeg = Math.abs(90.0 - degAxis);
+            String modeLabel = (Math.abs(snappedBaseDeg % 90.0) < 1.0) ? "Recta" : "Diagonal";
             String desc = String.format(Locale.US,
-                    "Ext. A/B: %.1f° tubo (%.1f° tronz.) [Grupo #%d]", degAxis, sawDeg, idx + 1);
+                    "Ext. A/B: %.1f° tubo (%.1f° tronz.) [%s #%d]", degAxis, sawDeg, modeLabel, idx + 1);
 
             for (int c = 1; c <= copies; c++) {
                 if (stroke.skippedIndices.contains(c)) continue;
 
-                double ox, oy;
-                if (centerAtOrigin) {
-                    ox = 0.0;
-                    oy = 0.0;
-                } else if (copies == 1) {
-                    // Centrar sobre el eje principal del marco
-                    double projCenter = p0[0] * nx + p0[1] * ny;
-                    ox = nx * projCenter;
-                    oy = ny * projCenter;
+                double offset;
+                if (copies == 1) {
+                    offset = 0.0;
                 } else {
-                    double dOffset = -spanNormal / 2.0 + c * step;
-                    ox = nx * dOffset;
-                    oy = ny * dOffset;
+                    offset = minOff + c * step;
                 }
 
-                // Punto inicial desde donde se traza, ajustado al poste más cercano si aplica
-                double startX = centerAtOrigin ? (-ux * (drawLen / 2.0)) : (p0[0] + (ox - p0[0]));
-                double startY = centerAtOrigin ? (-uy * (drawLen / 2.0)) : (p0[1] + (oy - p0[1]));
-                if (copies == 1 || centerAtOrigin) {
-                    startX = -ux * (inW + inH);
-                    startY = -uy * (inW + inH);
-                } else {
-                    double[] snapped = snapToNearestPostPoint(startX, startY, m.innerSegments, snapRadiusCm);
-                    if (snapped != null) {
-                        startX = snapped[0];
-                        startY = snapped[1];
+                double ox = p0[0] + nx * offset;
+                double oy = p0[1] + ny * offset;
+
+                // Ajustar inicio al poste más cercano si está dentro del radio de snap
+                double[] snappedStart = snapToNearestPostPoint(ox, oy, existingPosts, snapRadiusCm);
+                double startX = (snappedStart != null) ? snappedStart[0] : (ox - ux * Math.max(drawLen, Math.hypot(inW, inH)));
+                double startY = (snappedStart != null) ? snappedStart[1] : (oy - uy * Math.max(drawLen, Math.hypot(inW, inH)));
+
+                // Si no hizo snap a un poste, arrancar desde el borde del marco o del espacio disponible
+                if (snappedStart == null) {
+                    double[] backClip = clipSegmentToBox(
+                            ox, oy, ox - ux * Math.hypot(inW, inH) * 2.0, oy - uy * Math.hypot(inW, inH) * 2.0,
+                            -hw, hw, -hh, hh
+                    );
+                    if (backClip != null) {
+                        startX = backClip[2];
+                        startY = backClip[3];
                     }
                 }
 
-                // Proyectar hacia adelante hasta el borde del marco o el primer poste que cruce
                 double maxRay = Math.hypot(inW, inH) * 2.0;
-                double endX = startX + ux * maxRay;
-                double endY = startY + uy * maxRay;
+                double[] forwardClip = clipSegmentToBox(
+                        startX, startY, startX + ux * maxRay, startY + uy * maxRay,
+                        -hw, hw, -hh, hh
+                );
+                if (forwardClip == null) continue;
 
-                double[] clipped = clipSegmentToBox(startX, startY, endX, endY, -hw, hw, -hh, hh);
-                if (clipped == null) continue;
-
-                // Recortar al poste más cercano que intersecte el rayo (si no es el mismo poste de origen)
+                // Recortar al primer poste que cruce hacia adelante
                 double[] trimmed = trimRayAtNearestPost(
-                        clipped[0], clipped[1], clipped[2], clipped[3],
-                        ux, uy, m.innerSegments, idx
+                        forwardClip[0], forwardClip[1], forwardClip[2], forwardClip[3],
+                        ux, uy, existingPosts
                 );
 
                 double finalLen = Math.hypot(trimmed[2] - trimmed[0], trimmed[3] - trimmed[1]);
@@ -212,6 +216,80 @@ public class GeometryEngine {
         }
     }
 
+    /**
+     * Si el trazo está más cerca de recta (0° / 90° / 180°) que de diagonal,
+     * se endereza a recta; si está más cerca de diagonal (45° / 135°), se ajusta a diagonal.
+     */
+    private static double detectStraightOrDiagonalDeg(double dx, double dy) {
+        double deg = Math.toDegrees(Math.atan2(dy, dx));
+        double norm = ((deg % 180.0) + 180.0) % 180.0; // [0, 180)
+        double dist0 = Math.min(norm, 180.0 - norm);
+        double dist90 = Math.abs(norm - 90.0);
+        double dist45 = Math.abs(norm - 45.0);
+        double dist135 = Math.abs(norm - 135.0);
+
+        double minStraight = Math.min(dist0, dist90);
+        double minDiag = Math.min(dist45, dist135);
+
+        if (minStraight <= minDiag) {
+            return (dist0 <= dist90) ? 0.0 : 90.0;
+        } else {
+            return (dist45 <= dist135) ? 45.0 : 135.0;
+        }
+    }
+
+    /**
+     * Calcula el rango en la coordenada normal (relativa al punto inicial px, py)
+     * dentro del marco y entre postes cercanos para distribuir las copias equitativamente.
+     */
+    private static double[] computeAvailableNormalSpan(double px, double py,
+                                                   double nx, double ny,
+                                                   double inW, double inH,
+                                                   List<ProjectModel.CutPiece> existingPosts) {
+        double hw = inW / 2.0;
+        double hh = inH / 2.0;
+        double pProj = px * nx + py * ny;
+
+        // Límites del marco interior proyectados en la normal
+        double[][] corners = new double[][]{{-hw, -hh}, {hw, -hh}, {hw, hh}, {-hw, hh}};
+        double boxMin = Double.MAX_VALUE;
+        double boxMax = -Double.MAX_VALUE;
+        for (double[] c : corners) {
+            double proj = c[0] * nx + c[1] * ny;
+            if (proj < boxMin) boxMin = proj;
+            if (proj > boxMax) boxMax = proj;
+        }
+
+        double leftBound = boxMin;
+        double rightBound = boxMax;
+
+        // Si hay postes existentes, buscar los vecinos más cercanos a cada lado del punto dibujado
+        for (ProjectModel.CutPiece post : existingPosts) {
+            double midX = (post.x1 + post.x2) / 2.0;
+            double midY = (post.y1 + post.y2) / 2.0;
+            double proj = midX * nx + midY * ny;
+            if (proj < pProj - 2.0 && proj > leftBound) {
+                leftBound = proj;
+            } else if (proj > pProj + 2.0 && proj < rightBound) {
+                rightBound = proj;
+            }
+        }
+
+        double margin = Math.max(2.0, mFaceMargin(inW, inH));
+        double minOff = Math.max(boxMin + margin, leftBound + margin) - pProj;
+        double maxOff = Math.min(boxMax - margin, rightBound - margin) - pProj;
+
+        if (maxOff - minOff < 12.0) {
+            minOff = (boxMin + margin) - pProj;
+            maxOff = (boxMax - margin) - pProj;
+        }
+        return new double[]{minOff, maxOff};
+    }
+
+    private static double mFaceMargin(double inW, double inH) {
+        return Math.min(inW, inH) * 0.04;
+    }
+
     private static double[] snapToNearestPostPoint(double x, double y, List<ProjectModel.CutPiece> posts, double maxDist) {
         double bestD = maxDist;
         double[] bestPt = null;
@@ -234,14 +312,13 @@ public class GeometryEngine {
 
     private static double[] trimRayAtNearestPost(double x1, double y1, double x2, double y2,
                                                  double ux, double uy,
-                                                 List<ProjectModel.CutPiece> posts, int currentStrokeIdx) {
+                                                 List<ProjectModel.CutPiece> posts) {
         double bestT = Math.hypot(x2 - x1, y2 - y1);
         for (ProjectModel.CutPiece p : posts) {
-            if (p.sourceStrokeIndex == currentStrokeIdx) continue;
             double[] hit = segmentIntersect(x1, y1, x2, y2, p.x1, p.y1, p.x2, p.y2);
             if (hit != null) {
                 double dist = Math.hypot(hit[0] - x1, hit[1] - y1);
-                if (dist > 2.0 && dist < bestT) {
+                if (dist > 2.5 && dist < bestT) {
                     bestT = dist;
                 }
             }
