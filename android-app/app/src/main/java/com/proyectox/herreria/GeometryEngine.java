@@ -95,8 +95,6 @@ public class GeometryEngine {
         double barW = Math.max(0.5, m.infillFaceCm);
         double halfBar = barW / 2.0;
 
-        // Se van acumulando las piezas interiores creadas para que cada compartimento
-        // actúe como frontera para trazos posteriores en otras zonas.
         List<ProjectModel.CutPiece> dividers = new ArrayList<>(m.innerSegments);
         int totalPiecesAdded = 0;
         double lastGap = 0.0;
@@ -135,8 +133,8 @@ public class GeometryEngine {
 
             int copies = Math.max(1, stroke.copies);
             double projSpan = Math.abs(nx) * bW + Math.abs(ny) * bH;
-            double step = (copies > 1) ? (projSpan / (copies + 1.0)) : 0.0;
-            lastGap = (copies > 1) ? Math.max(0.0, step - barW) : 0.0;
+            double step = projSpan / (copies + 1.0);
+            lastGap = Math.max(0.0, step - barW);
 
             double degAxis = Math.abs(finalDeg) % 90.0;
             double sawDeg = Math.abs(90.0 - degAxis);
@@ -151,17 +149,11 @@ public class GeometryEngine {
             for (int c = 1; c <= copies; c++) {
                 if (stroke.skippedIndices.contains(c)) continue;
 
-                double anchorX, anchorY;
-                if (copies == 1 && Math.abs(stroke.angleOffsetDeg) < 1e-6 && Math.abs(m.brushTiltAdjustDeg) < 1e-6) {
-                    // Anclada en el punto medio del trazo dentro de su compartimento,
-                    // extendida en su dirección hasta tocar los bordes del compartimento.
-                    anchorX = clamp(midX, bLeft, bRight);
-                    anchorY = clamp(midY, bBottom, bTop);
-                } else {
-                    double offset = (copies == 1) ? 0.0 : (-projSpan / 2.0 + c * step);
-                    anchorX = bCx + nx * offset;
-                    anchorY = bCy + ny * offset;
-                }
+                // Siempre centrado en el compartimento (c=1 => offset=0 => centro exacto)
+                // y distribuido en espacios iguales al aumentar cantidad.
+                double offset = -projSpan / 2.0 + c * step;
+                double anchorX = bCx + nx * offset;
+                double anchorY = bCy + ny * offset;
 
                 double[] seg = clipSegmentToBox(
                         anchorX - ux * rayLen, anchorY - uy * rayLen,
@@ -193,8 +185,6 @@ public class GeometryEngine {
                 }
             }
 
-            // Si este trazo quedó como división clara (vertical u horizontal), sirve de frontera
-            // para siguientes trazos en compartimentos contiguos.
             for (ProjectModel.CutPiece g : strokeGenerated) {
                 if (Math.abs(g.x2 - g.x1) < 2.0 || Math.abs(g.y2 - g.y1) < 2.0) {
                     dividers.add(g);

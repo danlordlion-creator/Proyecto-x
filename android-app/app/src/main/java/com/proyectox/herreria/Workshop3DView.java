@@ -286,14 +286,20 @@ public class Workshop3DView extends View {
             for (ProjectModel.CutPiece seg : model.outerSegments) {
                 addRectangularBarQuads(quads, seg.x1, seg.y1, seg.x2, seg.y2,
                         frameFace, frameDepth, rx, ry, scale, cx, cy,
-                        Color.parseColor("#CBD5E1"), Color.parseColor("#64748B"), Color.parseColor("#1E293B"));
+                        Color.parseColor("#CBD5E1"), Color.parseColor("#64748B"), Color.parseColor("#1E293B"),
+                        false, 0, 0, 0, 0);
             }
         }
+
+        double inHw = model.innerWidthCm / 2.0;
+        double inHh = model.innerHeightCm / 2.0;
+        boolean clipInner = (model.shape == ProjectModel.ShapeType.RECTANGLE);
 
         for (ProjectModel.CutPiece seg : model.innerSegments) {
             addRectangularBarQuads(quads, seg.x1, seg.y1, seg.x2, seg.y2,
                     barFace, barDepth, rx, ry, scale, cx, cy,
-                    Color.parseColor("#F59E0B"), Color.parseColor("#B45309"), Color.parseColor("#451A03"));
+                    Color.parseColor("#F59E0B"), Color.parseColor("#B45309"), Color.parseColor("#451A03"),
+                    clipInner, -inHw, inHw, -inHh, inHh);
         }
 
         Collections.sort(quads, new Comparator<Quad3D>() {
@@ -316,7 +322,6 @@ public class Workshop3DView extends View {
             canvas.drawPath(p, faceEdgePaint);
         }
 
-        // Líneas de unión a 45° en las 4 esquinas cuando está activo Corte Inglete (45°)
         if (model.shape == ProjectModel.ShapeType.RECTANGLE && model.frameMitreCut) {
             double hwIn = model.innerWidthCm / 2.0;
             double hhIn = model.innerHeightCm / 2.0;
@@ -382,15 +387,10 @@ public class Workshop3DView extends View {
         double hhOut = hhIn + frameFace;
         double hz = frameDepth / 2.0;
 
-        // 4 trapecios/tramos con corte a 45° en las esquinas
         double[][][] trapezoids = new double[][][]{
-                // Inferior
                 {{-hwOut, -hhOut}, {hwOut, -hhOut}, {hwIn, -hhIn}, {-hwIn, -hhIn}},
-                // Superior
                 {{-hwIn, hhIn}, {hwIn, hhIn}, {hwOut, hhOut}, {-hwOut, hhOut}},
-                // Izquierdo
                 {{-hwOut, -hhOut}, {-hwIn, -hhIn}, {-hwIn, hhIn}, {-hwOut, hhOut}},
-                // Derecho
                 {{hwIn, -hhIn}, {hwOut, -hhOut}, {hwOut, hhOut}, {hwIn, hhIn}}
         };
 
@@ -402,17 +402,27 @@ public class Workshop3DView extends View {
     private void addPrismFromPoly(List<Quad3D> out, double[][] poly, double hz,
                                   double rx, double ry, float scale, float cx, float cy,
                                   int frontColor, int sideColor, int edgeColor) {
-        double[][] fPts = new double[4][3];
-        double[][] bPts = new double[4][3];
-        for (int i = 0; i < 4; i++) {
+        int n = poly.length;
+        if (n < 3) return;
+        double[][] fPts = new double[n][3];
+        double[][] bPts = new double[n][3];
+        for (int i = 0; i < n; i++) {
             fPts[i] = project3DWithZ(poly[i][0], poly[i][1], hz, rx, ry, scale, cx, cy);
             bPts[i] = project3DWithZ(poly[i][0], poly[i][1], -hz, rx, ry, scale, cx, cy);
         }
 
-        out.add(makeQuad(fPts[0], fPts[1], fPts[2], fPts[3], frontColor, edgeColor));
-        out.add(makeQuad(bPts[0], bPts[1], bPts[2], bPts[3], sideColor, edgeColor));
-        for (int i = 0; i < 4; i++) {
-            int next = (i + 1) % 4;
+        if (n == 4) {
+            out.add(makeQuad(fPts[0], fPts[1], fPts[2], fPts[3], frontColor, edgeColor));
+            out.add(makeQuad(bPts[0], bPts[1], bPts[2], bPts[3], sideColor, edgeColor));
+        } else {
+            for (int i = 1; i + 1 < n; i++) {
+                int j = Math.min(i + 2, n - 1);
+                out.add(makeQuad(fPts[0], fPts[i], fPts[i + 1], fPts[j], frontColor, edgeColor));
+                out.add(makeQuad(bPts[0], bPts[i], bPts[i + 1], bPts[j], sideColor, edgeColor));
+            }
+        }
+        for (int i = 0; i < n; i++) {
+            int next = (i + 1) % n;
             out.add(makeQuad(fPts[i], fPts[next], bPts[next], bPts[i], sideColor, edgeColor));
         }
     }
@@ -421,23 +431,92 @@ public class Workshop3DView extends View {
                                         double x1, double y1, double x2, double y2,
                                         double faceCm, double depthCm,
                                         double rx, double ry, float scale, float cx, float cy,
-                                        int frontColor, int sideColor, int edgeColor) {
+                                        int frontColor, int sideColor, int edgeColor,
+                                        boolean clipToBox, double minX, double maxX, double minY, double maxY) {
         double dx = x2 - x1;
         double dy = y2 - y1;
         double len = Math.hypot(dx, dy);
         if (len < 0.1) return;
 
-        double nx = (-dy / len) * (faceCm / 2.0);
-        double ny = (dx / len) * (faceCm / 2.0);
+        double ux = dx / len;
+        double uy = dy / len;
+        double nx = -uy * (faceCm / 2.0);
+        double ny = ux * (faceCm / 2.0);
         double hz = depthCm / 2.0;
 
+        // Extendemos ligeramente los extremos y los recortamos contra las paredes del compartimento
+        // para que los cortes en ángulo/diagonal queden al ras contra el marco o poste.
+        double ext = faceCm;
+        double ax1 = x1 - ux * ext;
+        double ay1 = y1 - uy * ext;
+        double ax2 = x2 + ux * ext;
+        double ay2 = y2 + uy * ext;
+
         double[][] poly = new double[][]{
-                {x1 + nx, y1 + ny},
-                {x2 + nx, y2 + ny},
-                {x2 - nx, y2 - ny},
-                {x1 - nx, y1 - ny}
+                {ax1 + nx, ay1 + ny},
+                {ax2 + nx, ay2 + ny},
+                {ax2 - nx, ay2 - ny},
+                {ax1 - nx, ay1 - ny}
         };
+
+        if (clipToBox) {
+            double cMinX = Math.min(minX, Math.min(x1, x2));
+            double cMaxX = Math.max(maxX, Math.max(x1, x2));
+            double cMinY = Math.min(minY, Math.min(y1, y2));
+            double cMaxY = Math.max(maxY, Math.max(y1, y2));
+
+            // Si el segmento termina en un poste intermedio dentro del marco, usamos sus límites exactos
+            if (Math.abs(x1 - x2) > 0.5) {
+                cMinX = Math.min(x1, x2);
+                cMaxX = Math.max(x1, x2);
+            }
+            if (Math.abs(y1 - y2) > 0.5) {
+                cMinY = Math.min(y1, y2);
+                cMaxY = Math.max(y1, y2);
+            }
+
+            poly = clipPolyToBox(poly, cMinX, cMaxX, cMinY, cMaxY);
+        } else {
+            poly = new double[][]{
+                    {x1 + nx, y1 + ny},
+                    {x2 + nx, y2 + ny},
+                    {x2 - nx, y2 - ny},
+                    {x1 - nx, y1 - ny}
+            };
+        }
+
         addPrismFromPoly(out, poly, hz, rx, ry, scale, cx, cy, frontColor, sideColor, edgeColor);
+    }
+
+    private double[][] clipPolyToBox(double[][] poly, double xMin, double xMax, double yMin, double yMax) {
+        List<double[]> pts = new ArrayList<>();
+        for (double[] p : poly) pts.add(p);
+        pts = clipEdge(pts, 0, xMin, true);
+        pts = clipEdge(pts, 0, xMax, false);
+        pts = clipEdge(pts, 1, yMin, true);
+        pts = clipEdge(pts, 1, yMax, false);
+        return pts.toArray(new double[0][]);
+    }
+
+    private List<double[]> clipEdge(List<double[]> in, int axis, double bound, boolean keepGreater) {
+        List<double[]> out = new ArrayList<>();
+        if (in.isEmpty()) return out;
+        for (int i = 0; i < in.size(); i++) {
+            double[] cur = in.get(i);
+            double[] prev = in.get((i + in.size() - 1) % in.size());
+            boolean curIn = keepGreater ? (cur[axis] >= bound - 1e-6) : (cur[axis] <= bound + 1e-6);
+            boolean prevIn = keepGreater ? (prev[axis] >= bound - 1e-6) : (prev[axis] <= bound + 1e-6);
+            if (curIn != prevIn) {
+                double t = (bound - prev[axis]) / (cur[axis] - prev[axis]);
+                double ix = prev[0] + t * (cur[0] - prev[0]);
+                double iy = prev[1] + t * (cur[1] - prev[1]);
+                out.add(new double[]{ix, iy});
+            }
+            if (curIn) {
+                out.add(cur);
+            }
+        }
+        return out;
     }
 
     private Quad3D makeQuad(double[] a, double[] b, double[] c, double[] d, int fill, int edge) {
