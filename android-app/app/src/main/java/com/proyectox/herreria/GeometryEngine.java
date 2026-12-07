@@ -148,7 +148,8 @@ public class GeometryEngine {
             );
             double minSpanProj = spanBounds[0];
             double maxSpanProj = spanBounds[1];
-            double activeSpan = Math.max(barW + minGap, maxSpanProj - minSpanProj);
+            double rawClearSpan = Math.max(0.0, maxSpanProj - minSpanProj);
+            double activeSpan = Math.max(barW + minGap, rawClearSpan);
 
             int maxByClear = Math.max(1, (int) Math.floor((activeSpan - minGap) / (barW + minGap)));
             maxByClear = Math.min(40, maxByClear);
@@ -159,7 +160,8 @@ public class GeometryEngine {
             int requestedCopies = Math.max(1, stroke.copies);
             int allowedCopies = Math.max(1, Math.min(Math.min(40, requestedCopies), maxByClear));
 
-            double uniformGap = Math.max(0.0, (activeSpan - allowedCopies * barW) / (allowedCopies + 1.0));
+            double totalClearForCopies = Math.max(0.0, rawClearSpan - (allowedCopies * barW));
+            double uniformGap = totalClearForCopies / (allowedCopies + 1.0);
             double pitch = uniformGap + barW;
             double refAlong = ux * sMidX + uy * sMidY;
 
@@ -1152,13 +1154,7 @@ public class GeometryEngine {
             return new double[]{p - effHalfBar - 1.0, p + effHalfBar + 1.0};
         }
 
-        double pad = Math.min(effHalfBar * 0.5, (rawMax - rawMin) * 0.1);
-        double minProj = rawMin + pad;
-        double maxProj = rawMax - pad;
-        if (maxProj <= minProj) {
-            return new double[]{rawMin, rawMax};
-        }
-        return new double[]{minProj, maxProj};
+        return new double[]{rawMin, rawMax};
     }
 
     private static double[] findConnectedPointAlongBar(double baseX, double baseY,
