@@ -147,42 +147,9 @@ public class GeometryEngine {
             double distLeft = bLeft;
             double distRight = bRight;
 
-            // Si el trazo es horizontal (o casi horizontal), acotar rango vertical local en sMidX
-            if (Math.abs(uy) < 0.25 && !frozenWalls.isEmpty()) {
-                double locB = bBottom;
-                double locT = bTop;
-                for (ProjectModel.CutPiece w : frozenWalls) {
-                    double wMinX = Math.min(w.x1, w.x2) - halfBar;
-                    double wMaxX = Math.max(w.x1, w.x2) + halfBar;
-                    if (sMidX >= wMinX && sMidX <= wMaxX) {
-                        double wy;
-                        if (Math.abs(w.x2 - w.x1) < 1e-4) {
-                            continue;
-                        } else {
-                            double t = (sMidX - w.x1) / (w.x2 - w.x1);
-                            t = Math.max(0.0, Math.min(1.0, t));
-                            wy = w.y1 + t * (w.y2 - w.y1);
-                        }
-                        if (wy <= sMidY + 0.25 && wy + halfBar > locB) locB = wy + halfBar;
-                        if (wy > sMidY - 0.25 && wy - halfBar < locT) locT = wy - halfBar;
-                    }
-                }
-                if (locT - locB >= 1.0) {
-                    distBottom = locB;
-                    distTop = locT;
-                }
-            }
-
             double dW = Math.max(2.0, distRight - distLeft);
             double dH = Math.max(2.0, distTop - distBottom);
-            double dCx = (distLeft + distRight) / 2.0;
-            double dCy = (distBottom + distTop) / 2.0;
-
             double spanAlongNormal = Math.abs(nx) * dW + Math.abs(ny) * dH;
-            double step = spanAlongNormal / (copies + 1.0);
-
-            double effectiveClearSpan = isStraight ? spanAlongNormal : Math.min(bW, bH) * Math.sqrt(2.0);
-            lastGap = Math.max(0.0, (effectiveClearSpan - copies * barW) / (copies + 1.0));
 
             double degAxis = Math.abs(finalDeg) % 90.0;
             double sawDeg = Math.abs(90.0 - degAxis);
@@ -191,19 +158,10 @@ public class GeometryEngine {
                     "Ext. A: %.1f° tubo (%.1f° tronz.) | Ext. B: %.1f° tubo (%.1f° tronz.) [%s #%d]",
                     degAxis, sawDeg, degAxis, sawDeg, modeLabel, idx + 1);
 
-            // Desplazamiento del punto medio del trazo dentro del mini-marco sobre el eje normal
-            double clampedMidX = clamp(sMidX, bLeft + 0.2, bRight - 0.2);
-            double clampedMidY = clamp(sMidY, bBottom + 0.2, bTop - 0.2);
-            double userNormalOffset = (clampedMidX - bCx) * nx + (clampedMidY - bCy) * ny;
-            double maxNormalOffset = Math.max(0.0, spanAlongNormal / 2.0 - barW);
-            userNormalOffset = clamp(userNormalOffset, -maxNormalOffset, maxNormalOffset);
-
-            double rayLen = Math.hypot(bW, bH) * 2.0;
+            double rayLen = Math.hypot(bW, bH) * 2.5;
             List<ProjectModel.CutPiece> strokeGenerated = new ArrayList<>();
-
             double minClearCm = 1.0;
 
-            // Rango real de la celda conectada donde cae (sMidX, sMidY)
             double[] cellRange = computeConnectedCellNormalRange(
                     sMidX, sMidY, bLeft, bRight, bBottom, bTop, nx, ny, isStraight, frozenWalls, halfBar
             );
@@ -223,27 +181,16 @@ public class GeometryEngine {
             double maxProj;
             double activeClearSpan;
 
-            if (isStraight) {
-                // Usar el rango real de la celda tanto para horizontales como para verticales
-                // dentro de su compartimento/cuña
-                boolean cellFitsBox = rawCellSpan >= 1.5 && rawCellSpan <= boxSpan * 1.25;
-                if (cellFitsBox && (Math.abs(uy) < 0.25 || Math.abs(ux) < 0.25)) {
-                    minProj = minCellProj;
-                    maxProj = maxCellProj;
-                    activeClearSpan = rawCellSpan;
-                } else {
-                    minProj = boxMinProj;
-                    maxProj = boxMaxProj;
-                    activeClearSpan = boxSpan;
-                }
-            } else {
+            if (rawCellSpan >= 1.2 && rawCellSpan <= boxSpan * 1.15) {
                 minProj = minCellProj;
                 maxProj = maxCellProj;
                 activeClearSpan = rawCellSpan;
+            } else {
+                minProj = boxMinProj;
+                maxProj = boxMaxProj;
+                activeClearSpan = boxSpan;
             }
 
-            // Límite estricto: detener generación adicional si se alcanza 1.0 cm de luz libre
-            // o si ya no cabe otro poste más con su barW + 1.0 cm (lo que ocurra primero)
             int maxByClearGap = (int) Math.floor((activeClearSpan - minClearCm) / (barW + minClearCm));
             maxByClearGap = Math.max(1, maxByClearGap);
 
@@ -261,15 +208,17 @@ public class GeometryEngine {
                 lastGap = Math.max(0.0, activeClearSpan - barW);
             }
 
+            double centerProj = (minProj + maxProj) / 2.0;
+            double totalUsed = allowedCopies * barW + (allowedCopies + 1) * gap;
+            double startProj = centerProj - (totalUsed / 2.0);
+
             for (int c = 1; c <= allowedCopies; c++) {
                 if (stroke.skippedIndices.contains(c)) continue;
 
                 double targetProj;
                 if (allowedCopies == 1) {
-                    targetProj = (minProj + maxProj) / 2.0;
+                    targetProj = centerProj;
                 } else {
-                    double totalUsed = allowedCopies * barW + (allowedCopies + 1) * gap;
-                    double startProj = ((minProj + maxProj) / 2.0) - (totalUsed / 2.0);
                     targetProj = startProj + gap * c + barW * (c - 0.5);
                 }
 
@@ -323,9 +272,9 @@ public class GeometryEngine {
                             double tRay = (qpx * rdy - qpy * rdx) / denom;
                             double uSeg = (qpx * uy - qpy * ux) / denom;
                             if (uSeg >= -0.05 && uSeg <= 1.05) {
-                                if (tRay > 0.25 && tRay < maxPosT) {
+                                if (tRay > 0.2 && tRay < maxPosT) {
                                     maxPosT = tRay;
-                                } else if (tRay < -0.25 && -tRay < maxNegT) {
+                                } else if (tRay < -0.2 && -tRay < maxNegT) {
                                     maxNegT = -tRay;
                                 }
                             }
@@ -336,58 +285,13 @@ public class GeometryEngine {
                     ex = clamp(anchorX + ux * maxPosT, bLeft, bRight);
                     ey = clamp(anchorY + uy * maxPosT, bBottom, bTop);
 
-                    // Si la pieza es vertical (o casi vertical), ajustar límites superior/inferior
-                    // según obstáculos horizontales o inclinados en anchorX dentro del sub-marco
-                    if (Math.abs(ux) < 0.25 && !frozenWalls.isEmpty()) {
-                        double localBottom = bBottom;
-                        double localTop = bTop;
-                        double refY = clamp(sMidY, bBottom + 0.1, bTop - 0.1);
-                        for (ProjectModel.CutPiece w : frozenWalls) {
-                            double wMinX = Math.min(w.x1, w.x2) - halfBar;
-                            double wMaxX = Math.max(w.x1, w.x2) + halfBar;
-                            if (anchorX >= wMinX && anchorX <= wMaxX) {
-                                double wy;
-                                if (Math.abs(w.x2 - w.x1) < 1e-4) {
-                                    continue;
-                                } else {
-                                    double t = (anchorX - w.x1) / (w.x2 - w.x1);
-                                    t = Math.max(0.0, Math.min(1.0, t));
-                                    wy = w.y1 + t * (w.y2 - w.y1);
-                                }
-                                if (wy <= refY + 0.25 && wy + halfBar > localBottom) {
-                                    localBottom = wy + halfBar;
-                                }
-                                if (wy > refY - 0.25 && wy - halfBar < localTop) {
-                                    localTop = wy - halfBar;
-                                }
-                            }
-                        }
-                        if (localTop - localBottom >= 1.0) {
-                            sy = clamp(sy, localBottom, localTop);
-                            ey = clamp(ey, localBottom, localTop);
-                            double minY = Math.min(sy, ey);
-                            double maxY = Math.max(sy, ey);
-                            if (maxY - minY >= 0.5) {
-                                sy = minY;
-                                ey = maxY;
-                            }
-                        }
-                    }
-
                     double realLen = Math.hypot(ex - sx, ey - sy);
-                    if (realLen >= 0.5) {
-                        double drawSx = sx;
-                        double drawSy = sy;
-                        double drawEx = ex;
-                        double drawEy = ey;
-
-                        // Meter ligeramente los extremos donde topan con otro perfil para ocultar
-                        // el remate recto/cuadrado detrás del perfil interceptado sin cambiar realLen
-                        double tuck = Math.min(halfBar * 1.45, 2.2);
-                        drawSx = clamp(sx - ux * tuck, -hw, hw);
-                        drawSy = clamp(sy - uy * tuck, -hh, hh);
-                        drawEx = clamp(ex + ux * tuck, -hw, hw);
-                        drawEy = clamp(ey + uy * tuck, -hh, hh);
+                    if (realLen >= 0.2) {
+                        double tuck = Math.min(halfBar * 1.2, 1.6);
+                        double drawSx = clamp(sx - ux * tuck, -hw, hw);
+                        double drawSy = clamp(sy - uy * tuck, -hh, hh);
+                        double drawEx = clamp(ex + ux * tuck, -hw, hw);
+                        double drawEy = clamp(ey + uy * tuck, -hh, hh);
 
                         ProjectModel.CutPiece created = addPiece(m, idx, c, realLen, desc, drawSx, drawSy, drawEx, drawEy);
                         strokeGenerated.add(created);
@@ -407,14 +311,16 @@ public class GeometryEngine {
 
         if (totalPiecesAdded > 0) {
             m.clearSpacingCm = lastGap;
-            int activeIdx = (m.activeStrokeIndex >= 0 && m.activeStrokeIndex < m.customStrokes.size())
-                    ? m.activeStrokeIndex : m.customStrokes.size() - 1;
-            ProjectModel.CustomStroke act = m.customStrokes.get(activeIdx);
-            m.spacingAdvisory = String.format(Locale.US,
-                    "Grupo #%d: %d pz | Ángulo %+.0f° | Luz libre: %s (%d pz activas).",
-                    activeIdx + 1, act.copies, act.angleOffsetDeg,
-                    LocalizationHelper.formatShortLength(Math.max(0.0, lastGap), m.unitSystem),
-                    totalPiecesAdded);
+            if (m.spacingAdvisory == null || !m.spacingAdvisory.contains("tope de 1.0 cm")) {
+                int activeIdx = (m.activeStrokeIndex >= 0 && m.activeStrokeIndex < m.customStrokes.size())
+                        ? m.activeStrokeIndex : m.customStrokes.size() - 1;
+                ProjectModel.CustomStroke act = m.customStrokes.get(activeIdx);
+                m.spacingAdvisory = String.format(Locale.US,
+                        "Grupo #%d: %d pz | Ángulo %+.0f° | Luz libre: %s (%d pz activas).",
+                        activeIdx + 1, act.copies, act.angleOffsetDeg,
+                        LocalizationHelper.formatShortLength(Math.max(0.0, lastGap), m.unitSystem),
+                        totalPiecesAdded);
+            }
         }
     }
 
@@ -1085,11 +991,10 @@ public class GeometryEngine {
             double nx, double ny, boolean isStraight,
             List<ProjectModel.CutPiece> walls, double halfBar) {
 
-        double pad = halfBar + 0.15;
-        double safeLeft = bLeft + halfBar;
-        double safeRight = bRight - halfBar;
-        double safeBottom = bBottom + halfBar;
-        double safeTop = bTop - halfBar;
+        double safeLeft = bLeft + halfBar * 0.5;
+        double safeRight = bRight - halfBar * 0.5;
+        double safeBottom = bBottom + halfBar * 0.5;
+        double safeTop = bTop - halfBar * 0.5;
 
         if (safeRight <= safeLeft) {
             safeLeft = bLeft;
@@ -1100,21 +1005,8 @@ public class GeometryEngine {
             safeTop = bTop;
         }
 
-        // Para barras rectas (verticales u horizontales), el rango transversal abarca todo el sub-marco
-        // y sus extremos luego se recortan contra las diagonales existentes
-        if (isStraight) {
-            double p1 = nx * safeLeft + ny * safeBottom;
-            double p2 = nx * safeRight + ny * safeBottom;
-            double p3 = nx * safeRight + ny * safeTop;
-            double p4 = nx * safeLeft + ny * safeTop;
-            double minP = Math.min(Math.min(p1, p2), Math.min(p3, p4));
-            double maxP = Math.max(Math.max(p1, p2), Math.max(p3, p4));
-            return new double[]{minP, maxP};
-        }
-
-        // Para diagonales: flood-fill sobre una rejilla dentro del sub-marco sin cruzar paredes/diagonales
-        int cols = 28;
-        int rows = 28;
+        int cols = 40;
+        int rows = 40;
         double w = safeRight - safeLeft;
         double h = safeTop - safeBottom;
         if (w < 0.5 || h < 0.5) {
@@ -1129,7 +1021,7 @@ public class GeometryEngine {
             double px = safeLeft + (i + 0.5) * (w / cols);
             for (int j = 0; j < rows; j++) {
                 double py = safeBottom + (j + 0.5) * (h / rows);
-                if (hitsWallPoint(px, py, walls, halfBar * 0.9)) {
+                if (hitsWallPoint(px, py, walls, halfBar * 0.65)) {
                     blocked[i][j] = true;
                 }
             }
@@ -1138,7 +1030,6 @@ public class GeometryEngine {
         int seedI = (int) clamp(Math.floor(((seedX - safeLeft) / w) * cols), 0, cols - 1);
         int seedJ = (int) clamp(Math.floor(((seedY - safeBottom) / h) * rows), 0, rows - 1);
 
-        // Si el punto semilla cayó justo encima de una pared, buscar la celda libre más cercana
         if (blocked[seedI][seedJ]) {
             double bestDist = Double.MAX_VALUE;
             int bestI = seedI, bestJ = seedJ;
