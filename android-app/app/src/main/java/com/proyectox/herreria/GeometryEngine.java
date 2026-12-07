@@ -224,10 +224,10 @@ public class GeometryEngine {
             double activeClearSpan;
 
             if (isStraight) {
-                // Para barras rectas, usar el ancho/alto real del compartimento/celda
-                // acotado para no invadir otro compartimento
-                boolean cellFitsBox = rawCellSpan >= 2.0 && rawCellSpan <= boxSpan * 1.15;
-                if (cellFitsBox && Math.abs(uy) < 0.25) {
+                // Usar el rango real de la celda tanto para horizontales como para verticales
+                // dentro de su compartimento/cuña
+                boolean cellFitsBox = rawCellSpan >= 1.5 && rawCellSpan <= boxSpan * 1.25;
+                if (cellFitsBox && (Math.abs(uy) < 0.25 || Math.abs(ux) < 0.25)) {
                     minProj = minCellProj;
                     maxProj = maxCellProj;
                     activeClearSpan = rawCellSpan;
