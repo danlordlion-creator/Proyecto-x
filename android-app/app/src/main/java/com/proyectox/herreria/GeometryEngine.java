@@ -154,7 +154,8 @@ public class GeometryEngine {
             );
             double minSpanProj = spanBounds[0];
             double maxSpanProj = spanBounds[1];
-            double clearSpan = Math.max(barW + minGap, maxSpanProj - minSpanProj);
+            double measuredSpan = Math.max(0.0, maxSpanProj - minSpanProj);
+            double clearSpan = (measuredSpan > barW) ? measuredSpan : Math.max(barW + minGap, measuredSpan);
 
             int maxByClear = Math.max(1, (int) Math.floor((clearSpan - minGap) / (barW + minGap)));
             maxByClear = Math.min(40, maxByClear);
