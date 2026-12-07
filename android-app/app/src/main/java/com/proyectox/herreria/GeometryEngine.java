@@ -240,42 +240,31 @@ public class GeometryEngine {
                     double sx = clamp(seg[0], bLeft, bRight), sy = clamp(seg[1], bBottom, bTop), ex = clamp(seg[2], bLeft, bRight), ey = clamp(seg[3], bBottom, bTop);
                     double maxPosT = Math.hypot(ex - anchorX, ey - anchorY), maxNegT = Math.hypot(anchorX - sx, anchorY - sy);
                     double wallAngleNegDeg = 90.0, wallAnglePosDeg = 90.0;
-                    for (ProjectModel.CutPiece w : frozenWalls) {
-                        double wdx = w.x2 - w.x1, wdy = w.y2 - w.y1, wLen = Math.hypot(wdx, wdy);
+                    List<double[]> allWalls = new ArrayList<>();
+                    allWalls.add(new double[]{-hw, -hh, hw, -hh});
+                    allWalls.add(new double[]{hw, -hh, hw, hh});
+                    allWalls.add(new double[]{hw, hh, -hw, hh});
+                    allWalls.add(new double[]{-hw, hh, -hw, -hh});
+                    for (ProjectModel.CutPiece w : frozenWalls) allWalls.add(new double[]{w.x1, w.y1, w.x2, w.y2});
+                    for (double[] w : allWalls) {
+                        double wx1 = w[0], wy1 = w[1], wx2 = w[2], wy2 = w[3], wdx = wx2 - wx1, wdy = wy2 - wy1, wLen = Math.hypot(wdx, wdy);
                         if (wLen < 1e-4) continue;
                         double wux = wdx / wLen, wuy = wdy / wLen, wnx = -wuy, wny = wux;
-                        double sgn = (((anchorX - w.x1) * wnx + (anchorY - w.y1) * wny) >= 0) ? 1.0 : -1.0;
-                        double ox1 = w.x1 + wnx * halfBar * sgn, oy1 = w.y1 + wny * halfBar * sgn, ox2 = w.x2 + wnx * halfBar * sgn, oy2 = w.y2 + wny * halfBar * sgn;
+                        double sgn = (((anchorX - wx1) * wnx + (anchorY - wy1) * wny) >= 0) ? 1.0 : -1.0;
+                        double ox1 = wx1 + wnx * halfBar * sgn, oy1 = wy1 + wny * halfBar * sgn, ox2 = wx2 + wnx * halfBar * sgn, oy2 = wy2 + wny * halfBar * sgn;
                         double rdx = ox2 - ox1, rdy = oy2 - oy1, denom = ux * rdy - uy * rdx;
                         if (Math.abs(denom) > 1e-6) {
                             double qpx = ox1 - anchorX, qpy = oy1 - anchorY, tRay = (qpx * rdy - qpy * rdx) / denom, uSeg = (qpx * uy - qpy * ux) / denom;
                             if (uSeg >= -0.05 && uSeg <= 1.05) {
                                 double ang = Math.toDegrees(Math.acos(clamp(Math.abs(ux * wux + uy * wuy), 0.0, 1.0)));
-                                if (ang < 10.0) ang = 90.0;
+                                if (ang < 5.0) ang = 90.0;
                                 if (tRay > 0.1 && tRay < maxPosT) { maxPosT = tRay; wallAnglePosDeg = ang; }
                                 else if (tRay < -0.1 && -tRay < maxNegT) { maxNegT = -tRay; wallAngleNegDeg = ang; }
                             }
                         }
                     }
-                    sx = clamp(anchorX - ux * maxNegT, bLeft, bRight); sy = clamp(anchorY - uy * maxNegT, bBottom, bTop);
-                    ex = clamp(anchorX + ux * maxPosT, bLeft, bRight); ey = clamp(anchorY + uy * maxPosT, bBottom, bTop);
-                    if (Math.abs(ux) < 0.25 && !frozenWalls.isEmpty()) {
-                        double locB = bBottom, locT = bTop;
-                        for (ProjectModel.CutPiece w : frozenWalls) {
-                            if (anchorX >= Math.min(w.x1, w.x2) - halfBar && anchorX <= Math.max(w.x1, w.x2) + halfBar && Math.abs(w.x2 - w.x1) >= 1e-4) {
-                                double t = clamp((anchorX - w.x1) / (w.x2 - w.x1), 0.0, 1.0), wy = w.y1 + t * (w.y2 - w.y1), wLen = Math.hypot(w.x2 - w.x1, w.y2 - w.y1);
-                                double ang = Math.toDegrees(Math.acos(clamp(Math.abs(ux * ((w.x2 - w.x1) / wLen) + uy * ((w.y2 - w.y1) / wLen)), 0.0, 1.0)));
-                                if (ang < 10.0) ang = 90.0;
-                                if (wy <= anchorY + 0.15 && wy + halfBar > locB) { locB = wy + halfBar; if (sy <= ey) wallAngleNegDeg = ang; else wallAnglePosDeg = ang; }
-                                if (wy > anchorY - 0.15 && wy - halfBar < locT) { locT = wy - halfBar; if (sy <= ey) wallAnglePosDeg = ang; else wallAngleNegDeg = ang; }
-                            }
-                        }
-                        if (locT - locB >= 0.8) { sy = clamp(sy, locB, locT); ey = clamp(ey, locB, locT); double mn = Math.min(sy, ey), mx = Math.max(sy, ey); if (mx - mn >= 0.8) { sy = mn; ey = mx; } }
-                    }
-                    if (Math.abs(sx - bLeft) < 0.25 || Math.abs(sx - bRight) < 0.25) { double aV = Math.toDegrees(Math.acos(clamp(Math.abs(uy), 0.0, 1.0))); wallAngleNegDeg = (aV < 5.0) ? 90.0 : aV; }
-                    else if (Math.abs(sy - bBottom) < 0.25 || Math.abs(sy - bTop) < 0.25) { double aH = Math.toDegrees(Math.acos(clamp(Math.abs(ux), 0.0, 1.0))); wallAngleNegDeg = (aH < 5.0) ? 90.0 : aH; }
-                    if (Math.abs(ex - bLeft) < 0.25 || Math.abs(ex - bRight) < 0.25) { double aV = Math.toDegrees(Math.acos(clamp(Math.abs(uy), 0.0, 1.0))); wallAnglePosDeg = (aV < 5.0) ? 90.0 : aV; }
-                    else if (Math.abs(ey - bBottom) < 0.25 || Math.abs(ey - bTop) < 0.25) { double aH = Math.toDegrees(Math.acos(clamp(Math.abs(ux), 0.0, 1.0))); wallAnglePosDeg = (aH < 5.0) ? 90.0 : aH; }
+                    sx = clamp(anchorX - ux * maxNegT, -hw, hw); sy = clamp(anchorY - uy * maxNegT, -hh, hh);
+                    ex = clamp(anchorX + ux * maxPosT, -hw, hw); ey = clamp(anchorY + uy * maxPosT, -hh, hh);
                     double realLen = Math.hypot(ex - sx, ey - sy);
                     if (realLen >= Math.max(barW * 0.65, 1.2)) {
                         String pieceDesc = String.format(Locale.US, "Ext. A: %.1f° tubo (%.1f° tronz.) | Ext. B: %.1f° tubo (%.1f° tronz.) [%s #%d]", wallAngleNegDeg, Math.abs(90.0 - wallAngleNegDeg), wallAnglePosDeg, Math.abs(90.0 - wallAnglePosDeg), modeLabel, idx + 1);
