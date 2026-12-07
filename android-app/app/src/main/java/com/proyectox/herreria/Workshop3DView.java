@@ -150,8 +150,6 @@ public class Workshop3DView extends View {
                 bestPiece = seg;
             }
         }
-
-
         if (bestPiece != null && bestPiece.sourceStrokeIndex < model.customStrokes.size()) {
             ProjectModel.CustomStroke st = model.customStrokes.get(bestPiece.sourceStrokeIndex);
             if (!st.skippedIndices.contains(bestPiece.generatedMemberIndex)) {
