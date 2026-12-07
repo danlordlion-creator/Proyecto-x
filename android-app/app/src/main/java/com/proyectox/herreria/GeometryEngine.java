@@ -223,12 +223,12 @@ public class GeometryEngine {
             for (int c = 1; c <= allowedCopies; c++) {
                 if (stroke.skippedIndices.contains(c)) continue;
                 double targetProj = (allowedCopies == 1)
-                        ? (nx * clampedMidX + ny * clampedMidY)
+                        ? ((minCellProj + maxCellProj) / 2.0)
                         : (minCellProj + rawGap + (c - 0.5) * barW + (c - 1) * pitch);
-                if (allowedCopies > 1 && (targetProj - halfBar < minCellProj - 0.05 || targetProj + halfBar > maxCellProj + 0.05)) continue;
+                if (targetProj - halfBar < minCellProj - 0.05 || targetProj + halfBar > maxCellProj + 0.05) continue;
 
-                double anchorX = clampedMidX + nx * (targetProj - (nx * clampedMidX + ny * clampedMidY));
-                double anchorY = clampedMidY + ny * (targetProj - (nx * clampedMidX + ny * clampedMidY));
+                double anchorX = bCx + nx * (targetProj - (nx * bCx + ny * bCy));
+                double anchorY = bCy + ny * (targetProj - (nx * bCx + ny * bCy));
                 double[] freePt = findConnectedFreePointOnLine(anchorX, anchorY, ux, uy, nx, ny, targetProj, sMidX, sMidY, bLeft, bRight, bBottom, bTop, frozenWalls, halfBar);
                 if (freePt == null) continue;
                 anchorX = freePt[0]; anchorY = freePt[1];
