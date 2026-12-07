@@ -181,7 +181,7 @@ public class GeometryEngine {
             double maxProj;
             double activeClearSpan;
 
-            if (rawCellSpan >= 1.2 && rawCellSpan <= boxSpan * 1.15) {
+            if (rawCellSpan >= 1.2 && rawCellSpan < boxSpan * 0.98) {
                 minProj = minCellProj;
                 maxProj = maxCellProj;
                 activeClearSpan = rawCellSpan;
@@ -222,11 +222,11 @@ public class GeometryEngine {
                     targetProj = startProj + gap * c + barW * (c - 0.5);
                 }
 
-                double currentProj = nx * bCx + ny * bCy;
+                double currentProj = nx * sMidX + ny * sMidY;
                 double deltaProj = targetProj - currentProj;
 
-                double anchorX = clamp(bCx + nx * deltaProj, bLeft + 0.05, bRight - 0.05);
-                double anchorY = clamp(bCy + ny * deltaProj, bBottom + 0.05, bTop - 0.05);
+                double anchorX = clamp(sMidX + nx * deltaProj, bLeft + 0.05, bRight - 0.05);
+                double anchorY = clamp(sMidY + ny * deltaProj, bBottom + 0.05, bTop - 0.05);
 
                 double[] seg = clipSegmentToBox(
                         anchorX - ux * rayLen, anchorY - uy * rayLen,
@@ -1005,8 +1005,8 @@ public class GeometryEngine {
             safeTop = bTop;
         }
 
-        int cols = 40;
-        int rows = 40;
+        int cols = 48;
+        int rows = 48;
         double w = safeRight - safeLeft;
         double h = safeTop - safeBottom;
         if (w < 0.5 || h < 0.5) {
@@ -1021,7 +1021,7 @@ public class GeometryEngine {
             double px = safeLeft + (i + 0.5) * (w / cols);
             for (int j = 0; j < rows; j++) {
                 double py = safeBottom + (j + 0.5) * (h / rows);
-                if (hitsWallPoint(px, py, walls, halfBar * 0.65)) {
+                if (hitsWallPoint(px, py, walls, halfBar * 1.15)) {
                     blocked[i][j] = true;
                 }
             }
