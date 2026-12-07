@@ -286,25 +286,6 @@ public class GeometryEngine {
         return new double[]{posT, negT, wallAnglePosDeg, wallAngleNegDeg};
     }
 
-    private static double[] trimRayAgainstWalls(double ox, double oy, double ux, double uy, double maxRay, List<double[]> walls) {
-        double posT = maxRay, negT = maxRay, wallAnglePosDeg = 90.0, wallAngleNegDeg = 90.0;
-        for (double[] w : walls) {
-            double wx1 = w[0], wy1 = w[1], wx2 = w[2], wy2 = w[3];
-            double wdx = wx2 - wx1, wdy = wy2 - wy1, wLen = Math.hypot(wdx, wdy);
-            if (wLen < 1e-4) continue;
-            double wux = wdx / wLen, wuy = wdy / wLen, denom = ux * wdy - uy * wdx;
-            if (Math.abs(denom) <= 1e-6) continue;
-            double qpx = wx1 - ox, qpy = wy1 - oy, tRay = (qpx * wdy - qpy * wdx) / denom, uSeg = (qpx * uy - qpy * ux) / denom;
-            if (uSeg >= -0.02 && uSeg <= 1.02) {
-                double ang = Math.toDegrees(Math.acos(clamp(Math.abs(ux * wux + uy * wuy), 0.0, 1.0)));
-                if (ang < 5.0) ang = 90.0;
-                if (tRay > 0.05 && tRay < posT) { posT = tRay; wallAnglePosDeg = ang; }
-                else if (tRay < -0.05 && (-tRay) < negT) { negT = -tRay; wallAngleNegDeg = ang; }
-            }
-        }
-        return new double[]{posT, negT, wallAnglePosDeg, wallAngleNegDeg};
-    }
-
     private static double[] findSeedInOpenSpace(double sMidX, double sMidY, double hw, double hh,
                                                 List<double[]> walls, double halfBar) {
         double pad = Math.min(halfBar * 0.65, Math.min(hw, hh) * 0.25);
