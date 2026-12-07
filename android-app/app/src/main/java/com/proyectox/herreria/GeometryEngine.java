@@ -202,194 +202,108 @@ public class GeometryEngine {
             List<ProjectModel.CutPiece> strokeGenerated = new ArrayList<>();
 
             double minClearCm = 1.0;
-
-            // Determinar el rango real [minCellProj, maxCellProj] de la celda conectada (incluyendo diagonales)
-            double[] cellRange = computeConnectedCellNormalRange(
-                    sMidX, sMidY, bLeft, bRight, bBottom, bTop, nx, ny, isStraight, frozenWalls, halfBar
-            );
-            double minCellProj = cellRange[0];
-            double maxCellProj = cellRange[1];
+            double[] cellRange = computeConnectedCellNormalRange(sMidX, sMidY, bLeft, bRight, bBottom, bTop, nx, ny, isStraight, frozenWalls, halfBar);
+            double minCellProj = cellRange[0], maxCellProj = cellRange[1];
             double activeClearSpan = Math.max(barW + 0.5, maxCellProj - minCellProj);
-
             int maxByClear = Math.max(1, (int) Math.floor((activeClearSpan - minClearCm) / (barW + minClearCm)));
             if (idx == m.activeStrokeIndex || (m.activeStrokeIndex < 0 && idx == m.customStrokes.size() - 1)) {
                 m.maxAllowedCopiesForActiveStroke = Math.min(40, maxByClear);
             }
-
-            int requestedCopies = Math.max(1, Math.min(40, copies));
-            int allowedCopies = Math.max(1, Math.min(requestedCopies, maxByClear));
-
-            // Luz libre uniforme entre paredes del hueco y entre caras de cada barra
+            int allowedCopies = Math.max(1, Math.min(Math.max(1, Math.min(40, copies)), maxByClear));
             double rawGap = (activeClearSpan - allowedCopies * barW) / (allowedCopies + 1.0);
-            lastGap = Math.max(0.0, rawGap);
             double pitch = rawGap + barW;
-
+            List<Double> validProjs = new ArrayList<>();
             for (int c = 1; c <= allowedCopies; c++) {
                 if (stroke.skippedIndices.contains(c)) continue;
-
-                // Posición exacta de cada barra centrada y repartida parejo desde minCellProj hasta maxCellProj
-                double targetProj = (allowedCopies == 1)
-                        ? ((minCellProj + maxCellProj) / 2.0)
-                        : (minCellProj + rawGap + (c - 0.5) * barW + (c - 1) * pitch);
-
-                // Verificar que en esta posición quepa el ancho completo del perfil (barW)
-                // dentro del rango de la celda conectada sin invadir paredes/diagonales
-                double barStartProj = targetProj - halfBar;
-                double barEndProj = targetProj + halfBar;
-                if (barStartProj < minCellProj - 0.05 || barEndProj > maxCellProj + 0.05) {
-                    continue;
-                }
-
-                double currentProj = nx * bCx + ny * bCy;
-                double deltaProj = targetProj - currentProj;
-
+                double targetProj = (allowedCopies == 1) ? ((minCellProj + maxCellProj) / 2.0) : (minCellProj + rawGap + (c - 0.5) * barW + (c - 1) * pitch);
+                if (targetProj - halfBar < minCellProj - 0.05 || targetProj + halfBar > maxCellProj + 0.05) continue;
+                double deltaProj = targetProj - (nx * bCx + ny * bCy);
                 double anchorX = clamp(bCx + nx * deltaProj, bLeft + 0.05, bRight - 0.05);
                 double anchorY = clamp(bCy + ny * deltaProj, bBottom + 0.05, bTop - 0.05);
-
-                // Comprobar que el punto de anclaje y ambos bordes laterales del ancho completo
-                // estén libres de obstrucción en la celda conectada
-                double leftEdgeX = anchorX - nx * (halfBar + 0.15);
-                double leftEdgeY = anchorY - ny * (halfBar + 0.15);
-                double rightEdgeX = anchorX + nx * (halfBar + 0.15);
-                double rightEdgeY = anchorY + ny * (halfBar + 0.15);
-
-                boolean anchorBlocked = hitsWallPoint(anchorX, anchorY, frozenWalls, halfBar * 0.85)
-                        || hitsWallPoint(leftEdgeX, leftEdgeY, frozenWalls, 0.25)
-                        || hitsWallPoint(rightEdgeX, rightEdgeY, frozenWalls, 0.25);
-                if (anchorBlocked) {
-                    continue;
+                if (hitsWallPoint(anchorX, anchorY, frozenWalls, halfBar * 0.55)) {
+                    boolean ok = false;
+                    double stepS = Math.max(0.5, halfBar * 0.5);
+                    for (double sh = stepS; sh <= rayLen * 0.5 && !ok; sh += stepS) {
+                        for (int dir : new int[]{-1, 1}) {
+                            double cx2 = anchorX + ux * sh * dir, cy2 = anchorY + uy * sh * dir;
+                            if (cx2 >= bLeft + 0.1 && cx2 <= bRight - 0.1 && cy2 >= bBottom + 0.1 && cy2 <= bTop - 0.1 && !hitsWallPoint(cx2, cy2, frozenWalls, halfBar * 0.55)) {
+                                anchorX = cx2; anchorY = cy2; ok = true; break;
+                            }
+                        }
+                    }
+                    if (!ok) continue;
                 }
-
-                double[] seg = clipSegmentToBox(
-                        anchorX - ux * rayLen, anchorY - uy * rayLen,
-                        anchorX + ux * rayLen, anchorY + uy * rayLen,
-                        bLeft, bRight, bBottom, bTop
-                );
-
-                if (seg == null) {
-                    double cpx = clamp(anchorX, bLeft, bRight);
-                    double cpy = clamp(anchorY, bBottom, bTop);
-                    seg = clipSegmentToBox(
-                            cpx - ux * rayLen, cpy - uy * rayLen,
-                            cpx + ux * rayLen, cpy + uy * rayLen,
-                            bLeft, bRight, bBottom, bTop
-                    );
-                }
-
+                if (hitsWallPoint(anchorX - nx * (halfBar + 0.1), anchorY - ny * (halfBar + 0.1), frozenWalls, 0.15) || hitsWallPoint(anchorX + nx * (halfBar + 0.1), anchorY + ny * (halfBar + 0.1), frozenWalls, 0.15)) continue;
+                double[] seg = clipSegmentToBox(anchorX - ux * rayLen, anchorY - uy * rayLen, anchorX + ux * rayLen, anchorY + uy * rayLen, bLeft, bRight, bBottom, bTop);
+                if (seg == null) seg = clipSegmentToBox(clamp(anchorX, bLeft, bRight) - ux * rayLen, clamp(anchorY, bBottom, bTop) - uy * rayLen, clamp(anchorX, bLeft, bRight) + ux * rayLen, clamp(anchorY, bBottom, bTop) + uy * rayLen, bLeft, bRight, bBottom, bTop);
                 if (seg != null) {
-                    double sx = clamp(seg[0], bLeft, bRight);
-                    double sy = clamp(seg[1], bBottom, bTop);
-                    double ex = clamp(seg[2], bLeft, bRight);
-                    double ey = clamp(seg[3], bBottom, bTop);
-
-                    // Recortar ambos extremos contra cualquier pared/diagonal existente sin cruzar celdas
-                    double maxPosT = Math.hypot(ex - anchorX, ey - anchorY);
-                    double maxNegT = Math.hypot(anchorX - sx, anchorY - sy);
+                    double sx = clamp(seg[0], bLeft, bRight), sy = clamp(seg[1], bBottom, bTop), ex = clamp(seg[2], bLeft, bRight), ey = clamp(seg[3], bBottom, bTop);
+                    double maxPosT = Math.hypot(ex - anchorX, ey - anchorY), maxNegT = Math.hypot(anchorX - sx, anchorY - sy);
+                    double wallAngleNegDeg = 90.0, wallAnglePosDeg = 90.0;
                     for (ProjectModel.CutPiece w : frozenWalls) {
-                        double wx1 = w.x1, wy1 = w.y1, wx2 = w.x2, wy2 = w.y2;
-                        double wdx = wx2 - wx1, wdy = wy2 - wy1;
-                        double wLen = Math.hypot(wdx, wdy);
+                        double wdx = w.x2 - w.x1, wdy = w.y2 - w.y1, wLen = Math.hypot(wdx, wdy);
                         if (wLen < 1e-4) continue;
-                        double wnx = -wdy / wLen, wny = wdx / wLen;
-
-                        double sideSign = (((anchorX - wx1) * wnx + (anchorY - wy1) * wny) >= 0) ? 1.0 : -1.0;
-                        double ox1 = wx1 + wnx * halfBar * sideSign;
-                        double oy1 = wy1 + wny * halfBar * sideSign;
-                        double ox2 = wx2 + wnx * halfBar * sideSign;
-                        double oy2 = wy2 + wny * halfBar * sideSign;
-
-                        double rdx = ox2 - ox1, rdy = oy2 - oy1;
-                        double denom = ux * rdy - uy * rdx;
+                        double wux = wdx / wLen, wuy = wdy / wLen, wnx = -wuy, wny = wux;
+                        double sgn = (((anchorX - w.x1) * wnx + (anchorY - w.y1) * wny) >= 0) ? 1.0 : -1.0;
+                        double ox1 = w.x1 + wnx * halfBar * sgn, oy1 = w.y1 + wny * halfBar * sgn, ox2 = w.x2 + wnx * halfBar * sgn, oy2 = w.y2 + wny * halfBar * sgn;
+                        double rdx = ox2 - ox1, rdy = oy2 - oy1, denom = ux * rdy - uy * rdx;
                         if (Math.abs(denom) > 1e-6) {
-                            double qpx = ox1 - anchorX, qpy = oy1 - anchorY;
-                            double tRay = (qpx * rdy - qpy * rdx) / denom;
-                            double uSeg = (qpx * uy - qpy * ux) / denom;
+                            double qpx = ox1 - anchorX, qpy = oy1 - anchorY, tRay = (qpx * rdy - qpy * rdx) / denom, uSeg = (qpx * uy - qpy * ux) / denom;
                             if (uSeg >= -0.05 && uSeg <= 1.05) {
-                                if (tRay > 0.15 && tRay < maxPosT) {
-                                    maxPosT = tRay;
-                                } else if (tRay < -0.15 && -tRay < maxNegT) {
-                                    maxNegT = -tRay;
-                                }
+                                double ang = Math.toDegrees(Math.acos(clamp(Math.abs(ux * wux + uy * wuy), 0.0, 1.0)));
+                                if (ang < 10.0) ang = 90.0;
+                                if (tRay > 0.1 && tRay < maxPosT) { maxPosT = tRay; wallAnglePosDeg = ang; }
+                                else if (tRay < -0.1 && -tRay < maxNegT) { maxNegT = -tRay; wallAngleNegDeg = ang; }
                             }
                         }
                     }
-                    sx = clamp(anchorX - ux * maxNegT, bLeft, bRight);
-                    sy = clamp(anchorY - uy * maxNegT, bBottom, bTop);
-                    ex = clamp(anchorX + ux * maxPosT, bLeft, bRight);
-                    ey = clamp(anchorY + uy * maxPosT, bBottom, bTop);
-
-                    // Si la pieza es vertical (o casi vertical), ajustar límites superior/inferior
-                    // según obstáculos horizontales o inclinados en anchorX dentro del sub-marco
+                    sx = clamp(anchorX - ux * maxNegT, bLeft, bRight); sy = clamp(anchorY - uy * maxNegT, bBottom, bTop);
+                    ex = clamp(anchorX + ux * maxPosT, bLeft, bRight); ey = clamp(anchorY + uy * maxPosT, bBottom, bTop);
                     if (Math.abs(ux) < 0.25 && !frozenWalls.isEmpty()) {
-                        double localBottom = bBottom;
-                        double localTop = bTop;
-                        double refY = clamp(sMidY, bBottom + 0.1, bTop - 0.1);
+                        double locB = bBottom, locT = bTop;
                         for (ProjectModel.CutPiece w : frozenWalls) {
-                            double wMinX = Math.min(w.x1, w.x2) - halfBar;
-                            double wMaxX = Math.max(w.x1, w.x2) + halfBar;
-                            if (anchorX >= wMinX && anchorX <= wMaxX) {
-                                double wy;
-                                if (Math.abs(w.x2 - w.x1) < 1e-4) {
-                                    continue;
-                                } else {
-                                    double t = (anchorX - w.x1) / (w.x2 - w.x1);
-                                    t = Math.max(0.0, Math.min(1.0, t));
-                                    wy = w.y1 + t * (w.y2 - w.y1);
-                                }
-                                if (wy <= refY + 0.25 && wy + halfBar > localBottom) {
-                                    localBottom = wy + halfBar;
-                                }
-                                if (wy > refY - 0.25 && wy - halfBar < localTop) {
-                                    localTop = wy - halfBar;
-                                }
+                            if (anchorX >= Math.min(w.x1, w.x2) - halfBar && anchorX <= Math.max(w.x1, w.x2) + halfBar && Math.abs(w.x2 - w.x1) >= 1e-4) {
+                                double t = clamp((anchorX - w.x1) / (w.x2 - w.x1), 0.0, 1.0), wy = w.y1 + t * (w.y2 - w.y1), wLen = Math.hypot(w.x2 - w.x1, w.y2 - w.y1);
+                                double ang = Math.toDegrees(Math.acos(clamp(Math.abs(ux * ((w.x2 - w.x1) / wLen) + uy * ((w.y2 - w.y1) / wLen)), 0.0, 1.0)));
+                                if (ang < 10.0) ang = 90.0;
+                                if (wy <= anchorY + 0.15 && wy + halfBar > locB) { locB = wy + halfBar; if (sy <= ey) wallAngleNegDeg = ang; else wallAnglePosDeg = ang; }
+                                if (wy > anchorY - 0.15 && wy - halfBar < locT) { locT = wy - halfBar; if (sy <= ey) wallAnglePosDeg = ang; else wallAngleNegDeg = ang; }
                             }
                         }
-                        if (localTop - localBottom >= 1.0) {
-                            sy = clamp(sy, localBottom, localTop);
-                            ey = clamp(ey, localBottom, localTop);
-                            double minY = Math.min(sy, ey);
-                            double maxY = Math.max(sy, ey);
-                            if (maxY - minY >= 0.5) {
-                                sy = minY;
-                                ey = maxY;
-                            }
-                        }
+                        if (locT - locB >= 0.8) { sy = clamp(sy, locB, locT); ey = clamp(ey, locB, locT); double mn = Math.min(sy, ey), mx = Math.max(sy, ey); if (mx - mn >= 0.8) { sy = mn; ey = mx; } }
                     }
-
+                    if (Math.abs(sx - bLeft) < 0.25 || Math.abs(sx - bRight) < 0.25) { double aV = Math.toDegrees(Math.acos(clamp(Math.abs(uy), 0.0, 1.0))); wallAngleNegDeg = (aV < 5.0) ? 90.0 : aV; }
+                    else if (Math.abs(sy - bBottom) < 0.25 || Math.abs(sy - bTop) < 0.25) { double aH = Math.toDegrees(Math.acos(clamp(Math.abs(ux), 0.0, 1.0))); wallAngleNegDeg = (aH < 5.0) ? 90.0 : aH; }
+                    if (Math.abs(ex - bLeft) < 0.25 || Math.abs(ex - bRight) < 0.25) { double aV = Math.toDegrees(Math.acos(clamp(Math.abs(uy), 0.0, 1.0))); wallAnglePosDeg = (aV < 5.0) ? 90.0 : aV; }
+                    else if (Math.abs(ey - bBottom) < 0.25 || Math.abs(ey - bTop) < 0.25) { double aH = Math.toDegrees(Math.acos(clamp(Math.abs(ux), 0.0, 1.0))); wallAnglePosDeg = (aH < 5.0) ? 90.0 : aH; }
                     double realLen = Math.hypot(ex - sx, ey - sy);
-                    // Exigir un largo mínimo real para omitir pedacitos donde no cabe el ancho completo
-                    double minPieceLen = Math.max(barW * 1.5, 2.5);
-                    if (realLen >= minPieceLen) {
-                        double drawSx = sx;
-                        double drawSy = sy;
-                        double drawEx = ex;
-                        double drawEy = ey;
-
-                        boolean isShortHorizontalOrDiag = (!isStraight) || (Math.abs(uy) < 0.25 && realLen < Math.min(bW, bH) * 0.85);
-                        if (isShortHorizontalOrDiag) {
-                            double tuck = Math.min(halfBar * 1.15, 1.5);
-                            double candSx = clamp(sx - ux * tuck, -hw, hw);
-                            double candSy = clamp(sy - uy * tuck, -hh, hh);
-                            double candEx = clamp(ex + ux * tuck, -hw, hw);
-                            double candEy = clamp(ey + uy * tuck, -hh, hh);
-                            if (Math.hypot(candEx - candSx, candEy - candSy) >= realLen) {
-                                drawSx = candSx;
-                                drawSy = candSy;
-                                drawEx = candEx;
-                                drawEy = candEy;
-                            }
+                    if (realLen >= Math.max(barW * 0.65, 1.2)) {
+                        String pieceDesc = String.format(Locale.US, "Ext. A: %.1f° tubo (%.1f° tronz.) | Ext. B: %.1f° tubo (%.1f° tronz.) [%s #%d]", wallAngleNegDeg, Math.abs(90.0 - wallAngleNegDeg), wallAnglePosDeg, Math.abs(90.0 - wallAnglePosDeg), modeLabel, idx + 1);
+                        double drawSx = sx, drawSy = sy, drawEx = ex, drawEy = ey;
+                        if (!isStraight || (Math.abs(uy) < 0.25 && realLen < Math.min(bW, bH) * 0.85)) {
+                            double tuck = Math.min(halfBar * 0.45, 0.6);
+                            double c1x = clamp(sx - ux * tuck, -hw, hw), c1y = clamp(sy - uy * tuck, -hh, hh), c2x = clamp(ex + ux * tuck, -hw, hw), c2y = clamp(ey + uy * tuck, -hh, hh);
+                            if (Math.hypot(c2x - c1x, c2y - c1y) >= realLen) { drawSx = c1x; drawSy = c1y; drawEx = c2x; drawEy = c2y; }
                         }
-
-                        ProjectModel.CutPiece created = addPiece(m, idx, c, realLen, desc, drawSx, drawSy, drawEx, drawEy);
-                        strokeGenerated.add(created);
+                        strokeGenerated.add(addPiece(m, idx, c, realLen, pieceDesc, drawSx, drawSy, drawEx, drawEy));
+                        validProjs.add(targetProj);
                         totalPiecesAdded++;
                     }
                 }
             }
-
+            if (validProjs.size() >= 2) {
+                Collections.sort(validProjs);
+                double sumG = 0.0;
+                for (int k = 1; k < validProjs.size(); k++) sumG += Math.max(0.0, (validProjs.get(k) - validProjs.get(k - 1)) - barW);
+                lastGap = sumG / (validProjs.size() - 1);
+            } else if (validProjs.size() == 1) {
+                double pOnly = validProjs.get(0);
+                lastGap = Math.min(Math.max(0.0, (pOnly - halfBar) - minCellProj), Math.max(0.0, maxCellProj - (pOnly + halfBar)));
+            } else {
+                lastGap = Math.max(0.0, rawGap);
+            }
             frozenWalls.addAll(strokeGenerated);
         }
-
         if (totalPiecesAdded > 0) {
             m.clearSpacingCm = lastGap;
             int activeIdx = (m.activeStrokeIndex >= 0 && m.activeStrokeIndex < m.customStrokes.size())

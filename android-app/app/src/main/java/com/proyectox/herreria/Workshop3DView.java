@@ -305,7 +305,7 @@ public class Workshop3DView extends View {
             boolean isAngled = (Math.abs(ux) > 0.08 && Math.abs(uy) > 0.08);
 
             if (isAngled) {
-                double ext = Math.min(frameFace * 0.75, barFace * 1.15);
+                double ext = Math.min(frameFace * 0.25, barFace * 0.35);
                 double[] pts = clampExtendedSegment(seg.x1, seg.y1, seg.x2, seg.y2, ux, uy, ext, maxBoundX, maxBoundY);
                 addExtendedBarQuads(angledQuads, pts[0], pts[1], pts[2], pts[3],
                         barFace, barDepth * 0.9, 0.0, rx, ry, scale, cx, cy,
