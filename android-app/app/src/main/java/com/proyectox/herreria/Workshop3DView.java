@@ -142,13 +142,22 @@ public class Workshop3DView extends View {
         ProjectModel.CutPiece bestPiece = null;
 
         for (ProjectModel.CutPiece seg : model.innerSegments) {
-            if (seg.sourceStrokeIndex < 0) continue;
-            float[] p1 = project3D(seg.x1, seg.y1, 0.0, lastRx, lastRy, lastScale, lastCx, lastCy);
-            float[] p2 = project3D(seg.x2, seg.y2, 0.0, lastRx, lastRy, lastScale, lastCx, lastCy);
-            float d = distPointToSegmentPx(sx, sy, p1[0], p1[1], p2[0], p2[1]);
-            if (d < bestDist) {
-                bestDist = d;
-                bestPiece = seg;
+            double dx = seg.x2 - seg.x1;
+            double dy = seg.y2 - seg.y1;
+            double len = Math.hypot(dx, dy);
+            if (len < 0.1) continue;
+            double ux = dx / len;
+            double uy = dy / len;
+            boolean isAngled = (Math.abs(ux) > 0.08 && Math.abs(uy) > 0.08);
+
+            if (isAngled) {
+                addExtendedBarQuads(angledQuads, seg.x1, seg.y1, seg.x2, seg.y2,
+                        barFace, barDepth * 0.9, 0.0, rx, ry, scale, cx, cy,
+                        Color.parseColor("#F59E0B"), Color.parseColor("#B45309"), Color.parseColor("#451A03"));
+            } else {
+                addExtendedBarQuads(primaryPostQuads, seg.x1, seg.y1, seg.x2, seg.y2,
+                        barFace, barDepth, 0.0, rx, ry, scale, cx, cy,
+                        Color.parseColor("#FBBF24"), Color.parseColor("#B45309"), Color.parseColor("#451A03"));
             }
         }
 
