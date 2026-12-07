@@ -203,39 +203,13 @@ public class GeometryEngine {
 
             double minClearCm = 1.0;
 
-            // Calcular espacio libre real a lo largo de la normal (nx, ny) desde (sMidX, sMidY)
-            // frenando contra bordes del sub-marco y paredes/diagonales existentes
-            double maxPosNormal = 0.0;
-            double maxNegNormal = 0.0;
-            double stepScan = 0.5;
-            double maxScan = Math.hypot(dW, dH);
-
-            for (double d = stepScan; d <= maxScan; d += stepScan) {
-                double px = sMidX + nx * d;
-                double py = sMidY + ny * d;
-                if (px < distLeft + halfBar || px > distRight - halfBar || py < distBottom + halfBar || py > distTop - halfBar) {
-                    break;
-                }
-                if (hitsWallPoint(px, py, frozenWalls, halfBar)) {
-                    break;
-                }
-                maxPosNormal = d;
-            }
-
-            for (double d = stepScan; d <= maxScan; d += stepScan) {
-                double px = sMidX - nx * d;
-                double py = sMidY - ny * d;
-                if (px < distLeft + halfBar || px > distRight - halfBar || py < distBottom + halfBar || py > distTop - halfBar) {
-                    break;
-                }
-                if (hitsWallPoint(px, py, frozenWalls, halfBar)) {
-                    break;
-                }
-                maxNegNormal = d;
-            }
-
-            double localFreeSpan = maxNegNormal + maxPosNormal;
-            double activeClearSpan = (localFreeSpan >= 2.0) ? localFreeSpan : effectiveClearSpan;
+            // Determinar el rango real [minCellProj, maxCellProj] de la celda conectada donde cae (sMidX, sMidY)
+            double[] cellRange = computeConnectedCellNormalRange(
+                    sMidX, sMidY, bLeft, bRight, bBottom, bTop, nx, ny, isStraight, frozenWalls, halfBar
+            );
+            double minCellProj = cellRange[0];
+            double maxCellProj = cellRange[1];
+            double activeClearSpan = Math.max(1.0, maxCellProj - minCellProj);
 
             int allowedCopies = copies;
             if (copies > 1) {
@@ -243,7 +217,7 @@ public class GeometryEngine {
                 allowedCopies = Math.max(1, Math.min(copies, (int) maxByClear));
             }
 
-            double localCenterOffset = (maxPosNormal - maxNegNormal) / 2.0;
+            double cellCenterProj = (minCellProj + maxCellProj) / 2.0;
             double usableLocalSpan = Math.max(1.0, activeClearSpan - barW);
             double activeStep = (allowedCopies > 1) ? (usableLocalSpan / (allowedCopies + 1.0)) : 0.0;
 
@@ -258,12 +232,14 @@ public class GeometryEngine {
                 if (stroke.skippedIndices.contains(c)) continue;
 
                 double centeredIdx = c - (allowedCopies + 1.0) / 2.0;
-                double shiftFromMid = (allowedCopies == 1)
-                        ? localCenterOffset
-                        : (localCenterOffset + centeredIdx * activeStep);
+                double targetProj = (allowedCopies == 1)
+                        ? cellCenterProj
+                        : (cellCenterProj + centeredIdx * activeStep);
+                double currentProj = nx * bCx + ny * bCy;
+                double deltaProj = targetProj - currentProj;
 
-                double anchorX = clamp(sMidX + nx * shiftFromMid, bLeft + 0.05, bRight - 0.05);
-                double anchorY = clamp(sMidY + ny * shiftFromMid, bBottom + 0.05, bTop - 0.05);
+                double anchorX = clamp(bCx + nx * deltaProj, bLeft + 0.05, bRight - 0.05);
+                double anchorY = clamp(bCy + ny * deltaProj, bBottom + 0.05, bTop - 0.05);
 
                 double[] seg = clipSegmentToBox(
                         anchorX - ux * rayLen, anchorY - uy * rayLen,
@@ -1068,6 +1044,131 @@ public class GeometryEngine {
         double costPerCm = (stockLenCm > 0) ? (pricePerBar / stockLenCm) : 0.0;
         res.netMaterialCost = (totalBoughtCm - res.usableScrapCm) * costPerCm;
         return res;
+    }
+
+
+    private static double[] computeConnectedCellNormalRange(
+            double seedX, double seedY,
+            double bLeft, double bRight, double bBottom, double bTop,
+            double nx, double ny, boolean isStraight,
+            List<ProjectModel.CutPiece> walls, double halfBar) {
+
+        double pad = halfBar + 0.15;
+        double safeLeft = bLeft + halfBar;
+        double safeRight = bRight - halfBar;
+        double safeBottom = bBottom + halfBar;
+        double safeTop = bTop - halfBar;
+
+        if (safeRight <= safeLeft) {
+            safeLeft = bLeft;
+            safeRight = bRight;
+        }
+        if (safeTop <= safeBottom) {
+            safeBottom = bBottom;
+            safeTop = bTop;
+        }
+
+        // Para barras rectas (verticales u horizontales), el rango transversal abarca todo el sub-marco
+        // y sus extremos luego se recortan contra las diagonales existentes
+        if (isStraight) {
+            double p1 = nx * safeLeft + ny * safeBottom;
+            double p2 = nx * safeRight + ny * safeBottom;
+            double p3 = nx * safeRight + ny * safeTop;
+            double p4 = nx * safeLeft + ny * safeTop;
+            double minP = Math.min(Math.min(p1, p2), Math.min(p3, p4));
+            double maxP = Math.max(Math.max(p1, p2), Math.max(p3, p4));
+            return new double[]{minP, maxP};
+        }
+
+        // Para diagonales: flood-fill sobre una rejilla dentro del sub-marco sin cruzar paredes/diagonales
+        int cols = 28;
+        int rows = 28;
+        double w = safeRight - safeLeft;
+        double h = safeTop - safeBottom;
+        if (w < 0.5 || h < 0.5) {
+            double p = nx * seedX + ny * seedY;
+            return new double[]{p - 1.0, p + 1.0};
+        }
+
+        boolean[][] blocked = new boolean[cols][rows];
+        boolean[][] visited = new boolean[cols][rows];
+
+        for (int i = 0; i < cols; i++) {
+            double px = safeLeft + (i + 0.5) * (w / cols);
+            for (int j = 0; j < rows; j++) {
+                double py = safeBottom + (j + 0.5) * (h / rows);
+                if (hitsWallPoint(px, py, walls, halfBar * 0.9)) {
+                    blocked[i][j] = true;
+                }
+            }
+        }
+
+        int seedI = (int) clamp(Math.floor(((seedX - safeLeft) / w) * cols), 0, cols - 1);
+        int seedJ = (int) clamp(Math.floor(((seedY - safeBottom) / h) * rows), 0, rows - 1);
+
+        // Si el punto semilla cayó justo encima de una pared, buscar la celda libre más cercana
+        if (blocked[seedI][seedJ]) {
+            double bestDist = Double.MAX_VALUE;
+            int bestI = seedI, bestJ = seedJ;
+            for (int i = 0; i < cols; i++) {
+                double px = safeLeft + (i + 0.5) * (w / cols);
+                for (int j = 0; j < rows; j++) {
+                    if (!blocked[i][j]) {
+                        double py = safeBottom + (j + 0.5) * (h / rows);
+                        double d = Math.hypot(px - seedX, py - seedY);
+                        if (d < bestDist) {
+                            bestDist = d;
+                            bestI = i;
+                            bestJ = j;
+                        }
+                    }
+                }
+            }
+            seedI = bestI;
+            seedJ = bestJ;
+        }
+
+        int[] qI = new int[cols * rows];
+        int[] qJ = new int[cols * rows];
+        int head = 0, tail = 0;
+        visited[seedI][seedJ] = true;
+        qI[tail] = seedI;
+        qJ[tail] = seedJ;
+        tail++;
+
+        double minProj = Double.MAX_VALUE;
+        double maxProj = -Double.MAX_VALUE;
+        int[] dI = {-1, 1, 0, 0};
+        int[] dJ = {0, 0, -1, 1};
+
+        while (head < tail) {
+            int ci = qI[head];
+            int cj = qJ[head];
+            head++;
+
+            double px = safeLeft + (ci + 0.5) * (w / cols);
+            double py = safeBottom + (cj + 0.5) * (h / rows);
+            double proj = nx * px + ny * py;
+            if (proj < minProj) minProj = proj;
+            if (proj > maxProj) maxProj = proj;
+
+            for (int k = 0; k < 4; k++) {
+                int ni = ci + dI[k];
+                int nj = cj + dJ[k];
+                if (ni >= 0 && ni < cols && nj >= 0 && nj < rows && !visited[ni][nj] && !blocked[ni][nj]) {
+                    visited[ni][nj] = true;
+                    qI[tail] = ni;
+                    qJ[tail] = nj;
+                    tail++;
+                }
+            }
+        }
+
+        if (minProj > maxProj) {
+            double p = nx * seedX + ny * seedY;
+            return new double[]{p - 1.0, p + 1.0};
+        }
+        return new double[]{minProj, maxProj};
     }
 
     private static boolean hitsWallPoint(double px, double py, List<ProjectModel.CutPiece> walls, double halfBar) {
