@@ -202,41 +202,68 @@ public class GeometryEngine {
             List<ProjectModel.CutPiece> strokeGenerated = new ArrayList<>();
 
             double minClearCm = 1.0;
+
+            // Calcular espacio libre real a lo largo de la normal (nx, ny) desde (sMidX, sMidY)
+            // frenando contra bordes del sub-marco y paredes/diagonales existentes
+            double maxPosNormal = 0.0;
+            double maxNegNormal = 0.0;
+            double stepScan = 0.5;
+            double maxScan = Math.hypot(dW, dH);
+
+            for (double d = stepScan; d <= maxScan; d += stepScan) {
+                double px = sMidX + nx * d;
+                double py = sMidY + ny * d;
+                if (px < distLeft + halfBar || px > distRight - halfBar || py < distBottom + halfBar || py > distTop - halfBar) {
+                    break;
+                }
+                if (hitsWallPoint(px, py, frozenWalls, halfBar)) {
+                    break;
+                }
+                maxPosNormal = d;
+            }
+
+            for (double d = stepScan; d <= maxScan; d += stepScan) {
+                double px = sMidX - nx * d;
+                double py = sMidY - ny * d;
+                if (px < distLeft + halfBar || px > distRight - halfBar || py < distBottom + halfBar || py > distTop - halfBar) {
+                    break;
+                }
+                if (hitsWallPoint(px, py, frozenWalls, halfBar)) {
+                    break;
+                }
+                maxNegNormal = d;
+            }
+
+            double localFreeSpan = maxNegNormal + maxPosNormal;
+            double activeClearSpan = (localFreeSpan >= 2.0) ? localFreeSpan : effectiveClearSpan;
+
             int allowedCopies = copies;
             if (copies > 1) {
-                double maxByClear = Math.floor((effectiveClearSpan - minClearCm) / (barW + minClearCm));
+                double maxByClear = Math.floor((activeClearSpan - minClearCm) / (barW + minClearCm));
                 allowedCopies = Math.max(1, Math.min(copies, (int) maxByClear));
             }
 
-            double projMinX = (nx >= 0) ? distLeft : distRight;
-            double projMaxX = (nx >= 0) ? distRight : distLeft;
-            double projMinY = (ny >= 0) ? distBottom : distTop;
-            double projMaxY = (ny >= 0) ? distTop : distBottom;
-            double minProj = nx * projMinX + ny * projMinY;
-            double maxProj = nx * projMaxX + ny * projMaxY;
-            double spaceSpan = Math.max(1.0, Math.min(spanAlongNormal, maxProj - minProj));
-            double usableSpan = Math.max(1.0, spaceSpan - barW);
-            double centerProj = (minProj + maxProj) / 2.0;
-            double activeStep = usableSpan / (allowedCopies + 1.0);
+            double localCenterOffset = (maxPosNormal - maxNegNormal) / 2.0;
+            double usableLocalSpan = Math.max(1.0, activeClearSpan - barW);
+            double activeStep = (allowedCopies > 1) ? (usableLocalSpan / (allowedCopies + 1.0)) : 0.0;
 
             if (allowedCopies > 1) {
-                double rawGap = (effectiveClearSpan - allowedCopies * barW) / (allowedCopies + 1.0);
+                double rawGap = (activeClearSpan - allowedCopies * barW) / (allowedCopies + 1.0);
                 lastGap = Math.max(minClearCm, rawGap);
             } else {
-                lastGap = Math.max(0.0, effectiveClearSpan - barW);
+                lastGap = Math.max(0.0, activeClearSpan - barW);
             }
 
             for (int c = 1; c <= allowedCopies; c++) {
                 if (stroke.skippedIndices.contains(c)) continue;
 
                 double centeredIdx = c - (allowedCopies + 1.0) / 2.0;
-                double targetProj = (allowedCopies == 1)
-                        ? centerProj
-                        : (centerProj + centeredIdx * activeStep);
-                double currentProj = nx * bCx + ny * bCy;
-                double deltaProj = targetProj - currentProj;
-                double anchorX = clamp(bCx + nx * deltaProj, bLeft + 0.05, bRight - 0.05);
-                double anchorY = clamp(bCy + ny * deltaProj, bBottom + 0.05, bTop - 0.05);
+                double shiftFromMid = (allowedCopies == 1)
+                        ? localCenterOffset
+                        : (localCenterOffset + centeredIdx * activeStep);
+
+                double anchorX = clamp(sMidX + nx * shiftFromMid, bLeft + 0.05, bRight - 0.05);
+                double anchorY = clamp(sMidY + ny * shiftFromMid, bBottom + 0.05, bTop - 0.05);
 
                 double[] seg = clipSegmentToBox(
                         anchorX - ux * rayLen, anchorY - uy * rayLen,
@@ -1041,5 +1068,24 @@ public class GeometryEngine {
         double costPerCm = (stockLenCm > 0) ? (pricePerBar / stockLenCm) : 0.0;
         res.netMaterialCost = (totalBoughtCm - res.usableScrapCm) * costPerCm;
         return res;
+    }
+
+    private static boolean hitsWallPoint(double px, double py, List<ProjectModel.CutPiece> walls, double halfBar) {
+        if (walls == null || walls.isEmpty()) return false;
+        double pad = halfBar + 0.25;
+        for (ProjectModel.CutPiece w : walls) {
+            double x1 = w.x1, y1 = w.y1, x2 = w.x2, y2 = w.y2;
+            double dx = x2 - x1, dy = y2 - y1;
+            double lenSq = dx * dx + dy * dy;
+            if (lenSq < 1e-6) continue;
+            double t = ((px - x1) * dx + (py - y1) * dy) / lenSq;
+            t = Math.max(0.0, Math.min(1.0, t));
+            double cx = x1 + t * dx;
+            double cy = y1 + t * dy;
+            if (Math.hypot(px - cx, py - cy) <= pad) {
+                return true;
+            }
+        }
+        return false;
     }
 }
