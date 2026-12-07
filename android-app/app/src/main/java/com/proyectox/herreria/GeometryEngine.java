@@ -151,7 +151,7 @@ public class GeometryEngine {
             double rawClearSpan = Math.max(0.0, maxSpanProj - minSpanProj);
             double activeSpan = Math.max(barW + minGap, rawClearSpan);
 
-            int maxByClear = Math.max(1, (int) Math.floor((activeSpan - minGap) / (barW + minGap)));
+            int maxByClear = Math.max(1, (int) Math.floor((rawClearSpan - minGap) / (barW + minGap)));
             maxByClear = Math.min(40, maxByClear);
             if (idx == m.activeStrokeIndex || (m.activeStrokeIndex < 0 && idx == m.customStrokes.size() - 1)) {
                 activeMaxCopies = maxByClear;
@@ -1071,90 +1071,36 @@ public class GeometryEngine {
                                                          double ux, double uy,
                                                          double nx, double ny,
                                                          List<double[]> walls, double effHalfBar) {
-        int cols = 100, rows = 100;
-        double w = Math.max(1.0, hw * 2.0);
-        double h = Math.max(1.0, hh * 2.0);
-        double cw = w / cols;
-        double ch = h / rows;
+        double seedProj = nx * seedX + ny * seedY;
+        double alongSeed = ux * seedX + uy * seedY;
+        double step = Math.max(0.25, Math.min(effHalfBar * 0.5, Math.min(hw, hh) / 40.0));
+        double maxSearch = Math.hypot(hw * 2.0, hh * 2.0);
+        double probeRadius = Math.max(0.2, effHalfBar * 0.65);
 
-        boolean[][] blocked = new boolean[cols][rows];
-        boolean[][] visited = new boolean[cols][rows];
-
-        for (int i = 0; i < cols; i++) {
-            for (int j = 0; j < rows; j++) {
-                double px = -hw + (i + 0.5) * cw;
-                double py = -hh + (j + 0.5) * ch;
-                if (hitsWallSegments(px, py, walls, Math.max(0.25, effHalfBar * 0.75))) {
-                    blocked[i][j] = true;
-                }
-            }
+        double minProj = seedProj;
+        for (double d = step; d <= maxSearch; d += step) {
+            double candProj = seedProj - d;
+            double px = nx * candProj + ux * alongSeed;
+            double py = ny * candProj + uy * alongSeed;
+            if (Math.abs(px) > hw || Math.abs(py) > hh) break;
+            if (hitsWallSegments(px, py, walls, probeRadius)) break;
+            minProj = candProj;
         }
 
-        int si = (int) clamp(Math.floor(((seedX + hw) / w) * cols), 0, cols - 1);
-        int sj = (int) clamp(Math.floor(((seedY + hh) / h) * rows), 0, rows - 1);
-
-        if (blocked[si][sj]) {
-            double bestDist = Double.MAX_VALUE;
-            for (int i = 0; i < cols; i++) {
-                for (int j = 0; j < rows; j++) {
-                    if (!blocked[i][j]) {
-                        double px = -hw + (i + 0.5) * cw;
-                        double py = -hh + (j + 0.5) * ch;
-                        double d = Math.hypot(px - seedX, py - seedY);
-                        if (d < bestDist) {
-                            bestDist = d;
-                            si = i;
-                            sj = j;
-                        }
-                    }
-                }
-            }
+        double maxProj = seedProj;
+        for (double d = step; d <= maxSearch; d += step) {
+            double candProj = seedProj + d;
+            double px = nx * candProj + ux * alongSeed;
+            double py = ny * candProj + uy * alongSeed;
+            if (Math.abs(px) > hw || Math.abs(py) > hh) break;
+            if (hitsWallSegments(px, py, walls, probeRadius)) break;
+            maxProj = candProj;
         }
 
-        int[] qI = new int[cols * rows];
-        int[] qJ = new int[cols * rows];
-        int[] dI = {-1, 1, 0, 0};
-        int[] dJ = {0, 0, -1, 1};
-        int head = 0, tail = 0;
-
-        visited[si][sj] = true;
-        qI[tail] = si;
-        qJ[tail++] = sj;
-
-        while (head < tail) {
-            int ci = qI[head];
-            int cj = qJ[head++];
-            for (int k = 0; k < 4; k++) {
-                int ni = ci + dI[k];
-                int nj = cj + dJ[k];
-                if (ni >= 0 && ni < cols && nj >= 0 && nj < rows && !visited[ni][nj] && !blocked[ni][nj]) {
-                    visited[ni][nj] = true;
-                    qI[tail] = ni;
-                    qJ[tail++] = nj;
-                }
-            }
+        if (maxProj - minProj < effHalfBar * 2.0) {
+            return new double[]{seedProj - effHalfBar, seedProj + effHalfBar};
         }
-
-        double rawMin = Double.MAX_VALUE;
-        double rawMax = -Double.MAX_VALUE;
-        for (int i = 0; i < cols; i++) {
-            for (int j = 0; j < rows; j++) {
-                if (visited[i][j]) {
-                    double px = -hw + (i + 0.5) * cw;
-                    double py = -hh + (j + 0.5) * ch;
-                    double proj = nx * px + ny * py;
-                    if (proj < rawMin) rawMin = proj;
-                    if (proj > rawMax) rawMax = proj;
-                }
-            }
-        }
-
-        if (rawMin >= rawMax) {
-            double p = nx * seedX + ny * seedY;
-            return new double[]{p - effHalfBar - 1.0, p + effHalfBar + 1.0};
-        }
-
-        return new double[]{rawMin, rawMax};
+        return new double[]{minProj, maxProj};
     }
 
     private static double[] findConnectedPointAlongBar(double baseX, double baseY,
