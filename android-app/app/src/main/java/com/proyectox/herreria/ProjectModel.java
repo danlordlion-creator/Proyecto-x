@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class ProjectModel {
+
     public enum ShapeType {
         RECTANGLE("Cuadrado / Rectángulo", 4),
         HEXAGON("Hexágono Regular (6 lados)", 6),
@@ -11,6 +12,7 @@ public class ProjectModel {
 
         public final String label;
         public final int sides;
+
         ShapeType(String label, int sides) {
             this.label = label;
             this.sides = sides;
@@ -28,6 +30,7 @@ public class ProjectModel {
         CUSTOM_BRUSH("Dibujo libre con Pincel");
 
         public final String label;
+
         InfillType(String label) {
             this.label = label;
         }
@@ -38,6 +41,7 @@ public class ProjectModel {
         IMPERIAL("Imperial (in / ft)");
 
         public final String label;
+
         UnitSystem(String label) {
             this.label = label;
         }
@@ -125,6 +129,7 @@ public class ProjectModel {
     public final List<CustomStroke> customStrokes = new ArrayList<>();
     public int activeStrokeIndex = -1;
     public double brushTiltAdjustDeg = 0.0;
+    public int maxAllowedCopiesForActiveStroke = 40;
 
     public double kerfMm = 2.5;
     public double minUsableScrapCm = 25.0;

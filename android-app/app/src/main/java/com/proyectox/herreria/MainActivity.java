@@ -1,3 +1,4 @@
+
 package com.proyectox.herreria;
 
 import android.content.Intent;
@@ -333,7 +334,6 @@ public class MainActivity extends AppCompatActivity {
         });
 
         btnToggleBrush.setOnClickListener(v -> enableBrush(!workshop3DView.isBrushMode()));
-
         btnDeletePost.setOnClickListener(v -> toggleDeletePostMode());
 
         findViewById(R.id.btnClearBrush).setOnClickListener(v -> {
@@ -355,10 +355,17 @@ public class MainActivity extends AppCompatActivity {
 
         findViewById(R.id.btnStrokePlus).setOnClickListener(v -> {
             ProjectModel.CustomStroke s = activeStroke();
-            if (s != null && s.copies < 40) {
-                s.copies++;
-                s.skippedIndices.clear();
-                recalculateAll();
+            if (s != null) {
+                int cap = Math.max(1, Math.min(40, model.maxAllowedCopiesForActiveStroke));
+                if (s.copies < cap) {
+                    s.copies++;
+                    s.skippedIndices.clear();
+                    recalculateAll();
+                } else {
+                    Toast.makeText(this,
+                            "Límite alcanzado: no cabe otro poste con mínimo 1.0 cm de luz libre.",
+                            Toast.LENGTH_SHORT).show();
+                }
             }
         });
 
@@ -552,3 +559,4 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 }
+
