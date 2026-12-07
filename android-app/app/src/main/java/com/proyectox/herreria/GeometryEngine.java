@@ -169,7 +169,6 @@ public class GeometryEngine {
             int requestedCopies = Math.max(1, stroke.copies);
             int allowedCopies = Math.max(1, Math.min(Math.min(40, requestedCopies), maxByClear));
 
-            // Reparto uniforme exacto dentro del compartimento: clearSpan = N * barW + (N + 1) * gap
             double uniformGap = Math.max(0.0, (clearSpan - allowedCopies * barW) / (allowedCopies + 1.0));
             double pitch = uniformGap + barW;
             double refAlong = ux * sMidX + uy * sMidY;
