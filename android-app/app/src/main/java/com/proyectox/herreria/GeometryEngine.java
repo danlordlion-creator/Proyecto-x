@@ -315,6 +315,7 @@ public class GeometryEngine {
                             piece.sourceStrokeIndex = sIdx;
                             piece.generatedMemberIndex = c;
                             model.cutList.add(piece);
+                        model.innerSegments.add(piece);
                         }
                     }
                 }
