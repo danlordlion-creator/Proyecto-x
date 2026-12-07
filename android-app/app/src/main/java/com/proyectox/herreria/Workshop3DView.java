@@ -137,9 +137,19 @@ public class Workshop3DView extends View {
     }
 
     private boolean tryDeletePostAt(float sx, float sy) {
-        if (model == null) return false;
+        if (model == null || model.innerSegments == null) return false;
         float bestDist = 36f;
         ProjectModel.CutPiece bestPiece = null;
+        for (ProjectModel.CutPiece seg : model.innerSegments) {
+            if (seg.sourceStrokeIndex < 0) continue;
+            float[] p1 = project3D(seg.x1, seg.y1, 0.0, lastRx, lastRy, lastScale, lastCx, lastCy);
+            float[] p2 = project3D(seg.x2, seg.y2, 0.0, lastRx, lastRy, lastScale, lastCx, lastCy);
+            float d = distPointToSegmentPx(sx, sy, p1[0], p1[1], p2[0], p2[1]);
+            if (d < bestDist) {
+                bestDist = d;
+                bestPiece = seg;
+            }
+        }
 
 
         if (bestPiece != null && bestPiece.sourceStrokeIndex < model.customStrokes.size()) {
