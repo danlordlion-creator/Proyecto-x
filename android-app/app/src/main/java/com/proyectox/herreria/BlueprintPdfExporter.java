@@ -84,8 +84,7 @@ public class BlueprintPdfExporter {
         infillStroke.setStrokeWidth(1.0f);
 
         float facePx = Math.max(4f, (float) (m.frameFaceCm * sc));
-        double extDiag = Math.min(m.frameFaceCm * 0.45, m.infillFaceCm * 0.55);
-        infillStroke.setStrokeJoin(Paint.Join.ROUND);
+                infillStroke.setStrokeJoin(Paint.Join.ROUND);
         infillStroke.setStrokeCap(Paint.Cap.ROUND);
         infillStroke.setStrokeWidth(0.8f);
 
@@ -99,8 +98,8 @@ public class BlueprintPdfExporter {
             double uy = dy / len;
             if (Math.abs(ux) > 0.08 && Math.abs(uy) > 0.08) {
                 Path p = buildBarPolygonPdf(
-                        seg.x1 - ux * extDiag, seg.y1 - uy * extDiag,
-                        seg.x2 + ux * extDiag, seg.y2 + uy * extDiag,
+                        seg.x1, seg.y1,
+                        seg.x2, seg.y2,
                         m.infillFaceCm, sc, cx, cy
                 );
                 c.drawPath(p, angledFill);
