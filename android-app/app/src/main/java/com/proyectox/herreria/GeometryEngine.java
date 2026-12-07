@@ -207,28 +207,31 @@ public class GeometryEngine {
                 double maxByClear = Math.floor((effectiveClearSpan - minClearCm) / (barW + minClearCm));
                 allowedCopies = Math.max(1, Math.min(copies, (int) maxByClear));
             }
-            double projMinX = (nx >= 0) ? bLeft : bRight;
-            double projMaxX = (nx >= 0) ? bRight : bLeft;
-            double projMinY = (ny >= 0) ? bBottom : bTop;
-            double projMaxY = (ny >= 0) ? bTop : bBottom;
+
+            double projMinX = (nx >= 0) ? distLeft : distRight;
+            double projMaxX = (nx >= 0) ? distRight : distLeft;
+            double projMinY = (ny >= 0) ? distBottom : distTop;
+            double projMaxY = (ny >= 0) ? distTop : distBottom;
             double minProj = nx * projMinX + ny * projMinY;
             double maxProj = nx * projMaxX + ny * projMaxY;
-            double boxNormalSpan = Math.max(1.0, maxProj - minProj);
+            double spaceSpan = Math.max(1.0, Math.min(spanAlongNormal, maxProj - minProj));
+            double usableSpan = Math.max(1.0, spaceSpan - barW);
             double centerProj = (minProj + maxProj) / 2.0;
-            double usableSpan = Math.max(1.0, Math.min(spanAlongNormal, boxNormalSpan - barW));
             double activeStep = usableSpan / (allowedCopies + 1.0);
+
             if (allowedCopies > 1) {
                 double rawGap = (effectiveClearSpan - allowedCopies * barW) / (allowedCopies + 1.0);
                 lastGap = Math.max(minClearCm, rawGap);
             } else {
                 lastGap = Math.max(0.0, effectiveClearSpan - barW);
             }
+
             for (int c = 1; c <= allowedCopies; c++) {
                 if (stroke.skippedIndices.contains(c)) continue;
 
-                double centeredIdx = (c - (allowedCopies + 1.0) / 2.0);
+                double centeredIdx = c - (allowedCopies + 1.0) / 2.0;
                 double targetProj = (allowedCopies == 1)
-                        ? (nx * sMidX + ny * sMidY)
+                        ? centerProj
                         : (centerProj + centeredIdx * activeStep);
                 double currentProj = nx * bCx + ny * bCy;
                 double deltaProj = targetProj - currentProj;
