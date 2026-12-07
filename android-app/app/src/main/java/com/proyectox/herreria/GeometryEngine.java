@@ -226,12 +226,12 @@ public class GeometryEngine {
             double activeClearSpan;
             double centerProj;
             if (isStraight && !hasDiagonalWall) {
-                double p1 = nx * distLeft + ny * distBottom;
-                double p2 = nx * distRight + ny * distBottom;
-                double p3 = nx * distRight + ny * distTop;
-                double p4 = nx * distLeft + ny * distTop;
-                double minP = Math.min(Math.min(p1, p2), Math.min(p3, p4));
-                double maxP = Math.max(Math.max(p1, p2), Math.max(p3, p4));
+                double proj1 = nx * distLeft + ny * distBottom;
+                double proj2 = nx * distRight + ny * distBottom;
+                double proj3 = nx * distRight + ny * distTop;
+                double proj4 = nx * distLeft + ny * distTop;
+                double minP = Math.min(Math.min(proj1, proj2), Math.min(proj3, proj4));
+                double maxP = Math.max(Math.max(proj1, proj2), Math.max(proj3, proj4));
                 activeClearSpan = Math.max(1.0, maxP - minP);
                 centerProj = (minP + maxP) / 2.0;
             } else {
