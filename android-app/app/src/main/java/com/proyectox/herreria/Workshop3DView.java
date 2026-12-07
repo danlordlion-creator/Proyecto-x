@@ -141,25 +141,6 @@ public class Workshop3DView extends View {
         float bestDist = 36f;
         ProjectModel.CutPiece bestPiece = null;
 
-        for (ProjectModel.CutPiece seg : model.innerSegments) {
-            double dx = seg.x2 - seg.x1;
-            double dy = seg.y2 - seg.y1;
-            double len = Math.hypot(dx, dy);
-            if (len < 0.1) continue;
-            double ux = dx / len;
-            double uy = dy / len;
-            boolean isAngled = (Math.abs(ux) > 0.08 && Math.abs(uy) > 0.08);
-
-            if (isAngled) {
-                addExtendedBarQuads(angledQuads, seg.x1, seg.y1, seg.x2, seg.y2,
-                        barFace, barDepth * 0.9, 0.0, rx, ry, scale, cx, cy,
-                        Color.parseColor("#F59E0B"), Color.parseColor("#B45309"), Color.parseColor("#451A03"));
-            } else {
-                addExtendedBarQuads(primaryPostQuads, seg.x1, seg.y1, seg.x2, seg.y2,
-                        barFace, barDepth, 0.0, rx, ry, scale, cx, cy,
-                        Color.parseColor("#FBBF24"), Color.parseColor("#B45309"), Color.parseColor("#451A03"));
-            }
-        }
 
         if (bestPiece != null && bestPiece.sourceStrokeIndex < model.customStrokes.size()) {
             ProjectModel.CustomStroke st = model.customStrokes.get(bestPiece.sourceStrokeIndex);
