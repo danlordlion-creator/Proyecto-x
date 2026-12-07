@@ -216,7 +216,8 @@ public class GeometryEngine {
                 m.maxAllowedCopiesForActiveStroke = Math.min(40, maxByClear);
             }
 
-            int allowedCopies = Math.max(1, Math.min(copies, maxByClear));
+            int requestedCopies = Math.max(1, Math.min(40, copies));
+            int allowedCopies = Math.max(1, Math.min(requestedCopies, maxByClear));
 
             // Luz libre uniforme entre paredes del hueco y entre caras de cada barra
             double rawGap = (activeClearSpan - allowedCopies * barW) / (allowedCopies + 1.0);
@@ -231,11 +232,33 @@ public class GeometryEngine {
                         ? ((minCellProj + maxCellProj) / 2.0)
                         : (minCellProj + rawGap + (c - 0.5) * barW + (c - 1) * pitch);
 
+                // Verificar que en esta posición quepa el ancho completo del perfil (barW)
+                // dentro del rango de la celda conectada sin invadir paredes/diagonales
+                double barStartProj = targetProj - halfBar;
+                double barEndProj = targetProj + halfBar;
+                if (barStartProj < minCellProj - 0.05 || barEndProj > maxCellProj + 0.05) {
+                    continue;
+                }
+
                 double currentProj = nx * bCx + ny * bCy;
                 double deltaProj = targetProj - currentProj;
 
                 double anchorX = clamp(bCx + nx * deltaProj, bLeft + 0.05, bRight - 0.05);
                 double anchorY = clamp(bCy + ny * deltaProj, bBottom + 0.05, bTop - 0.05);
+
+                // Comprobar que el punto de anclaje y ambos bordes laterales del ancho completo
+                // estén libres de obstrucción en la celda conectada
+                double leftEdgeX = anchorX - nx * (halfBar + 0.15);
+                double leftEdgeY = anchorY - ny * (halfBar + 0.15);
+                double rightEdgeX = anchorX + nx * (halfBar + 0.15);
+                double rightEdgeY = anchorY + ny * (halfBar + 0.15);
+
+                boolean anchorBlocked = hitsWallPoint(anchorX, anchorY, frozenWalls, halfBar * 0.85)
+                        || hitsWallPoint(leftEdgeX, leftEdgeY, frozenWalls, 0.25)
+                        || hitsWallPoint(rightEdgeX, rightEdgeY, frozenWalls, 0.25);
+                if (anchorBlocked) {
+                    continue;
+                }
 
                 double[] seg = clipSegmentToBox(
                         anchorX - ux * rayLen, anchorY - uy * rayLen,
@@ -295,8 +318,48 @@ public class GeometryEngine {
                     ex = clamp(anchorX + ux * maxPosT, bLeft, bRight);
                     ey = clamp(anchorY + uy * maxPosT, bBottom, bTop);
 
+                    // Si la pieza es vertical (o casi vertical), ajustar límites superior/inferior
+                    // según obstáculos horizontales o inclinados en anchorX dentro del sub-marco
+                    if (Math.abs(ux) < 0.25 && !frozenWalls.isEmpty()) {
+                        double localBottom = bBottom;
+                        double localTop = bTop;
+                        double refY = clamp(sMidY, bBottom + 0.1, bTop - 0.1);
+                        for (ProjectModel.CutPiece w : frozenWalls) {
+                            double wMinX = Math.min(w.x1, w.x2) - halfBar;
+                            double wMaxX = Math.max(w.x1, w.x2) + halfBar;
+                            if (anchorX >= wMinX && anchorX <= wMaxX) {
+                                double wy;
+                                if (Math.abs(w.x2 - w.x1) < 1e-4) {
+                                    continue;
+                                } else {
+                                    double t = (anchorX - w.x1) / (w.x2 - w.x1);
+                                    t = Math.max(0.0, Math.min(1.0, t));
+                                    wy = w.y1 + t * (w.y2 - w.y1);
+                                }
+                                if (wy <= refY + 0.25 && wy + halfBar > localBottom) {
+                                    localBottom = wy + halfBar;
+                                }
+                                if (wy > refY - 0.25 && wy - halfBar < localTop) {
+                                    localTop = wy - halfBar;
+                                }
+                            }
+                        }
+                        if (localTop - localBottom >= 1.0) {
+                            sy = clamp(sy, localBottom, localTop);
+                            ey = clamp(ey, localBottom, localTop);
+                            double minY = Math.min(sy, ey);
+                            double maxY = Math.max(sy, ey);
+                            if (maxY - minY >= 0.5) {
+                                sy = minY;
+                                ey = maxY;
+                            }
+                        }
+                    }
+
                     double realLen = Math.hypot(ex - sx, ey - sy);
-                    if (realLen >= 0.5) {
+                    // Exigir un largo mínimo real para omitir pedacitos donde no cabe el ancho completo
+                    double minPieceLen = Math.max(barW * 1.5, 2.5);
+                    if (realLen >= minPieceLen) {
                         double drawSx = sx;
                         double drawSy = sy;
                         double drawEx = ex;
@@ -1074,7 +1137,6 @@ public class GeometryEngine {
         int[] dI = {-1, 1, 0, 0};
         int[] dJ = {0, 0, -1, 1};
 
-        // Radio normal de media celda para cubrir de borde interior a borde interior
         double halfCellProj = 0.5 * (Math.abs(nx) * cellW + Math.abs(ny) * cellH);
 
         while (head < tail) {
