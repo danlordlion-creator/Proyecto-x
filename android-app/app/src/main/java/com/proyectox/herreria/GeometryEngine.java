@@ -203,21 +203,51 @@ public class GeometryEngine {
 
             double minClearCm = 1.0;
 
-            // Determinar el rango real [minCellProj, maxCellProj] de la celda conectada donde cae (sMidX, sMidY)
+            // Determinar rango real de la celda conectada donde cae (sMidX, sMidY)
             double[] cellRange = computeConnectedCellNormalRange(
-                    sMidX, sMidY, bLeft, bRight, bBottom, bTop, nx, ny, isStraight, frozenWalls, halfBar
+                    sMidX, sMidY, bLeft, bRight, bBottom, bTop, nx, ny, false, frozenWalls, halfBar
             );
             double minCellProj = cellRange[0];
             double maxCellProj = cellRange[1];
-            double activeClearSpan = Math.max(1.0, maxCellProj - minCellProj);
+            double rawCellSpan = Math.max(1.0, maxCellProj - minCellProj);
 
-            int allowedCopies = copies;
-            if (copies > 1) {
-                double maxByClear = Math.floor((activeClearSpan - minClearCm) / (barW + minClearCm));
-                allowedCopies = Math.max(1, Math.min(copies, (int) maxByClear));
+            // Si es barra recta en sub-espacio sin diagonal cruzando, usar el rango del sub-marco;
+            // si hay diagonal o obstáculo en frozenWalls, acotar al hueco real de la celda
+            boolean hasDiagonalWall = false;
+            for (ProjectModel.CutPiece w : frozenWalls) {
+                double wdx = Math.abs(w.x2 - w.x1);
+                double wdy = Math.abs(w.y2 - w.y1);
+                if (wdx > 2.0 && wdy > 2.0) {
+                    hasDiagonalWall = true;
+                    break;
+                }
             }
 
-            double cellCenterProj = (minCellProj + maxCellProj) / 2.0;
+            double activeClearSpan;
+            double centerProj;
+            if (isStraight && !hasDiagonalWall) {
+                double p1 = nx * distLeft + ny * distBottom;
+                double p2 = nx * distRight + ny * distBottom;
+                double p3 = nx * distRight + ny * distTop;
+                double p4 = nx * distLeft + ny * distTop;
+                double minP = Math.min(Math.min(p1, p2), Math.min(p3, p4));
+                double maxP = Math.max(Math.max(p1, p2), Math.max(p3, p4));
+                activeClearSpan = Math.max(1.0, maxP - minP);
+                centerProj = (minP + maxP) / 2.0;
+            } else {
+                activeClearSpan = rawCellSpan;
+                centerProj = (minCellProj + maxCellProj) / 2.0;
+            }
+
+            // Límite estricto: detener aumento si se llega a 1.0 cm entre postes
+            // o si ya no cabe otro poste más con su separación mínima (lo que pase primero)
+            int maxByClearGap = (int) Math.floor((activeClearSpan - minClearCm) / (barW + minClearCm));
+            maxByClearGap = Math.max(1, maxByClearGap);
+
+            int allowedCopies = Math.min(copies, maxByClearGap);
+            boolean hitCapacityLimit = (copies > allowedCopies)
+                    || ((activeClearSpan - allowedCopies * barW) < (barW + minClearCm));
+
             double usableLocalSpan = Math.max(1.0, activeClearSpan - barW);
             double activeStep = (allowedCopies > 1) ? (usableLocalSpan / (allowedCopies + 1.0)) : 0.0;
 
@@ -233,8 +263,8 @@ public class GeometryEngine {
 
                 double centeredIdx = c - (allowedCopies + 1.0) / 2.0;
                 double targetProj = (allowedCopies == 1)
-                        ? cellCenterProj
-                        : (cellCenterProj + centeredIdx * activeStep);
+                        ? centerProj
+                        : (centerProj + centeredIdx * activeStep);
                 double currentProj = nx * bCx + ny * bCy;
                 double deltaProj = targetProj - currentProj;
 
@@ -263,8 +293,6 @@ public class GeometryEngine {
                     double ex = clamp(seg[2], bLeft, bRight);
                     double ey = clamp(seg[3], bBottom, bTop);
 
-                    // Frenar contra segmentos existentes (diagonales/postes) a lo largo de (ux, uy)
-                    // para que al inclinar no crucen hacia otro compartimento
                     double maxPosT = Math.hypot(ex - anchorX, ey - anchorY);
                     double maxNegT = Math.hypot(anchorX - sx, anchorY - sy);
                     for (ProjectModel.CutPiece w : frozenWalls) {
@@ -274,14 +302,12 @@ public class GeometryEngine {
                         if (wLen < 1e-4) continue;
                         double wnx = -wdy / wLen, wny = wdx / wLen;
 
-                        // Desplazar pared ligeramente hacia el lado de anchorX, anchorY por halfBar
                         double sideSign = (((anchorX - wx1) * wnx + (anchorY - wy1) * wny) >= 0) ? 1.0 : -1.0;
                         double ox1 = wx1 + wnx * halfBar * sideSign;
                         double oy1 = wy1 + wny * halfBar * sideSign;
                         double ox2 = wx2 + wnx * halfBar * sideSign;
                         double oy2 = wy2 + wny * halfBar * sideSign;
 
-                        // Intersección rayo anchor + t * u con segmento o1 -> o2
                         double rdx = ox2 - ox1, rdy = oy2 - oy1;
                         double denom = ux * rdy - uy * rdx;
                         if (Math.abs(denom) > 1e-6) {
@@ -302,8 +328,6 @@ public class GeometryEngine {
                     ex = clamp(anchorX + ux * maxPosT, bLeft, bRight);
                     ey = clamp(anchorY + uy * maxPosT, bBottom, bTop);
 
-                    // Si la pieza es vertical (o casi vertical), ajustar límites superior/inferior
-                    // según obstáculos horizontales o inclinados en anchorX dentro del sub-marco
                     if (Math.abs(ux) < 0.25 && !frozenWalls.isEmpty()) {
                         double localBottom = bBottom;
                         double localTop = bTop;
@@ -339,6 +363,7 @@ public class GeometryEngine {
                             }
                         }
                     }
+
                     double realLen = Math.hypot(ex - sx, ey - sy);
                     if (realLen >= 0.5) {
                         double drawSx = sx;
@@ -346,11 +371,12 @@ public class GeometryEngine {
                         double drawEx = ex;
                         double drawEy = ey;
 
-                        // En diagonales pequeñas o tramos horizontales cortos, extender levemente
-                        // los extremos hacia la pared/poste para que empaten limpios sin cambiar la medida real
-                        boolean isShortHorizontalOrDiag = (!isStraight) || (Math.abs(uy) < 0.25 && realLen < Math.min(bW, bH) * 0.85);
+                        // Ocultar corte recto cuando una barra horizontal se une a un poste/pared vertical
+                        // o en diagonales/tramos cortos: meter levemente detrás del encuentro sin alterar realLen
+                        boolean isHorizontalBar = (Math.abs(uy) < 0.25);
+                        boolean isShortHorizontalOrDiag = (!isStraight) || (isHorizontalBar && realLen < Math.min(bW, bH) * 0.95);
                         if (isShortHorizontalOrDiag) {
-                            double tuck = Math.min(halfBar * 1.15, 1.5);
+                            double tuck = isHorizontalBar ? Math.min(halfBar * 1.25, 2.0) : Math.min(halfBar * 1.15, 1.5);
                             double candSx = clamp(sx - ux * tuck, -hw, hw);
                             double candSy = clamp(sy - uy * tuck, -hh, hh);
                             double candEx = clamp(ex + ux * tuck, -hw, hw);
@@ -368,6 +394,14 @@ public class GeometryEngine {
                         totalPiecesAdded++;
                     }
                 }
+            }
+
+            // Sincronizar la cantidad efectiva si el espacio o el mínimo de 1.0 cm limitó las piezas
+            if (!strokeGenerated.isEmpty() && stroke.copies > strokeGenerated.size()) {
+                stroke.copies = strokeGenerated.size();
+            }
+            if (hitCapacityLimit && !strokeGenerated.isEmpty()) {
+                stroke.copies = strokeGenerated.size();
             }
 
             frozenWalls.addAll(strokeGenerated);
