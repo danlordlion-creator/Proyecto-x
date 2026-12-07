@@ -211,12 +211,12 @@ public class GeometryEngine {
             double maxCellProj = cellRange[1];
             double rawCellSpan = Math.max(1.0, maxCellProj - minCellProj);
 
-            double p1 = nx * distLeft + ny * distBottom;
-            double p2 = nx * distRight + ny * distBottom;
-            double p3 = nx * distRight + ny * distTop;
-            double p4 = nx * distLeft + ny * distTop;
-            double boxMinProj = Math.min(Math.min(p1, p2), Math.min(p3, p4));
-            double boxMaxProj = Math.max(Math.max(p1, p2), Math.max(p3, p4));
+            double projA = nx * distLeft + ny * distBottom;
+            double projB = nx * distRight + ny * distBottom;
+            double projC = nx * distRight + ny * distTop;
+            double projD = nx * distLeft + ny * distTop;
+            double boxMinProj = Math.min(Math.min(projA, projB), Math.min(projC, projD));
+            double boxMaxProj = Math.max(Math.max(projA, projB), Math.max(projC, projD));
             double boxSpan = Math.max(1.0, boxMaxProj - boxMinProj);
 
             double minProj;
