@@ -202,8 +202,8 @@ public class GeometryEngine {
             List<ProjectModel.CutPiece> strokeGenerated = new ArrayList<>();
 
             double minClearCm = 1.0;
-            double[] cellRange = computeConnectedCellNormalRange(sMidX, sMidY, bLeft, bRight, bBottom, bTop, nx, ny, isStraight, frozenWalls, halfBar);
-            double minCellProj = cellRange[0], maxCellProj = cellRange[1];
+            double[] cellInfo = computeConnectedCellInfo(sMidX, sMidY, bLeft, bRight, bBottom, bTop, nx, ny, frozenWalls, halfBar);
+            double minCellProj = cellInfo[0], maxCellProj = cellInfo[1];
             double activeClearSpan = Math.max(barW + 0.5, maxCellProj - minCellProj);
             int maxByClear = Math.max(1, (int) Math.floor((activeClearSpan - minClearCm) / (barW + minClearCm)));
             if (idx == m.activeStrokeIndex || (m.activeStrokeIndex < 0 && idx == m.customStrokes.size() - 1)) {
@@ -213,71 +213,63 @@ public class GeometryEngine {
             double rawGap = (activeClearSpan - allowedCopies * barW) / (allowedCopies + 1.0);
             double pitch = rawGap + barW;
             List<Double> validProjs = new ArrayList<>();
+            List<double[]> allWalls = new ArrayList<>();
+            allWalls.add(new double[]{-hw, -hh, hw, -hh});
+            allWalls.add(new double[]{hw, -hh, hw, hh});
+            allWalls.add(new double[]{hw, hh, -hw, hh});
+            allWalls.add(new double[]{-hw, hh, -hw, -hh});
+            for (ProjectModel.CutPiece w : frozenWalls) allWalls.add(new double[]{w.x1, w.y1, w.x2, w.y2});
+
             for (int c = 1; c <= allowedCopies; c++) {
                 if (stroke.skippedIndices.contains(c)) continue;
-                double targetProj = (allowedCopies == 1) ? ((minCellProj + maxCellProj) / 2.0) : (minCellProj + rawGap + (c - 0.5) * barW + (c - 1) * pitch);
-                if (targetProj - halfBar < minCellProj - 0.05 || targetProj + halfBar > maxCellProj + 0.05) continue;
-                double deltaProj = targetProj - (nx * bCx + ny * bCy);
-                double anchorX = clamp(bCx + nx * deltaProj, bLeft + 0.05, bRight - 0.05);
-                double anchorY = clamp(bCy + ny * deltaProj, bBottom + 0.05, bTop - 0.05);
-                if (hitsWallPoint(anchorX, anchorY, frozenWalls, halfBar * 0.55)) {
-                    boolean ok = false;
-                    double stepS = Math.max(0.5, halfBar * 0.5);
-                    for (double sh = stepS; sh <= rayLen * 0.5 && !ok; sh += stepS) {
-                        for (int dir : new int[]{-1, 1}) {
-                            double cx2 = anchorX + ux * sh * dir, cy2 = anchorY + uy * sh * dir;
-                            if (cx2 >= bLeft + 0.1 && cx2 <= bRight - 0.1 && cy2 >= bBottom + 0.1 && cy2 <= bTop - 0.1 && !hitsWallPoint(cx2, cy2, frozenWalls, halfBar * 0.55)) {
-                                anchorX = cx2; anchorY = cy2; ok = true; break;
-                            }
-                        }
-                    }
-                    if (!ok) continue;
-                }
-                if (hitsWallPoint(anchorX - nx * (halfBar + 0.1), anchorY - ny * (halfBar + 0.1), frozenWalls, 0.15) || hitsWallPoint(anchorX + nx * (halfBar + 0.1), anchorY + ny * (halfBar + 0.1), frozenWalls, 0.15)) continue;
+                double targetProj = (allowedCopies == 1)
+                        ? (nx * clampedMidX + ny * clampedMidY)
+                        : (minCellProj + rawGap + (c - 0.5) * barW + (c - 1) * pitch);
+                if (allowedCopies > 1 && (targetProj - halfBar < minCellProj - 0.05 || targetProj + halfBar > maxCellProj + 0.05)) continue;
+
+                double anchorX = clampedMidX + nx * (targetProj - (nx * clampedMidX + ny * clampedMidY));
+                double anchorY = clampedMidY + ny * (targetProj - (nx * clampedMidX + ny * clampedMidY));
+                double[] freePt = findConnectedFreePointOnLine(anchorX, anchorY, ux, uy, nx, ny, targetProj, sMidX, sMidY, bLeft, bRight, bBottom, bTop, frozenWalls, halfBar);
+                if (freePt == null) continue;
+                anchorX = freePt[0]; anchorY = freePt[1];
+
                 double[] seg = clipSegmentToBox(anchorX - ux * rayLen, anchorY - uy * rayLen, anchorX + ux * rayLen, anchorY + uy * rayLen, bLeft, bRight, bBottom, bTop);
-                if (seg == null) seg = clipSegmentToBox(clamp(anchorX, bLeft, bRight) - ux * rayLen, clamp(anchorY, bBottom, bTop) - uy * rayLen, clamp(anchorX, bLeft, bRight) + ux * rayLen, clamp(anchorY, bBottom, bTop) + uy * rayLen, bLeft, bRight, bBottom, bTop);
-                if (seg != null) {
-                    double sx = clamp(seg[0], bLeft, bRight), sy = clamp(seg[1], bBottom, bTop), ex = clamp(seg[2], bLeft, bRight), ey = clamp(seg[3], bBottom, bTop);
-                    double maxPosT = Math.hypot(ex - anchorX, ey - anchorY), maxNegT = Math.hypot(anchorX - sx, anchorY - sy);
-                    double wallAngleNegDeg = 90.0, wallAnglePosDeg = 90.0;
-                    List<double[]> allWalls = new ArrayList<>();
-                    allWalls.add(new double[]{-hw, -hh, hw, -hh});
-                    allWalls.add(new double[]{hw, -hh, hw, hh});
-                    allWalls.add(new double[]{hw, hh, -hw, hh});
-                    allWalls.add(new double[]{-hw, hh, -hw, -hh});
-                    for (ProjectModel.CutPiece w : frozenWalls) allWalls.add(new double[]{w.x1, w.y1, w.x2, w.y2});
-                    for (double[] w : allWalls) {
-                        double wx1 = w[0], wy1 = w[1], wx2 = w[2], wy2 = w[3], wdx = wx2 - wx1, wdy = wy2 - wy1, wLen = Math.hypot(wdx, wdy);
-                        if (wLen < 1e-4) continue;
-                        double wux = wdx / wLen, wuy = wdy / wLen, wnx = -wuy, wny = wux;
-                        double sgn = (((anchorX - wx1) * wnx + (anchorY - wy1) * wny) >= 0) ? 1.0 : -1.0;
-                        double ox1 = wx1 + wnx * halfBar * sgn, oy1 = wy1 + wny * halfBar * sgn, ox2 = wx2 + wnx * halfBar * sgn, oy2 = wy2 + wny * halfBar * sgn;
-                        double rdx = ox2 - ox1, rdy = oy2 - oy1, denom = ux * rdy - uy * rdx;
-                        if (Math.abs(denom) > 1e-6) {
-                            double qpx = ox1 - anchorX, qpy = oy1 - anchorY, tRay = (qpx * rdy - qpy * rdx) / denom, uSeg = (qpx * uy - qpy * ux) / denom;
-                            if (uSeg >= -0.05 && uSeg <= 1.05) {
-                                double ang = Math.toDegrees(Math.acos(clamp(Math.abs(ux * wux + uy * wuy), 0.0, 1.0)));
-                                if (ang < 5.0) ang = 90.0;
-                                if (tRay > 0.1 && tRay < maxPosT) { maxPosT = tRay; wallAnglePosDeg = ang; }
-                                else if (tRay < -0.1 && -tRay < maxNegT) { maxNegT = -tRay; wallAngleNegDeg = ang; }
-                            }
+                if (seg == null) continue;
+                double sx = seg[0], sy = seg[1], ex = seg[2], ey = seg[3];
+                double maxPosT = Math.hypot(ex - anchorX, ey - anchorY), maxNegT = Math.hypot(anchorX - sx, anchorY - sy);
+                double wallAngleNegDeg = 90.0, wallAnglePosDeg = 90.0;
+
+                for (double[] w : allWalls) {
+                    double wx1 = w[0], wy1 = w[1], wx2 = w[2], wy2 = w[3], wdx = wx2 - wx1, wdy = wy2 - wy1, wLen = Math.hypot(wdx, wdy);
+                    if (wLen < 1e-4) continue;
+                    double wux = wdx / wLen, wuy = wdy / wLen, wnx = -wuy, wny = wux;
+                    double sgn = (((anchorX - wx1) * wnx + (anchorY - wy1) * wny) >= 0) ? 1.0 : -1.0;
+                    double ox1 = wx1 + wnx * halfBar * sgn, oy1 = wy1 + wny * halfBar * sgn, ox2 = wx2 + wnx * halfBar * sgn, oy2 = wy2 + wny * halfBar * sgn;
+                    double rdx = ox2 - ox1, rdy = oy2 - oy1, denom = ux * rdy - uy * rdx;
+                    if (Math.abs(denom) > 1e-6) {
+                        double qpx = ox1 - anchorX, qpy = oy1 - anchorY, tRay = (qpx * rdy - qpy * rdx) / denom, uSeg = (qpx * uy - qpy * ux) / denom;
+                        if (uSeg >= -0.05 && uSeg <= 1.05) {
+                            double ang = Math.toDegrees(Math.acos(clamp(Math.abs(ux * wux + uy * wuy), 0.0, 1.0)));
+                            if (ang < 5.0) ang = 90.0;
+                            if (tRay > 0.05 && tRay < maxPosT) { maxPosT = tRay; wallAnglePosDeg = ang; }
+                            else if (tRay < -0.05 && -tRay < maxNegT) { maxNegT = -tRay; wallAngleNegDeg = ang; }
                         }
                     }
-                    sx = clamp(anchorX - ux * maxNegT, -hw, hw); sy = clamp(anchorY - uy * maxNegT, -hh, hh);
-                    ex = clamp(anchorX + ux * maxPosT, -hw, hw); ey = clamp(anchorY + uy * maxPosT, -hh, hh);
-                    double realLen = Math.hypot(ex - sx, ey - sy);
-                    if (realLen >= Math.max(barW * 0.65, 1.2)) {
-                        String pieceDesc = String.format(Locale.US, "Ext. A: %.1f° tubo (%.1f° tronz.) | Ext. B: %.1f° tubo (%.1f° tronz.) [%s #%d]", wallAngleNegDeg, Math.abs(90.0 - wallAngleNegDeg), wallAnglePosDeg, Math.abs(90.0 - wallAnglePosDeg), modeLabel, idx + 1);
-                        double drawSx = sx, drawSy = sy, drawEx = ex, drawEy = ey;
-                        if (!isStraight || (Math.abs(uy) < 0.25 && realLen < Math.min(bW, bH) * 0.85)) {
-                            double tuck = Math.min(halfBar * 0.45, 0.6);
-                            double c1x = clamp(sx - ux * tuck, -hw, hw), c1y = clamp(sy - uy * tuck, -hh, hh), c2x = clamp(ex + ux * tuck, -hw, hw), c2y = clamp(ey + uy * tuck, -hh, hh);
-                            if (Math.hypot(c2x - c1x, c2y - c1y) >= realLen) { drawSx = c1x; drawSy = c1y; drawEx = c2x; drawEy = c2y; }
-                        }
-                        strokeGenerated.add(addPiece(m, idx, c, realLen, pieceDesc, drawSx, drawSy, drawEx, drawEy));
-                        validProjs.add(targetProj);
-                        totalPiecesAdded++;
+                }
+                sx = clamp(anchorX - ux * maxNegT, -hw, hw); sy = clamp(anchorY - uy * maxNegT, -hh, hh);
+                ex = clamp(anchorX + ux * maxPosT, -hw, hw); ey = clamp(anchorY + uy * maxPosT, -hh, hh);
+                double realLen = Math.hypot(ex - sx, ey - sy);
+                if (realLen >= Math.max(barW * 0.65, 1.2)) {
+                    String pieceDesc = String.format(Locale.US, "Ext. A: %.1f° tubo (%.1f° tronz.) | Ext. B: %.1f° tubo (%.1f° tronz.) [%s #%d]", wallAngleNegDeg, Math.abs(90.0 - wallAngleNegDeg), wallAnglePosDeg, Math.abs(90.0 - wallAnglePosDeg), modeLabel, idx + 1);
+                    double drawSx = sx, drawSy = sy, drawEx = ex, drawEy = ey;
+                    if (!isStraight || realLen < Math.min(bW, bH) * 0.85) {
+                        double tuck = Math.min(halfBar * 0.45, 0.55);
+                        double c1x = clamp(sx - ux * tuck, -hw, hw), c1y = clamp(sy - uy * tuck, -hh, hh), c2x = clamp(ex + ux * tuck, -hw, hw), c2y = clamp(ey + uy * tuck, -hh, hh);
+                        if (Math.hypot(c2x - c1x, c2y - c1y) >= realLen) { drawSx = c1x; drawSy = c1y; drawEx = c2x; drawEy = c2y; }
                     }
+                    strokeGenerated.add(addPiece(m, idx, c, realLen, pieceDesc, drawSx, drawSy, drawEx, drawEy));
+                    validProjs.add(targetProj);
+                    totalPiecesAdded++;
                 }
             }
             if (validProjs.size() >= 2) {
@@ -287,7 +279,7 @@ public class GeometryEngine {
                 lastGap = sumG / (validProjs.size() - 1);
             } else if (validProjs.size() == 1) {
                 double pOnly = validProjs.get(0);
-                lastGap = Math.min(Math.max(0.0, (pOnly - halfBar) - minCellProj), Math.max(0.0, maxCellProj - (pOnly + halfBar)));
+                lastGap = Math.max(0.0, Math.min((pOnly - halfBar) - minCellProj, maxCellProj - (pOnly + halfBar)));
             } else {
                 lastGap = Math.max(0.0, rawGap);
             }
@@ -967,109 +959,75 @@ public class GeometryEngine {
     }
 
 
-    private static double[] computeConnectedCellNormalRange(
-            double seedX, double seedY,
-            double bLeft, double bRight, double bBottom, double bTop,
-            double nx, double ny, boolean isStraight,
-            List<ProjectModel.CutPiece> walls, double halfBar) {
-
-        double safeLeft = bLeft;
-        double safeRight = bRight;
-        double safeBottom = bBottom;
-        double safeTop = bTop;
-
-        int cols = 44;
-        int rows = 44;
-        double w = safeRight - safeLeft;
-        double h = safeTop - safeBottom;
-        if (w < 0.5 || h < 0.5) {
-            double p = nx * seedX + ny * seedY;
-            return new double[]{p - 1.0, p + 1.0};
-        }
-
-        double cellW = w / cols;
-        double cellH = h / rows;
-
-        boolean[][] blocked = new boolean[cols][rows];
-        boolean[][] visited = new boolean[cols][rows];
-
-        for (int i = 0; i < cols; i++) {
-            double px = safeLeft + (i + 0.5) * cellW;
-            for (int j = 0; j < rows; j++) {
-                double py = safeBottom + (j + 0.5) * cellH;
-                if (hitsWallPoint(px, py, walls, halfBar * 0.85)) {
-                    blocked[i][j] = true;
-                }
+    private static double[] computeConnectedCellInfo(double seedX, double seedY, double bLeft, double bRight, double bBottom, double bTop, double nx, double ny, List<ProjectModel.CutPiece> walls, double halfBar) {
+        int cols = 48, rows = 48;
+        double w = bRight - bLeft, h = bTop - bBottom;
+        if (w < 0.5 || h < 0.5) { double p = nx * seedX + ny * seedY; return new double[]{p - 1.0, p + 1.0}; }
+        double cw = w / cols, ch = h / rows;
+        boolean[][] blk = new boolean[cols][rows], vis = new boolean[cols][rows];
+        for (int i = 0; i < cols; i++) for (int j = 0; j < rows; j++) if (hitsWallPoint(bLeft + (i + 0.5) * cw, bBottom + (j + 0.5) * ch, walls, halfBar * 0.85)) blk[i][j] = true;
+        int si = (int) clamp(Math.floor(((seedX - bLeft) / w) * cols), 0, cols - 1), sj = (int) clamp(Math.floor(((seedY - bBottom) / h) * rows), 0, rows - 1);
+        if (blk[si][sj]) {
+            double bd = Double.MAX_VALUE;
+            for (int i = 0; i < cols; i++) for (int j = 0; j < rows; j++) if (!blk[i][j]) {
+                double d = Math.hypot(bLeft + (i + 0.5) * cw - seedX, bBottom + (j + 0.5) * ch - seedY);
+                if (d < bd) { bd = d; si = i; sj = j; }
             }
         }
-
-        int seedI = (int) clamp(Math.floor(((seedX - safeLeft) / w) * cols), 0, cols - 1);
-        int seedJ = (int) clamp(Math.floor(((seedY - safeBottom) / h) * rows), 0, rows - 1);
-
-        if (blocked[seedI][seedJ]) {
-            double bestDist = Double.MAX_VALUE;
-            int bestI = seedI, bestJ = seedJ;
-            for (int i = 0; i < cols; i++) {
-                double px = safeLeft + (i + 0.5) * cellW;
-                for (int j = 0; j < rows; j++) {
-                    if (!blocked[i][j]) {
-                        double py = safeBottom + (j + 0.5) * cellH;
-                        double d = Math.hypot(px - seedX, py - seedY);
-                        if (d < bestDist) {
-                            bestDist = d;
-                            bestI = i;
-                            bestJ = j;
-                        }
-                    }
-                }
-            }
-            seedI = bestI;
-            seedJ = bestJ;
-        }
-
-        int[] qI = new int[cols * rows];
-        int[] qJ = new int[cols * rows];
-        int head = 0, tail = 0;
-        visited[seedI][seedJ] = true;
-        qI[tail] = seedI;
-        qJ[tail] = seedJ;
-        tail++;
-
-        double minProj = Double.MAX_VALUE;
-        double maxProj = -Double.MAX_VALUE;
-        int[] dI = {-1, 1, 0, 0};
-        int[] dJ = {0, 0, -1, 1};
-
-        double halfCellProj = 0.5 * (Math.abs(nx) * cellW + Math.abs(ny) * cellH);
-
+        int[] qI = new int[cols * rows], qJ = new int[cols * rows], dI = {-1, 1, 0, 0}, dJ = {0, 0, -1, 1};
+        int head = 0, tail = 0; vis[si][sj] = true; qI[tail] = si; qJ[tail++] = sj;
+        double minP = Double.MAX_VALUE, maxP = -Double.MAX_VALUE, halfCellP = 0.5 * (Math.abs(nx) * cw + Math.abs(ny) * ch);
         while (head < tail) {
-            int ci = qI[head];
-            int cj = qJ[head];
-            head++;
-
-            double px = safeLeft + (ci + 0.5) * cellW;
-            double py = safeBottom + (cj + 0.5) * cellH;
-            double proj = nx * px + ny * py;
-            if (proj - halfCellProj < minProj) minProj = proj - halfCellProj;
-            if (proj + halfCellProj > maxProj) maxProj = proj + halfCellProj;
-
+            int ci = qI[head], cj = qJ[head++];
+            double px = bLeft + (ci + 0.5) * cw, py = bBottom + (cj + 0.5) * ch, pr = nx * px + ny * py;
+            if (pr - halfCellP < minP) minP = pr - halfCellP;
+            if (pr + halfCellP > maxP) maxP = pr + halfCellP;
             for (int k = 0; k < 4; k++) {
-                int ni = ci + dI[k];
-                int nj = cj + dJ[k];
-                if (ni >= 0 && ni < cols && nj >= 0 && nj < rows && !visited[ni][nj] && !blocked[ni][nj]) {
-                    visited[ni][nj] = true;
-                    qI[tail] = ni;
-                    qJ[tail] = nj;
-                    tail++;
-                }
+                int ni = ci + dI[k], nj = cj + dJ[k];
+                if (ni >= 0 && ni < cols && nj >= 0 && nj < rows && !vis[ni][nj] && !blk[ni][nj]) { vis[ni][nj] = true; qI[tail] = ni; qJ[tail++] = nj; }
             }
         }
+        if (minP > maxP) { double p = nx * seedX + ny * seedY; return new double[]{p - 1.0, p + 1.0}; }
+        return new double[]{minP, maxP};
+    }
 
-        if (minProj > maxProj) {
-            double p = nx * seedX + ny * seedY;
-            return new double[]{p - 1.0, p + 1.0};
+    private static double[] findConnectedFreePointOnLine(double baseX, double baseY, double ux, double uy, double nx, double ny, double targetProj, double seedX, double seedY, double bLeft, double bRight, double bBottom, double bTop, List<ProjectModel.CutPiece> walls, double halfBar) {
+        double span = Math.hypot(bRight - bLeft, bTop - bBottom);
+        double[] best = null;
+        double bestDist = Double.MAX_VALUE;
+        for (double t = -span; t <= span; t += 0.6) {
+            double cx = baseX + ux * t, cy = baseY + uy * t;
+            if (cx < bLeft + 0.15 || cx > bRight - 0.15 || cy < bBottom + 0.15 || cy > bTop - 0.15) continue;
+            if (hitsWallPoint(cx, cy, walls, halfBar * 0.75)) continue;
+            if (hitsWallPoint(cx - nx * (halfBar + 0.1), cy - ny * (halfBar + 0.1), walls, 0.12) || hitsWallPoint(cx + nx * (halfBar + 0.1), cy + ny * (halfBar + 0.1), walls, 0.12)) continue;
+            if (isSameConnectedRegion(seedX, seedY, cx, cy, bLeft, bRight, bBottom, bTop, walls, halfBar * 0.8)) {
+                double d = Math.hypot(cx - seedX, cy - seedY);
+                if (d < bestDist) { bestDist = d; best = new double[]{cx, cy}; }
+            }
         }
-        return new double[]{minProj, maxProj};
+        return best;
+    }
+
+    private static boolean isSameConnectedRegion(double x1, double y1, double x2, double y2, double bLeft, double bRight, double bBottom, double bTop, List<ProjectModel.CutPiece> walls, double wallPad) {
+        int cols = 32, rows = 32;
+        double w = bRight - bLeft, h = bTop - bBottom;
+        if (w < 0.5 || h < 0.5) return true;
+        boolean[][] blk = new boolean[cols][rows], vis = new boolean[cols][rows];
+        for (int i = 0; i < cols; i++) for (int j = 0; j < rows; j++) if (hitsWallPoint(bLeft + (i + 0.5) * (w / cols), bBottom + (j + 0.5) * (h / rows), walls, wallPad)) blk[i][j] = true;
+        int i1 = (int) clamp(Math.floor(((x1 - bLeft) / w) * cols), 0, cols - 1), j1 = (int) clamp(Math.floor(((y1 - bBottom) / h) * rows), 0, rows - 1);
+        int i2 = (int) clamp(Math.floor(((x2 - bLeft) / w) * cols), 0, cols - 1), j2 = (int) clamp(Math.floor(((y2 - bBottom) / h) * rows), 0, rows - 1);
+        if (blk[i2][j2]) return false;
+        int[] qI = new int[cols * rows], qJ = new int[cols * rows], dI = {-1, 1, 0, 0}, dJ = {0, 0, -1, 1};
+        int head = 0, tail = 0; vis[i1][j1] = true; qI[tail] = i1; qJ[tail++] = j1;
+        while (head < tail) {
+            int ci = qI[head], cj = qJ[head++];
+            if (ci == i2 && cj == j2) return true;
+            for (int k = 0; k < 4; k++) {
+                int ni = ci + dI[k], nj = cj + dJ[k];
+                if (ni >= 0 && ni < cols && nj >= 0 && nj < rows && !vis[ni][nj] && !blk[ni][nj]) { vis[ni][nj] = true; qI[tail] = ni; qJ[tail++] = nj; }
+            }
+        }
+        return false;
     }
 
     private static boolean hitsWallPoint(double px, double py, List<ProjectModel.CutPiece> walls, double halfBar) {
