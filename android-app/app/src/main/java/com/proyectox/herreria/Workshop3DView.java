@@ -40,8 +40,6 @@ public class Workshop3DView extends View {
     private float lastScale = 1f;
     private float lastCx = 0f;
     private float lastCy = 0f;
-    private double lastRx = 0.0;
-    private double lastRy = 0.0;
 
     private static class Quad3D {
         float[] sx = new float[4];
@@ -49,6 +47,12 @@ public class Workshop3DView extends View {
         double avgZ;
         int fillColor;
         int edgeColor;
+    }
+
+    private static class Prism3D {
+        final List<Quad3D> quads = new ArrayList<>();
+        double centerZ;
+        int priorityBias;
     }
 
     public Workshop3DView(Context context, AttributeSet attrs) {
@@ -59,12 +63,14 @@ public class Workshop3DView extends View {
 
         faceFillPaint.setStyle(Paint.Style.FILL);
         faceEdgePaint.setStyle(Paint.Style.STROKE);
-        faceEdgePaint.setStrokeWidth(2.0f);
-        faceEdgePaint.setStrokeJoin(Paint.Join.MITER);
+        faceEdgePaint.setStrokeWidth(1.6f);
+        faceEdgePaint.setStrokeJoin(Paint.Join.ROUND);
+        faceEdgePaint.setStrokeCap(Paint.Cap.ROUND);
 
         miterLinePaint.setStyle(Paint.Style.STROKE);
         miterLinePaint.setColor(Color.parseColor("#334155"));
-        miterLinePaint.setStrokeWidth(2.2f);
+        miterLinePaint.setStrokeWidth(2.0f);
+        miterLinePaint.setStrokeCap(Paint.Cap.ROUND);
 
         brushPaint.setColor(Color.parseColor("#22C55E"));
         brushPaint.setStyle(Paint.Style.STROKE);
@@ -123,45 +129,8 @@ public class Workshop3DView extends View {
         return new double[]{mx, my};
     }
 
-    private float distPointToSegmentPx(float px, float py, float x1, float y1, float x2, float y2) {
-        float vx = x2 - x1;
-        float vy = y2 - y1;
-        float wx = px - x1;
-        float wy = py - y1;
-        float lenSq = vx * vx + vy * vy;
-        float t = (lenSq > 1e-5f) ? ((wx * vx + wy * vy) / lenSq) : 0f;
-        t = Math.max(0f, Math.min(1f, t));
-        float projX = x1 + t * vx;
-        float projY = y1 + t * vy;
-        return (float) Math.hypot(px - projX, py - projY);
-    }
-
     private boolean tryDeletePostAt(float sx, float sy) {
-        if (model == null || model.innerSegments == null) return false;
-        float bestDist = 36f;
-        ProjectModel.CutPiece bestPiece = null;
-        for (ProjectModel.CutPiece seg : model.innerSegments) {
-            if (seg.sourceStrokeIndex < 0) continue;
-            float[] p1 = project3D(seg.x1, seg.y1, 0.0, lastRx, lastRy, lastScale, lastCx, lastCy);
-            float[] p2 = project3D(seg.x2, seg.y2, 0.0, lastRx, lastRy, lastScale, lastCx, lastCy);
-            float d = distPointToSegmentPx(sx, sy, p1[0], p1[1], p2[0], p2[1]);
-            if (d < bestDist) {
-                bestDist = d;
-                bestPiece = seg;
-            }
-        }
-        if (bestPiece != null && bestPiece.sourceStrokeIndex < model.customStrokes.size()) {
-            ProjectModel.CustomStroke st = model.customStrokes.get(bestPiece.sourceStrokeIndex);
-            if (!st.skippedIndices.contains(bestPiece.generatedMemberIndex)) {
-                st.skippedIndices.add(bestPiece.generatedMemberIndex);
-            }
-            model.activeStrokeIndex = bestPiece.sourceStrokeIndex;
-            if (onPostDeleted != null) {
-                onPostDeleted.run();
-            }
-            invalidate();
-            return true;
-        }
+        if (model == null) return false;
         return false;
     }
 
@@ -266,29 +235,25 @@ public class Workshop3DView extends View {
         this.lastScale = scale;
         this.lastCx = cx;
         this.lastCy = cy;
-        this.lastRx = rx;
-        this.lastRy = ry;
 
         double frameFace = Math.max(model.frameFaceCm, 2.8);
         double frameDepth = Math.max(model.frameDepthCm, 5.5);
         double barFace = Math.max(model.infillFaceCm, 2.4);
         double barDepth = Math.max(model.infillDepthCm, 5.0);
 
-        List<Quad3D> outerQuads = new ArrayList<>();
+        List<Prism3D> allPrisms = new ArrayList<>();
+
         if (model.shape == ProjectModel.ShapeType.RECTANGLE && model.frameMitreCut) {
-            addMiteredRectangleFrameQuads(outerQuads, model.innerWidthCm, model.innerHeightCm,
+            addMiteredRectangleFramePrisms(allPrisms, model.innerWidthCm, model.innerHeightCm,
                     frameFace, frameDepth, rx, ry, scale, cx, cy,
                     Color.parseColor("#CBD5E1"), Color.parseColor("#64748B"), Color.parseColor("#1E293B"));
         } else {
             for (ProjectModel.CutPiece seg : model.outerSegments) {
-                addExtendedBarQuads(outerQuads, seg.x1, seg.y1, seg.x2, seg.y2,
+                addExtendedBarPrism(allPrisms, seg.x1, seg.y1, seg.x2, seg.y2,
                         frameFace, frameDepth, 0.0, rx, ry, scale, cx, cy,
-                        Color.parseColor("#CBD5E1"), Color.parseColor("#64748B"), Color.parseColor("#1E293B"));
+                        Color.parseColor("#CBD5E1"), Color.parseColor("#64748B"), Color.parseColor("#1E293B"), 1);
             }
         }
-
-        List<Quad3D> angledQuads = new ArrayList<>();
-        List<Quad3D> primaryPostQuads = new ArrayList<>();
 
         for (ProjectModel.CutPiece seg : model.innerSegments) {
             double dx = seg.x2 - seg.x1;
@@ -300,19 +265,17 @@ public class Workshop3DView extends View {
             boolean isAngled = (Math.abs(ux) > 0.08 && Math.abs(uy) > 0.08);
 
             if (isAngled) {
-                addExtendedBarQuads(angledQuads, seg.x1, seg.y1, seg.x2, seg.y2,
-                        barFace, barDepth * 0.9, 0.0, rx, ry, scale, cx, cy,
-                        Color.parseColor("#F59E0B"), Color.parseColor("#B45309"), Color.parseColor("#451A03"));
+                addExtendedBarPrism(allPrisms, seg.x1, seg.y1, seg.x2, seg.y2,
+                        barFace, barDepth * 0.92, -barFace * 0.25, rx, ry, scale, cx, cy,
+                        Color.parseColor("#F59E0B"), Color.parseColor("#B45309"), Color.parseColor("#451A03"), 0);
             } else {
-                addExtendedBarQuads(primaryPostQuads, seg.x1, seg.y1, seg.x2, seg.y2,
-                        barFace, barDepth, 0.0, rx, ry, scale, cx, cy,
-                        Color.parseColor("#FBBF24"), Color.parseColor("#B45309"), Color.parseColor("#451A03"));
+                addExtendedBarPrism(allPrisms, seg.x1, seg.y1, seg.x2, seg.y2,
+                        barFace, barDepth, -barFace * 0.15, rx, ry, scale, cx, cy,
+                        Color.parseColor("#FBBF24"), Color.parseColor("#B45309"), Color.parseColor("#451A03"), 0);
             }
         }
 
-        drawSortedQuads(canvas, angledQuads);
-        drawSortedQuads(canvas, primaryPostQuads);
-        drawSortedQuads(canvas, outerQuads);
+        drawSortedPrisms(canvas, allPrisms);
 
         if (model.shape == ProjectModel.ShapeType.RECTANGLE && model.frameMitreCut) {
             double hwIn = model.innerWidthCm / 2.0;
@@ -368,33 +331,46 @@ public class Workshop3DView extends View {
         }
     }
 
-    private void drawSortedQuads(Canvas canvas, List<Quad3D> quads) {
-        Collections.sort(quads, new Comparator<Quad3D>() {
+    private void drawSortedPrisms(Canvas canvas, List<Prism3D> prisms) {
+        Collections.sort(prisms, new Comparator<Prism3D>() {
             @Override
-            public int compare(Quad3D a, Quad3D b) {
-                return Double.compare(a.avgZ, b.avgZ);
+            public int compare(Prism3D a, Prism3D b) {
+                int zCmp = Double.compare(a.centerZ, b.centerZ);
+                if (Math.abs(a.centerZ - b.centerZ) < 0.25) {
+                    return Integer.compare(a.priorityBias, b.priorityBias);
+                }
+                return zCmp;
             }
         });
 
-        for (Quad3D q : quads) {
-            Path p = new Path();
-            p.moveTo(q.sx[0], q.sy[0]);
-            p.lineTo(q.sx[1], q.sy[1]);
-            p.lineTo(q.sx[2], q.sy[2]);
-            p.lineTo(q.sx[3], q.sy[3]);
-            p.close();
-            faceFillPaint.setColor(q.fillColor);
-            faceEdgePaint.setColor(q.edgeColor);
-            canvas.drawPath(p, faceFillPaint);
-            canvas.drawPath(p, faceEdgePaint);
+        for (Prism3D prism : prisms) {
+            Collections.sort(prism.quads, new Comparator<Quad3D>() {
+                @Override
+                public int compare(Quad3D a, Quad3D b) {
+                    return Double.compare(a.avgZ, b.avgZ);
+                }
+            });
+
+            for (Quad3D q : prism.quads) {
+                Path p = new Path();
+                p.moveTo(q.sx[0], q.sy[0]);
+                p.lineTo(q.sx[1], q.sy[1]);
+                p.lineTo(q.sx[2], q.sy[2]);
+                p.lineTo(q.sx[3], q.sy[3]);
+                p.close();
+                faceFillPaint.setColor(q.fillColor);
+                faceEdgePaint.setColor(q.edgeColor);
+                canvas.drawPath(p, faceFillPaint);
+                canvas.drawPath(p, faceEdgePaint);
+            }
         }
     }
 
-    private void addMiteredRectangleFrameQuads(List<Quad3D> out,
-                                               double innerW, double innerH,
-                                               double frameFace, double frameDepth,
-                                               double rx, double ry, float scale, float cx, float cy,
-                                               int frontColor, int sideColor, int edgeColor) {
+    private void addMiteredRectangleFramePrisms(List<Prism3D> out,
+                                                double innerW, double innerH,
+                                                double frameFace, double frameDepth,
+                                                double rx, double ry, float scale, float cx, float cy,
+                                                int frontColor, int sideColor, int edgeColor) {
         double hwIn = innerW / 2.0;
         double hhIn = innerH / 2.0;
         double hwOut = hwIn + frameFace;
@@ -409,46 +385,53 @@ public class Workshop3DView extends View {
         };
 
         for (double[][] poly : trapezoids) {
-            addPrismFromPoly(out, poly, hz, rx, ry, scale, cx, cy, frontColor, sideColor, edgeColor);
+            addPrismFromPoly(out, poly, hz, rx, ry, scale, cx, cy, frontColor, sideColor, edgeColor, 1);
         }
     }
 
-    private void addPrismFromPoly(List<Quad3D> out, double[][] poly, double hz,
+    private void addPrismFromPoly(List<Prism3D> out, double[][] poly, double hz,
                                   double rx, double ry, float scale, float cx, float cy,
-                                  int frontColor, int sideColor, int edgeColor) {
+                                  int frontColor, int sideColor, int edgeColor, int priorityBias) {
         int n = poly.length;
         if (n < 3) return;
+        Prism3D prism = new Prism3D();
+        prism.priorityBias = priorityBias;
+
         double[][] fPts = new double[n][3];
         double[][] bPts = new double[n][3];
+        double sumZ = 0.0;
         for (int i = 0; i < n; i++) {
             fPts[i] = project3DWithZ(poly[i][0], poly[i][1], hz, rx, ry, scale, cx, cy);
             bPts[i] = project3DWithZ(poly[i][0], poly[i][1], -hz, rx, ry, scale, cx, cy);
+            sumZ += fPts[i][2] + bPts[i][2];
         }
+        prism.centerZ = sumZ / (n * 2.0);
 
         if (n == 4) {
-            out.add(makeQuad(fPts[0], fPts[1], fPts[2], fPts[3], frontColor, edgeColor));
-            out.add(makeQuad(bPts[0], bPts[1], bPts[2], bPts[3], sideColor, edgeColor));
+            prism.quads.add(makeQuad(fPts[0], fPts[1], fPts[2], fPts[3], frontColor, edgeColor));
+            prism.quads.add(makeQuad(bPts[0], bPts[1], bPts[2], bPts[3], sideColor, edgeColor));
         } else {
             for (int i = 1; i + 1 < n; i++) {
-                out.add(makeQuad(fPts[0], fPts[i], fPts[i + 1], fPts[i + 1], frontColor, frontColor));
-                out.add(makeQuad(bPts[0], bPts[i], bPts[i + 1], bPts[i + 1], sideColor, sideColor));
+                prism.quads.add(makeQuad(fPts[0], fPts[i], fPts[i + 1], fPts[i + 1], frontColor, frontColor));
+                prism.quads.add(makeQuad(bPts[0], bPts[i], bPts[i + 1], bPts[i + 1], sideColor, sideColor));
             }
         }
         for (int i = 0; i < n; i++) {
             int next = (i + 1) % n;
-            out.add(makeQuad(fPts[i], fPts[next], bPts[next], bPts[i], sideColor, edgeColor));
+            prism.quads.add(makeQuad(fPts[i], fPts[next], bPts[next], bPts[i], sideColor, edgeColor));
         }
+        out.add(prism);
     }
 
-    private void addExtendedBarQuads(List<Quad3D> out,
+    private void addExtendedBarPrism(List<Prism3D> out,
                                      double x1, double y1, double x2, double y2,
                                      double faceCm, double depthCm, double extCm,
                                      double rx, double ry, float scale, float cx, float cy,
-                                     int frontColor, int sideColor, int edgeColor) {
+                                     int frontColor, int sideColor, int edgeColor, int priorityBias) {
         double dx = x2 - x1;
         double dy = y2 - y1;
         double len = Math.hypot(dx, dy);
-        if (len < 0.1) return;
+        if (len < 0.2) return;
 
         double ux = dx / len;
         double uy = dy / len;
@@ -456,10 +439,12 @@ public class Workshop3DView extends View {
         double ny = ux * (faceCm / 2.0);
         double hz = depthCm / 2.0;
 
-        double ax1 = x1 - ux * extCm;
-        double ay1 = y1 - uy * extCm;
-        double ax2 = x2 + ux * extCm;
-        double ay2 = y2 + uy * extCm;
+        double maxTrim = len * 0.25;
+        double effExt = Math.max(-maxTrim, extCm);
+        double ax1 = x1 - ux * effExt;
+        double ay1 = y1 - uy * effExt;
+        double ax2 = x2 + ux * effExt;
+        double ay2 = y2 + uy * effExt;
 
         double[][] poly = new double[][]{
                 {ax1 + nx, ay1 + ny},
@@ -468,7 +453,7 @@ public class Workshop3DView extends View {
                 {ax1 - nx, ay1 - ny}
         };
 
-        addPrismFromPoly(out, poly, hz, rx, ry, scale, cx, cy, frontColor, sideColor, edgeColor);
+        addPrismFromPoly(out, poly, hz, rx, ry, scale, cx, cy, frontColor, sideColor, edgeColor, priorityBias);
     }
 
     private Quad3D makeQuad(double[] a, double[] b, double[] c, double[] d, int fill, int edge) {
