@@ -9,13 +9,16 @@ public class GeometryEngine {
 
     private static final double INCH_TO_CM = 2.54;
 
-    private static class WallSegment {
+    private static class WallMember {
         final double x1, y1, x2, y2;
         final double ux, uy;
         final double nx, ny;
         final double halfThickness;
+        final String label;
+        final boolean outerBorder;
 
-        WallSegment(double x1, double y1, double x2, double y2, double halfThickness) {
+        WallMember(double x1, double y1, double x2, double y2, double halfThickness,
+                   String label, boolean outerBorder) {
             this.x1 = x1;
             this.y1 = y1;
             this.x2 = x2;
@@ -32,26 +35,44 @@ public class GeometryEngine {
             }
             this.nx = -this.uy;
             this.ny = this.ux;
-            this.halfThickness = Math.max(0.0, halfThickness);
+            this.halfThickness = Math.max(0.1, halfThickness);
+            this.label = label;
+            this.outerBorder = outerBorder;
         }
     }
 
-    private static class EndHit {
+    private static class CapIntersection {
+        final double hitX;
+        final double hitY;
+        final double wallUx;
+        final double wallUy;
+        final double wallNx;
+        final double wallNy;
+        final double pipeAngleDeg;
+        final double sawAngleDeg;
+        final String limitingLabel;
+        final double[] leftPt;
+        final double[] rightPt;
+        final double[] centerPt;
         final double tCenter;
-        final double wx, wy;
-        final double wux, wuy;
-        final double wnx, wny;
-        final double angleDeg;
 
-        EndHit(double tCenter, double wx, double wy, double wux, double wuy, double wnx, double wny, double angleDeg) {
+        CapIntersection(double hitX, double hitY, double wallUx, double wallUy,
+                        double wallNx, double wallNy, double pipeAngleDeg, double sawAngleDeg,
+                        String limitingLabel, double[] leftPt, double[] rightPt, double[] centerPt,
+                        double tCenter) {
+            this.hitX = hitX;
+            this.hitY = hitY;
+            this.wallUx = wallUx;
+            this.wallUy = wallUy;
+            this.wallNx = wallNx;
+            this.wallNy = wallNy;
+            this.pipeAngleDeg = pipeAngleDeg;
+            this.sawAngleDeg = sawAngleDeg;
+            this.limitingLabel = limitingLabel;
+            this.leftPt = leftPt;
+            this.rightPt = rightPt;
+            this.centerPt = centerPt;
             this.tCenter = tCenter;
-            this.wx = wx;
-            this.wy = wy;
-            this.wux = wux;
-            this.wuy = wuy;
-            this.wnx = wnx;
-            this.wny = wny;
-            this.angleDeg = angleDeg;
         }
     }
 
@@ -147,7 +168,7 @@ public class GeometryEngine {
         int activeIdx = (m.activeStrokeIndex >= 0 && m.activeStrokeIndex < m.customStrokes.size())
                 ? m.activeStrokeIndex : m.customStrokes.size() - 1;
 
-        List<ProjectModel.CutPiece> frozenWalls = new ArrayList<>(m.innerSegments);
+        List<ProjectModel.CutPiece> frozenPieces = new ArrayList<>(m.innerSegments);
         int totalPiecesAdded = 0;
         int activeMaxCopies = 40;
 
@@ -160,6 +181,9 @@ public class GeometryEngine {
 
         double fallbackGap = 0.0;
         int fallbackSamples = 0;
+
+        double frameHalf = Math.max(0.25, m.frameFaceCm * 0.5);
+        double innerHalf = Math.max(0.25, m.infillFaceCm * 0.5);
 
         for (int idx = 0; idx < m.customStrokes.size(); idx++) {
             ProjectModel.CustomStroke stroke = m.customStrokes.get(idx);
@@ -191,136 +215,156 @@ public class GeometryEngine {
             double nx = -uy;
             double ny = ux;
 
-            List<WallSegment> allWalls = new ArrayList<>();
-            double frameHalf = Math.max(0.2, m.frameFaceCm * 0.5);
-            double innerWallHalf = Math.max(0.2, m.infillFaceCm * 0.5);
-            allWalls.add(new WallSegment(-hw, -hh, hw, -hh, frameHalf));
-            allWalls.add(new WallSegment(hw, -hh, hw, hh, frameHalf));
-            allWalls.add(new WallSegment(hw, hh, -hw, hh, frameHalf));
-            allWalls.add(new WallSegment(-hw, hh, -hw, -hh, frameHalf));
-            for (ProjectModel.CutPiece w : frozenWalls) {
-                allWalls.add(new WallSegment(w.x1, w.y1, w.x2, w.y2, innerWallHalf));
+            List<WallMember> compartmentWalls = new ArrayList<>();
+            compartmentWalls.add(new WallMember(-hw, -hh, hw, -hh, frameHalf, "Marco Inferior", true));
+            compartmentWalls.add(new WallMember(hw, -hh, hw, hh, frameHalf, "Marco Derecho", true));
+            compartmentWalls.add(new WallMember(hw, hh, -hw, hh, frameHalf, "Marco Superior", true));
+            compartmentWalls.add(new WallMember(-hw, hh, -hw, -hh, frameHalf, "Marco Izquierdo", true));
+            for (ProjectModel.CutPiece fp : frozenPieces) {
+                compartmentWalls.add(new WallMember(fp.x1, fp.y1, fp.x2, fp.y2, innerHalf,
+                        fp.profileName + " previo", false));
             }
 
-            List<double[]> compPoly = buildCompartmentPolygon(sMidX, sMidY, hw, hh, allWalls, innerWallHalf);
+            List<double[]> compPoly = buildExactCompartmentPolygon(
+                    sMidX, sMidY, hw, hh, compartmentWalls, innerHalf
+            );
             if (compPoly.size() < 3) continue;
 
-            double[] anchorSeed = ensurePointInsidePolygon(sMidX, sMidY, compPoly, allWalls, innerWallHalf);
-            double seedX = anchorSeed[0];
-            double seedY = anchorSeed[1];
+            double[] seedPt = projectSeedInsidePolygon(sMidX, sMidY, compPoly, compartmentWalls, innerHalf * 0.5);
+            double seedX = seedPt[0];
+            double seedY = seedPt[1];
 
-            double rawMinProj = Double.POSITIVE_INFINITY;
-            double rawMaxProj = Double.NEGATIVE_INFINITY;
+            double minProj = Double.POSITIVE_INFINITY;
+            double maxProj = Double.NEGATIVE_INFINITY;
             for (double[] v : compPoly) {
-                double proj = nx * v[0] + ny * v[1];
-                if (proj < rawMinProj) rawMinProj = proj;
-                if (proj > rawMaxProj) rawMaxProj = proj;
+                double p = nx * v[0] + ny * v[1];
+                if (p < minProj) minProj = p;
+                if (p > maxProj) maxProj = p;
             }
 
-            double minSpanProj = rawMinProj + effHalfBar * 0.35;
-            double maxSpanProj = rawMaxProj - effHalfBar * 0.35;
-            if (maxSpanProj <= minSpanProj) {
-                double midP = 0.5 * (rawMinProj + rawMaxProj);
-                minSpanProj = midP - halfBar;
-                maxSpanProj = midP + halfBar;
+            double inset = Math.min(effHalfBar * 0.35, Math.max(0.0, (maxProj - minProj) * 0.08));
+            double usableMin = minProj + inset;
+            double usableMax = maxProj - inset;
+            if (usableMax <= usableMin + barW) {
+                double midP = 0.5 * (minProj + maxProj);
+                usableMin = midP - halfBar - minGap * 0.5;
+                usableMax = midP + halfBar + minGap * 0.5;
             }
 
-            double clearSpan = Math.max(barW + minGap, maxSpanProj - minSpanProj);
-            int maxByClear = Math.max(1, (int) Math.floor((clearSpan - minGap) / (barW + minGap)));
-            maxByClear = Math.min(40, maxByClear);
+            double spanWidth = Math.max(barW + minGap, usableMax - usableMin);
+            int maxBySpan = Math.max(1, (int) Math.floor((spanWidth - minGap) / (barW + minGap)));
+            maxBySpan = Math.min(40, maxBySpan);
 
             if (idx == activeIdx) {
-                activeMaxCopies = maxByClear;
+                activeMaxCopies = maxBySpan;
                 activeRequestedCount = Math.max(1, stroke.copies);
             }
 
-            int requestedCopies = Math.max(1, stroke.copies);
-            int allowedCopies = Math.max(1, Math.min(Math.min(40, requestedCopies), maxByClear));
+            int requested = Math.max(1, stroke.copies);
+            int targetCount = Math.max(1, Math.min(Math.min(40, requested), maxBySpan));
 
-            double uniformGap = (allowedCopies == 1)
-                    ? Math.max(0.0, clearSpan - barW)
-                    : Math.max(0.0, (clearSpan - allowedCopies * barW) / (allowedCopies + 1.0));
+            double uniformGap = (targetCount == 1)
+                    ? Math.max(0.0, spanWidth - barW)
+                    : Math.max(0.0, (spanWidth - targetCount * barW) / (targetCount + 1.0));
             double pitch = uniformGap + barW;
+            double seedProj = nx * seedX + ny * seedY;
 
+            List<ProjectModel.CutPiece> placedInGroup = new ArrayList<>();
             String modeLabel = isStraight ? "Recta" : "Diagonal";
-            List<ProjectModel.CutPiece> strokeGenerated = new ArrayList<>();
-            int placedInStroke = 0;
 
-            double seedPerp = nx * seedX + ny * seedY;
-
-            for (int c = 1; c <= allowedCopies; c++) {
+            for (int c = 1; c <= targetCount; c++) {
                 if (stroke.skippedIndices.contains(c)) continue;
 
-                double targetProj = (allowedCopies == 1)
-                        ? clamp(seedPerp, minSpanProj + halfBar, maxSpanProj - halfBar)
-                        : (minSpanProj + uniformGap + halfBar + (c - 1) * pitch);
+                double lineProj = (targetCount == 1)
+                        ? clamp(seedProj, usableMin + halfBar, usableMax - halfBar)
+                        : (usableMin + uniformGap + halfBar + (c - 1) * pitch);
 
-                if (targetProj - halfBar < rawMinProj - 1e-3 || targetProj + halfBar > rawMaxProj + 1e-3) {
+                if (lineProj - halfBar < minProj - 1e-2 || lineProj + halfBar > maxProj + 1e-2) {
                     continue;
                 }
 
-                double deltaPerp = targetProj - seedPerp;
-                double lineOx = seedX + nx * deltaPerp;
-                double lineOy = seedY + ny * deltaPerp;
+                double ox = seedX + nx * (lineProj - seedProj);
+                double oy = seedY + ny * (lineProj - seedProj);
 
-                double[] spanT = computeLineSpanInCompartment(lineOx, lineOy, ux, uy, compPoly, allWalls);
-                if (spanT == null || spanT[1] - spanT[0] < Math.max(barW * 0.5, 1.0)) {
+                double[] spanT = intersectLineWithPolygon(ox, oy, ux, uy, compPoly);
+                if (spanT == null || (spanT[1] - spanT[0]) < Math.max(barW * 0.5, 1.0)) {
                     continue;
                 }
 
                 double tStart = spanT[0];
                 double tEnd = spanT[1];
 
-                double sxCenter = lineOx + ux * tStart;
-                double syCenter = lineOy + uy * tStart;
-                double exCenter = lineOx + ux * tEnd;
-                double eyCenter = lineOy + uy * tEnd;
-
-                EndHit hitA = findLimitingWallAtEnd(sxCenter, syCenter, ux, uy, nx, ny, halfBar, true, compPoly, allWalls);
-                EndHit hitB = findLimitingWallAtEnd(exCenter, eyCenter, ux, uy, nx, ny, halfBar, false, compPoly, allWalls);
-
-                double[][] contour = buildCutContour2D(
-                        lineOx, lineOy, ux, uy, nx, ny, halfBar,
-                        tStart, tEnd, hitA, hitB
+                CapIntersection capA = computeEndCapGeometry(
+                        ox, oy, ux, uy, nx, ny, halfBar, tStart, true, compPoly, compartmentWalls
+                );
+                CapIntersection capB = computeEndCapGeometry(
+                        ox, oy, ux, uy, nx, ny, halfBar, tEnd, false, compPoly, compartmentWalls
                 );
 
-                double angA = (hitA != null) ? hitA.angleDeg : 90.0;
-                double angB = (hitB != null) ? hitB.angleDeg : 90.0;
+                double[][] contour = new double[][]{
+                        capA.leftPt,
+                        capA.rightPt,
+                        capB.rightPt,
+                        capB.leftPt
+                };
 
-                double centerLen = Math.hypot(exCenter - sxCenter, eyCenter - syCenter);
-                double leftLen = Math.hypot(contour[3][0] - contour[0][0], contour[3][1] - contour[0][1]);
-                double rightLen = Math.hypot(contour[2][0] - contour[1][0], contour[2][1] - contour[1][1]);
-                double realCutLen = Math.max(centerLen, Math.max(leftLen, rightLen));
+                if (!isContourInsideCompartment(contour, compPoly)) {
+                    double tMid = 0.5 * (tStart + tEnd);
+                    tStart = tMid - (tMid - tStart) * 0.92;
+                    tEnd = tMid + (tEnd - tMid) * 0.92;
+                    capA = computeEndCapGeometry(
+                            ox, oy, ux, uy, nx, ny, halfBar, tStart, true, compPoly, compartmentWalls
+                    );
+                    capB = computeEndCapGeometry(
+                            ox, oy, ux, uy, nx, ny, halfBar, tEnd, false, compPoly, compartmentWalls
+                    );
+                    contour = new double[][]{
+                            capA.leftPt,
+                            capA.rightPt,
+                            capB.rightPt,
+                            capB.leftPt
+                    };
+                }
+
+                double pAx = 0.5 * (capA.leftPt[0] + capA.rightPt[0]);
+                double pAy = 0.5 * (capA.leftPt[1] + capA.rightPt[1]);
+                double pBx = 0.5 * (capB.leftPt[0] + capB.rightPt[0]);
+                double pBy = 0.5 * (capB.leftPt[1] + capB.rightPt[1]);
+
+                double centerLen = Math.hypot(pBx - pAx, pBy - pAy);
+                double edgeLeftLen = Math.hypot(contour[3][0] - contour[0][0], contour[3][1] - contour[0][1]);
+                double edgeRightLen = Math.hypot(contour[2][0] - contour[1][0], contour[2][1] - contour[1][1]);
+                double realCutLen = Math.max(centerLen, Math.max(edgeLeftLen, edgeRightLen));
                 if (realCutLen < Math.max(barW * 0.5, 1.0)) continue;
 
-                String pieceDesc = String.format(Locale.US,
-                        "Ext. A: %.1f deg tubo (%.1f deg tronz.) | Ext. B: %.1f deg tubo (%.1f deg tronz.) [%s #%d]",
-                        angA, Math.abs(90.0 - angA),
-                        angB, Math.abs(90.0 - angB),
+                String cutDesc = String.format(Locale.US,
+                        "Ext. A: %.1f° tubo (%.1f° tronz., %s) | Ext. B: %.1f° tubo (%.1f° tronz., %s) [%s #%d]",
+                        capA.pipeAngleDeg, capA.sawAngleDeg, capA.limitingLabel,
+                        capB.pipeAngleDeg, capB.sawAngleDeg, capB.limitingLabel,
                         modeLabel, idx + 1);
 
-                ProjectModel.CutPiece piece = addPiece(m, idx, c, realCutLen, pieceDesc,
-                        sxCenter, syCenter, exCenter, eyCenter, contour);
-                piece.cutAngleADeg = angA;
-                piece.cutAngleBDeg = angB;
-                strokeGenerated.add(piece);
+                ProjectModel.CutPiece piece = addCustomPiece(
+                        m, idx, c, realCutLen, cutDesc,
+                        pAx, pAy, pBx, pBy, ux, uy,
+                        barW, m.infillDepthCm, capA, capB, contour
+                );
+                placedInGroup.add(piece);
                 totalPiecesAdded++;
-                placedInStroke++;
             }
 
-            if (placedInStroke > 0) {
+            if (!placedInGroup.isEmpty()) {
                 fallbackGap += uniformGap;
                 fallbackSamples++;
                 if (idx == activeIdx) {
                     activeGroupGap = uniformGap;
                     hasActiveGroupGap = true;
-                    activePlacedCount = placedInStroke;
-                    ProjectModel.CutPiece samplePc = strokeGenerated.get(strokeGenerated.size() / 2);
-                    activeAngA = samplePc.cutAngleADeg;
-                    activeAngB = samplePc.cutAngleBDeg;
+                    activePlacedCount = placedInGroup.size();
+                    ProjectModel.CutPiece midPiece = placedInGroup.get(placedInGroup.size() / 2);
+                    activeAngA = midPiece.cutAngleADeg;
+                    activeAngB = midPiece.cutAngleBDeg;
                 }
             }
-            frozenWalls.addAll(strokeGenerated);
+            frozenPieces.addAll(placedInGroup);
         }
 
         m.maxAllowedCopiesForActiveStroke = activeMaxCopies;
@@ -329,49 +373,45 @@ public class GeometryEngine {
             m.clearSpacingCm = reportedGap;
             ProjectModel.CustomStroke act = m.customStrokes.get(activeIdx);
             int shownCount = hasActiveGroupGap ? activePlacedCount : act.copies;
-            String limitNote = (activeRequestedCount > activeMaxCopies)
-                    ? String.format(Locale.US, " | Límite físico: %d pz", activeMaxCopies)
+            String limitSuffix = (activeRequestedCount > activeMaxCopies)
+                    ? String.format(Locale.US, " | Límite real: %d pz", activeMaxCopies)
                     : "";
             m.spacingAdvisory = String.format(Locale.US,
                     "Grupo #%d (%+.0f°): %d pz | Luz libre: %s | Tubo A:%.1f° B:%.1f° (Tronz. A:%.1f° B:%.1f°)%s",
                     activeIdx + 1, act.angleOffsetDeg, shownCount,
                     LocalizationHelper.formatShortLength(Math.max(0.0, reportedGap), m.unitSystem),
                     activeAngA, activeAngB,
-                    Math.abs(90.0 - activeAngA), Math.abs(90.0 - activeAngB), limitNote);
+                    Math.abs(90.0 - activeAngA), Math.abs(90.0 - activeAngB), limitSuffix);
         }
     }
 
-    private static List<double[]> buildCompartmentPolygon(double seedX, double seedY,
-                                                          double hw, double hh,
-                                                          List<WallSegment> walls,
-                                                          double wallPad) {
+    private static List<double[]> buildExactCompartmentPolygon(double seedX, double seedY,
+                                                             double hw, double hh,
+                                                             List<WallMember> walls,
+                                                             double wallClearance) {
         List<double[]> poly = new ArrayList<>();
         poly.add(new double[]{-hw, -hh});
         poly.add(new double[]{hw, -hh});
         poly.add(new double[]{hw, hh});
         poly.add(new double[]{-hw, hh});
 
-        double pad = Math.max(0.25, wallPad);
-        for (WallSegment w : walls) {
-            boolean isOuterBorder =
-                    (Math.abs(w.y1 + hh) < 1e-4 && Math.abs(w.y2 + hh) < 1e-4) ||
-                    (Math.abs(w.y1 - hh) < 1e-4 && Math.abs(w.y2 - hh) < 1e-4) ||
-                    (Math.abs(w.x1 + hw) < 1e-4 && Math.abs(w.x2 + hw) < 1e-4) ||
-                    (Math.abs(w.x1 - hw) < 1e-4 && Math.abs(w.x2 - hw) < 1e-4);
-            if (isOuterBorder) continue;
+        double pad = Math.max(0.2, wallClearance);
+        for (WallMember w : walls) {
+            if (w.outerBorder) continue;
 
-            double projSeg = ((seedX - w.x1) * w.ux + (seedY - w.y1) * w.uy);
             double segLen = Math.hypot(w.x2 - w.x1, w.y2 - w.y1);
-            double clampedT = clamp(projSeg, 0.0, segLen);
-            double cx = w.x1 + w.ux * clampedT;
-            double cy = w.y1 + w.uy * clampedT;
-            double distToSeg = Math.hypot(seedX - cx, seedY - cy);
+            if (segLen < 1e-4) continue;
+            double proj = ((seedX - w.x1) * w.ux + (seedY - w.y1) * w.uy);
+            double tClamped = clamp(proj, 0.0, segLen);
+            double cx = w.x1 + w.ux * tClamped;
+            double cy = w.y1 + w.uy * tClamped;
+            double dist = Math.hypot(seedX - cx, seedY - cy);
 
-            if (distToSeg > pad * 0.4 && segmentCrossesPolygon(w, poly)) {
-                double sideSign = ((seedX - w.x1) * w.nx + (seedY - w.y1) * w.ny);
-                if (Math.abs(sideSign) > 1e-5) {
-                    double hnx = (sideSign >= 0) ? w.nx : -w.nx;
-                    double hny = (sideSign >= 0) ? w.ny : -w.ny;
+            if (dist > pad * 0.35 && wallCrossesPolygon(w, poly)) {
+                double sideVal = (seedX - w.x1) * w.nx + (seedY - w.y1) * w.ny;
+                if (Math.abs(sideVal) > 1e-5) {
+                    double hnx = (sideVal >= 0) ? w.nx : -w.nx;
+                    double hny = (sideVal >= 0) ? w.ny : -w.ny;
                     double shift = Math.max(pad, w.halfThickness);
                     double px = w.x1 + hnx * shift;
                     double py = w.y1 + hny * shift;
@@ -385,7 +425,7 @@ public class GeometryEngine {
         return poly;
     }
 
-    private static boolean segmentCrossesPolygon(WallSegment w, List<double[]> poly) {
+    private static boolean wallCrossesPolygon(WallMember w, List<double[]> poly) {
         double minD = Double.POSITIVE_INFINITY;
         double maxD = Double.NEGATIVE_INFINITY;
         for (double[] v : poly) {
@@ -433,11 +473,21 @@ public class GeometryEngine {
         return inside;
     }
 
-    private static double[] ensurePointInsidePolygon(double sx, double sy,
-                                                   List<double[]> poly,
-                                                   List<WallSegment> walls,
-                                                   double pad) {
-        if (pointInPolygon(sx, sy, poly) && !hitsWallSegments(sx, sy, walls, pad * 0.5)) {
+    private static boolean isContourInsideCompartment(double[][] contour, List<double[]> poly) {
+        if (contour == null || contour.length < 4) return false;
+        for (double[] pt : contour) {
+            if (!pointInPolygon(pt[0], pt[1], poly)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static double[] projectSeedInsidePolygon(double sx, double sy,
+                                                     List<double[]> poly,
+                                                     List<WallMember> walls,
+                                                     double pad) {
+        if (pointInPolygon(sx, sy, poly) && !hitsWallMembers(sx, sy, walls, pad)) {
             return new double[]{sx, sy};
         }
         double cx = 0.0, cy = 0.0;
@@ -447,23 +497,38 @@ public class GeometryEngine {
         }
         cx /= poly.size();
         cy /= poly.size();
-        for (int step = 1; step <= 20; step++) {
-            double alpha = step / 20.0;
+        for (int step = 1; step <= 25; step++) {
+            double alpha = step / 25.0;
             double tx = sx + (cx - sx) * alpha;
             double ty = sy + (cy - sy) * alpha;
-            if (pointInPolygon(tx, ty, poly) && !hitsWallSegments(tx, ty, walls, pad * 0.4)) {
+            if (pointInPolygon(tx, ty, poly) && !hitsWallMembers(tx, ty, walls, pad * 0.8)) {
                 return new double[]{tx, ty};
             }
         }
         return new double[]{cx, cy};
     }
 
-    private static double[] computeLineSpanInCompartment(double ox, double oy,
-                                                         double ux, double uy,
-                                                         List<double[]> poly,
-                                                         List<WallSegment> walls) {
-        double tMin = Double.NEGATIVE_INFINITY;
-        double tMax = Double.POSITIVE_INFINITY;
+    private static boolean hitsWallMembers(double px, double py, List<WallMember> walls, double pad) {
+        for (WallMember w : walls) {
+            if (w.outerBorder) continue;
+            double dx = w.x2 - w.x1, dy = w.y2 - w.y1;
+            double lenSq = dx * dx + dy * dy;
+            if (lenSq < 1e-6) continue;
+            double t = clamp(((px - w.x1) * dx + (py - w.y1) * dy) / lenSq, 0.0, 1.0);
+            double cx = w.x1 + t * dx;
+            double cy = w.y1 + t * dy;
+            if (Math.hypot(px - cx, py - cy) < pad + w.halfThickness * 0.4) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static double[] intersectLineWithPolygon(double ox, double oy,
+                                                     double ux, double uy,
+                                                     List<double[]> poly) {
+        double tEnter = Double.NEGATIVE_INFINITY;
+        double tExit = Double.POSITIVE_INFINITY;
         int n = poly.size();
         for (int i = 0; i < n; i++) {
             double[] a = poly.get(i);
@@ -474,51 +539,59 @@ public class GeometryEngine {
             double qpx = a[0] - ox;
             double qpy = a[1] - oy;
             if (Math.abs(denom) < 1e-9) {
-                double dist = qpx * (-edy) + qpy * edx;
-                if (dist < -1e-5) return null;
+                double inward = qpx * (-edy) + qpy * edx;
+                if (inward < -1e-5) return null;
             } else {
                 double t = (qpx * edy - qpy * edx) / denom;
                 if (denom > 0) {
-                    if (t > tMin) tMin = t;
+                    if (t > tEnter) tEnter = t;
                 } else {
-                    if (t < tMax) tMax = t;
+                    if (t < tExit) tExit = t;
                 }
             }
         }
-        if (Double.isInfinite(tMin) || Double.isInfinite(tMax) || tMax <= tMin + 1e-5) {
+        if (Double.isInfinite(tEnter) || Double.isInfinite(tExit) || tExit <= tEnter + 1e-5) {
             return null;
         }
-
-        for (WallSegment w : walls) {
-            double denom = ux * (w.y2 - w.y1) - uy * (w.x2 - w.x1);
-            if (Math.abs(denom) < 1e-9) continue;
-            double qpx = w.x1 - ox;
-            double qpy = w.y1 - oy;
-            double tLine = (qpx * (w.y2 - w.y1) - qpy * (w.x2 - w.x1)) / denom;
-            double uSeg = (qpx * uy - qpy * ux) / denom;
-            if (uSeg >= -0.02 && uSeg <= 1.02 && tLine > tMin + 1e-4 && tLine < tMax - 1e-4) {
-                double tMid = 0.5 * (tMin + tMax);
-                if (tLine > tMid) {
-                    tMax = Math.min(tMax, tLine);
-                } else {
-                    tMin = Math.max(tMin, tLine);
-                }
-            }
-        }
-        return (tMax > tMin + 1e-5) ? new double[]{tMin, tMax} : null;
+        return new double[]{tEnter, tExit};
     }
 
-    private static EndHit findLimitingWallAtEnd(double px, double py,
-                                               double ux, double uy,
-                                               double nx, double ny,
-                                               double halfBar,
-                                               boolean isStart,
-                                               List<double[]> compPoly,
-                                               List<WallSegment> walls) {
+    private static CapIntersection computeEndCapGeometry(double ox, double oy,
+                                                       double ux, double uy,
+                                                       double nx, double ny,
+                                                       double halfBar,
+                                                       double tNominal,
+                                                       boolean isStart,
+                                                       List<double[]> compPoly,
+                                                       List<WallMember> walls) {
+        double dirSign = isStart ? -1.0 : 1.0;
+        double rayUx = ux * dirSign;
+        double rayUy = uy * dirSign;
+
+        double bestWallUx = -nx, bestWallUy = -ny;
+        double bestWallNx = ux, bestWallNy = uy;
+        String bestLabel = "Límite";
+
+        double cx = ox + ux * tNominal;
+        double cy = oy + uy * tNominal;
+
         double bestDist = Double.POSITIVE_INFINITY;
-        double bestWx = px, bestWy = py;
-        double bestWux = -nx, bestWuy = -ny;
-        double bestWnx = ux, bestWny = uy;
+        for (WallMember w : walls) {
+            double segLen = Math.hypot(w.x2 - w.x1, w.y2 - w.y1);
+            if (segLen < 1e-6) continue;
+            double proj = clamp(((cx - w.x1) * w.ux + (cy - w.y1) * w.uy), 0.0, segLen);
+            double px = w.x1 + w.ux * proj;
+            double py = w.y1 + w.uy * proj;
+            double d = Math.hypot(cx - px, cy - py);
+            if (d < bestDist) {
+                bestDist = d;
+                bestWallUx = w.ux;
+                bestWallUy = w.uy;
+                bestWallNx = w.nx;
+                bestWallNy = w.ny;
+                bestLabel = w.label;
+            }
+        }
 
         int n = compPoly.size();
         for (int i = 0; i < n; i++) {
@@ -528,91 +601,63 @@ public class GeometryEngine {
             double edy = b[1] - a[1];
             double elen = Math.hypot(edx, edy);
             if (elen < 1e-6) continue;
-            double eProj = ((px - a[0]) * edx + (py - a[1]) * edy) / (elen * elen);
-            double cx = a[0] + clamp(eProj, 0.0, 1.0) * edx;
-            double cy = a[1] + clamp(eProj, 0.0, 1.0) * edy;
-            double d = Math.hypot(px - cx, py - cy);
+            double eProj = clamp(((cx - a[0]) * edx + (cy - a[1]) * edy) / (elen * elen), 0.0, 1.0);
+            double px = a[0] + eProj * edx;
+            double py = a[1] + eProj * edy;
+            double d = Math.hypot(cx - px, cy - py);
             if (d < bestDist) {
                 bestDist = d;
-                bestWx = a[0];
-                bestWy = a[1];
-                bestWux = edx / elen;
-                bestWuy = edy / elen;
-                bestWnx = -bestWuy;
-                bestWny = bestWux;
+                bestWallUx = edx / elen;
+                bestWallUy = edy / elen;
+                bestWallNx = -bestWallUy;
+                bestWallNy = bestWallUx;
+                bestLabel = "División/Borde";
             }
         }
 
-        for (WallSegment w : walls) {
-            double segLen = Math.hypot(w.x2 - w.x1, w.y2 - w.y1);
-            if (segLen < 1e-6) continue;
-            double sProj = ((px - w.x1) * w.ux + (py - w.y1) * w.uy);
-            double cx = w.x1 + w.ux * clamp(sProj, 0.0, segLen);
-            double cy = w.y1 + w.uy * clamp(sProj, 0.0, segLen);
-            double d = Math.hypot(px - cx, py - cy);
-            if (d < bestDist) {
-                bestDist = d;
-                bestWx = w.x1;
-                bestWy = w.y1;
-                bestWux = w.ux;
-                bestWuy = w.uy;
-                bestWnx = w.nx;
-                bestWny = w.ny;
-            }
-        }
+        double dot = Math.abs(ux * bestWallUx + uy * bestWallUy);
+        double pipeAngleDeg = Math.toDegrees(Math.acos(clamp(dot, 0.0, 1.0)));
+        if (pipeAngleDeg < 2.0) pipeAngleDeg = 90.0;
+        double sawAngleDeg = Math.abs(90.0 - pipeAngleDeg);
 
-        double dot = Math.abs(ux * bestWux + uy * bestWuy);
-        double angleDeg = Math.toDegrees(Math.acos(clamp(dot, 0.0, 1.0)));
-        if (angleDeg < 1.0) angleDeg = 90.0;
-        return new EndHit(0.0, bestWx, bestWy, bestWux, bestWuy, bestWnx, bestWny, angleDeg);
+        double lOx = ox - nx * halfBar;
+        double lOy = oy - ny * halfBar;
+        double rOx = ox + nx * halfBar;
+        double rOy = oy + ny * halfBar;
+
+        double maxRange = Math.max(5.0, halfBar * 4.0);
+        double tCenterHit = intersectRayWithPlane(ox, oy, rayUx, rayUy, cx, cy, bestWallNx, bestWallNy, 0.0, maxRange);
+        double tLeftHit = intersectRayWithPlane(lOx, lOy, rayUx, rayUy, cx, cy, bestWallNx, bestWallNy,
+                isStart ? -tNominal : tNominal, maxRange);
+        double tRightHit = intersectRayWithPlane(rOx, rOy, rayUx, rayUy, cx, cy, bestWallNx, bestWallNy,
+                isStart ? -tNominal : tNominal, maxRange);
+
+        double[] centerPt = new double[]{ox + rayUx * tCenterHit, oy + rayUy * tCenterHit};
+        double[] leftPt = new double[]{lOx + rayUx * tLeftHit, lOy + rayUy * tLeftHit};
+        double[] rightPt = new double[]{rOx + rayUx * tRightHit, rOy + rayUy * tRightHit};
+
+        return new CapIntersection(
+                centerPt[0], centerPt[1],
+                bestWallUx, bestWallUy, bestWallNx, bestWallNy,
+                pipeAngleDeg, sawAngleDeg, bestLabel,
+                leftPt, rightPt, centerPt,
+                tNominal + dirSign * tCenterHit
+        );
     }
 
-    private static double[][] buildCutContour2D(double lineOx, double lineOy,
-                                              double ux, double uy,
-                                              double nx, double ny,
-                                              double halfBar,
-                                              double tStart, double tEnd,
-                                              EndHit hitA, EndHit hitB) {
-        double lOx = lineOx - nx * halfBar;
-        double lOy = lineOy - ny * halfBar;
-        double rOx = lineOx + nx * halfBar;
-        double rOy = lineOy + ny * halfBar;
-
-        double tALeft = intersectRayWithLineParam(lOx, lOy, ux, uy, hitA, tStart);
-        double tARight = intersectRayWithLineParam(rOx, rOy, ux, uy, hitA, tStart);
-        double tBLeft = intersectRayWithLineParam(lOx, lOy, ux, uy, hitB, tEnd);
-        double tBRight = intersectRayWithLineParam(rOx, rOy, ux, uy, hitB, tEnd);
-
-        double maxSpan = Math.max(2.0, Math.abs(tEnd - tStart) + halfBar * 3.0);
-        tALeft = clamp(tALeft, tStart - maxSpan, tEnd + maxSpan);
-        tARight = clamp(tARight, tStart - maxSpan, tEnd + maxSpan);
-        tBLeft = clamp(tBLeft, tStart - maxSpan, tEnd + maxSpan);
-        tBRight = clamp(tBRight, tStart - maxSpan, tEnd + maxSpan);
-
-        return new double[][]{
-                {lOx + ux * tALeft, lOy + uy * tALeft},
-                {rOx + ux * tARight, rOy + uy * tARight},
-                {rOx + ux * tBRight, rOy + uy * tBRight},
-                {lOx + ux * tBLeft, lOy + uy * tBLeft}
-        };
-    }
-
-    private static double intersectRayWithLineParam(double ox, double oy,
-                                                    double ux, double uy,
-                                                    EndHit hit, double fallbackT) {
-        if (hit == null) return fallbackT;
-        double denom = ux * hit.wnx + uy * hit.wny;
-        if (Math.abs(denom) < 1e-6) return fallbackT;
-        double num = (hit.wx - ox) * hit.wnx + (hit.wy - oy) * hit.wny;
+    private static double intersectRayWithPlane(double rox, double roy, double rux, double ruy,
+                                                  double plx, double ply, double pnx, double pny,
+                                                  double baseT, double maxDelta) {
+        double denom = rux * pnx + ruy * pny;
+        if (Math.abs(denom) < 1e-6) return baseT;
+        double num = (plx - rox) * pnx + (ply - roy) * pny;
         double t = num / denom;
-        if (Math.abs(t - fallbackT) > Math.max(15.0, Math.abs(fallbackT) * 0.5 + 10.0)) {
-            return fallbackT;
-        }
-        return t;
+        if (Double.isNaN(t) || Double.isInfinite(t)) return baseT;
+        return clamp(t, baseT - maxDelta, baseT + maxDelta);
     }
 
-    private static double[][] buildBarContourFromEndpoints(double x1, double y1, double x2, double y2,
-                                                           double widthCm, double cutAngleADeg, double cutAngleBDeg) {
+    private static double[][] buildCutContourFromCaps(double x1, double y1, double x2, double y2,
+                                                     double widthCm, double cutAngleADeg, double cutAngleBDeg) {
         double dx = x2 - x1;
         double dy = y2 - y1;
         double len = Math.hypot(dx, dy);
@@ -627,39 +672,116 @@ public class GeometryEngine {
         double nx = -uy;
         double ny = ux;
 
-        double skewA = (cutAngleADeg < 89.5 && cutAngleADeg > 5.0)
+        double skewA = (cutAngleADeg < 89.5 && cutAngleADeg > 3.0)
                 ? (hw / Math.tan(Math.toRadians(cutAngleADeg))) : 0.0;
-        double skewB = (cutAngleBDeg < 89.5 && cutAngleBDeg > 5.0)
+        double skewB = (cutAngleBDeg < 89.5 && cutAngleBDeg > 3.0)
                 ? (hw / Math.tan(Math.toRadians(cutAngleBDeg))) : 0.0;
 
-        double tAL = -skewA;
-        double tAR = +skewA;
-        double tBR = len + skewB;
-        double tBL = len - skewB;
-
         return new double[][]{
-                {x1 + ux * tAL - nx * hw, y1 + uy * tAL - ny * hw},
-                {x1 + ux * tAR + nx * hw, y1 + uy * tAR + ny * hw},
-                {x1 + ux * tBR + nx * hw, y1 + uy * tBR + ny * hw},
-                {x1 + ux * tBL - nx * hw, y1 + uy * tBL - ny * hw}
+                {x1 - ux * skewA - nx * hw, y1 - uy * skewA - ny * hw},
+                {x1 + ux * skewA + nx * hw, y1 + uy * skewA + ny * hw},
+                {x2 + ux * skewB + nx * hw, y2 + uy * skewB + ny * hw},
+                {x2 - ux * skewB - nx * hw, y2 - uy * skewB - ny * hw}
         };
     }
 
-    private static boolean hitsWallSegments(double px, double py, List<WallSegment> walls, double pad) {
-        if (walls == null || walls.isEmpty()) return false;
-        double effPad = Math.max(0.15, pad);
-        for (WallSegment w : walls) {
-            double dx = w.x2 - w.x1, dy = w.y2 - w.y1;
-            double lenSq = dx * dx + dy * dy;
-            if (lenSq < 1e-6) continue;
-            double t = clamp(((px - w.x1) * dx + (py - w.y1) * dy) / lenSq, 0.0, 1.0);
-            double cx = w.x1 + t * dx;
-            double cy = w.y1 + t * dy;
-            if (Math.hypot(px - cx, py - cy) < effPad + w.halfThickness * 0.5) {
-                return true;
-            }
-        }
-        return false;
+    private static ProjectModel.CutPiece addCustomPiece(ProjectModel m, int strokeIdx, int memberIdx,
+                                                        double len, String desc,
+                                                        double x1, double y1, double x2, double y2,
+                                                        double ux, double uy,
+                                                        double widthCm, double depthCm,
+                                                        CapIntersection capA, CapIntersection capB,
+                                                        double[][] contour) {
+        ProjectModel.CutPiece piece = new ProjectModel.CutPiece(
+                "Interior", m.infillProfileName, 1, len, desc, x1, y1, x2, y2
+        );
+        piece.widthCm = widthCm;
+        piece.depthCm = depthCm;
+        piece.dirUx = ux;
+        piece.dirUy = uy;
+        piece.sourceStrokeIndex = strokeIdx;
+        piece.generatedMemberIndex = memberIdx;
+        piece.cutAngleADeg = capA.pipeAngleDeg;
+        piece.cutAngleBDeg = capB.pipeAngleDeg;
+        piece.endA = toModelEndCap(capA);
+        piece.endB = toModelEndCap(capB);
+        piece.contour2D = contour;
+        m.innerSegments.add(piece);
+
+        ProjectModel.CutPiece listPiece = new ProjectModel.CutPiece(
+                "Interior", m.infillProfileName, 1, len, desc, x1, y1, x2, y2
+        );
+        listPiece.widthCm = widthCm;
+        listPiece.depthCm = depthCm;
+        listPiece.dirUx = ux;
+        listPiece.dirUy = uy;
+        listPiece.sourceStrokeIndex = strokeIdx;
+        listPiece.generatedMemberIndex = memberIdx;
+        listPiece.cutAngleADeg = capA.pipeAngleDeg;
+        listPiece.cutAngleBDeg = capB.pipeAngleDeg;
+        listPiece.endA = toModelEndCap(capA);
+        listPiece.endB = toModelEndCap(capB);
+        listPiece.contour2D = contour;
+        m.cutList.add(listPiece);
+        return piece;
+    }
+
+    private static ProjectModel.EndCapGeometry toModelEndCap(CapIntersection c) {
+        ProjectModel.EndCapGeometry e = new ProjectModel.EndCapGeometry();
+        e.hitX = c.hitX;
+        e.hitY = c.hitY;
+        e.wallUx = c.wallUx;
+        e.wallUy = c.wallUy;
+        e.wallNx = c.wallNx;
+        e.wallNy = c.wallNy;
+        e.pipeAngleDeg = c.pipeAngleDeg;
+        e.sawAngleDeg = c.sawAngleDeg;
+        e.limitingProfile = c.limitingLabel;
+        return e;
+    }
+
+    private static void addInnerPieceWithGeometry(ProjectModel m, String profileName, int qty, double len,
+                                                  String desc, double x1, double y1, double x2, double y2,
+                                                  double faceCm, double depthCm, double angA, double angB,
+                                                  String capLabel) {
+        double dx = x2 - x1;
+        double dy = y2 - y1;
+        double dLen = Math.hypot(dx, dy);
+        double ux = (dLen > 1e-6) ? (dx / dLen) : 1.0;
+        double uy = (dLen > 1e-6) ? (dy / dLen) : 0.0;
+        double[][] c2d = buildCutContourFromCaps(x1, y1, x2, y2, faceCm, angA, angB);
+
+        ProjectModel.CutPiece seg = new ProjectModel.CutPiece("Interior", profileName, 1, len, desc, x1, y1, x2, y2);
+        seg.widthCm = faceCm;
+        seg.depthCm = depthCm;
+        seg.dirUx = ux;
+        seg.dirUy = uy;
+        seg.cutAngleADeg = angA;
+        seg.cutAngleBDeg = angB;
+        seg.endA.pipeAngleDeg = angA;
+        seg.endA.sawAngleDeg = Math.abs(90.0 - angA);
+        seg.endA.limitingProfile = capLabel;
+        seg.endB.pipeAngleDeg = angB;
+        seg.endB.sawAngleDeg = Math.abs(90.0 - angB);
+        seg.endB.limitingProfile = capLabel;
+        seg.contour2D = c2d;
+        m.innerSegments.add(seg);
+
+        ProjectModel.CutPiece item = new ProjectModel.CutPiece("Interior", profileName, qty, len, desc, x1, y1, x2, y2);
+        item.widthCm = faceCm;
+        item.depthCm = depthCm;
+        item.dirUx = ux;
+        item.dirUy = uy;
+        item.cutAngleADeg = angA;
+        item.cutAngleBDeg = angB;
+        item.endA.pipeAngleDeg = angA;
+        item.endA.sawAngleDeg = Math.abs(90.0 - angA);
+        item.endA.limitingProfile = capLabel;
+        item.endB.pipeAngleDeg = angB;
+        item.endB.sawAngleDeg = Math.abs(90.0 - angB);
+        item.endB.limitingProfile = capLabel;
+        item.contour2D = c2d;
+        m.cutList.add(item);
     }
 
     private static double clamp(double v, double min, double max) {
@@ -688,47 +810,11 @@ public class GeometryEngine {
         return d;
     }
 
-    private static ProjectModel.CutPiece addPiece(ProjectModel m, int strokeIdx, int memberIdx, double len, String desc,
-                                                double x1, double y1, double x2, double y2, double[][] contour) {
-        ProjectModel.CutPiece piece = new ProjectModel.CutPiece(
-                "Interior", m.infillProfileName, 1, len, desc, x1, y1, x2, y2
-        );
-        piece.sourceStrokeIndex = strokeIdx;
-        piece.generatedMemberIndex = memberIdx;
-        piece.contour2D = contour;
-        m.innerSegments.add(piece);
-
-        ProjectModel.CutPiece listCopy = new ProjectModel.CutPiece(
-                "Interior", m.infillProfileName, 1, len, desc, x1, y1, x2, y2
-        );
-        listCopy.sourceStrokeIndex = strokeIdx;
-        listCopy.generatedMemberIndex = memberIdx;
-        listCopy.contour2D = contour;
-        m.cutList.add(listCopy);
-        return piece;
-    }
-
-    private static void addInnerPieceWithContour(ProjectModel m, String profileName, int qty, double len,
-                                                 String desc, double x1, double y1, double x2, double y2,
-                                                 double faceCm, double angA, double angB) {
-        double[][] c2d = buildBarContourFromEndpoints(x1, y1, x2, y2, faceCm, angA, angB);
-        ProjectModel.CutPiece seg = new ProjectModel.CutPiece("Interior", profileName, 1, len, desc, x1, y1, x2, y2);
-        seg.cutAngleADeg = angA;
-        seg.cutAngleBDeg = angB;
-        seg.contour2D = c2d;
-        m.innerSegments.add(seg);
-
-        ProjectModel.CutPiece item = new ProjectModel.CutPiece("Interior", profileName, qty, len, desc, x1, y1, x2, y2);
-        item.cutAngleADeg = angA;
-        item.cutAngleBDeg = angB;
-        item.contour2D = c2d;
-        m.cutList.add(item);
-    }
-
     private static void buildRectangle(ProjectModel m, double wOut, double hOut) {
         double hw = wOut / 2.0;
         double hh = hOut / 2.0;
         double f = m.frameFaceCm;
+        double d = m.frameDepthCm;
 
         double cHw = hw - f / 2.0;
         double cHh = hh - f / 2.0;
@@ -741,11 +827,18 @@ public class GeometryEngine {
                 {-cHw, cHh, -cHw, -cHh, hOut}
         };
         for (double[] sc : segCoords) {
+            double dx = sc[2] - sc[0];
+            double dy = sc[3] - sc[1];
+            double len = Math.hypot(dx, dy);
             ProjectModel.CutPiece op = new ProjectModel.CutPiece("Marco", m.frameProfileName, 1, sc[4], "",
                     sc[0], sc[1], sc[2], sc[3]);
+            op.widthCm = f;
+            op.depthCm = d;
+            op.dirUx = (len > 1e-6) ? dx / len : 1.0;
+            op.dirUy = (len > 1e-6) ? dy / len : 0.0;
             op.cutAngleADeg = endAng;
             op.cutAngleBDeg = endAng;
-            op.contour2D = buildBarContourFromEndpoints(sc[0], sc[1], sc[2], sc[3], f, endAng, endAng);
+            op.contour2D = buildCutContourFromCaps(sc[0], sc[1], sc[2], sc[3], f, endAng, endAng);
             m.outerSegments.add(op);
         }
 
@@ -781,12 +874,13 @@ public class GeometryEngine {
         double inW = m.innerWidthCm;
         double inH = m.innerHeightCm;
         double barW = m.infillFaceCm;
+        double barD = m.infillDepthCm;
 
         if (m.infillType == ProjectModel.InfillType.CROSS_HV) {
-            addInnerPieceWithContour(m, m.infillProfileName, 1, inW,
-                    "Ext. Izq/Der: 90° tubo (0° tronz.) [Cruz Hor.]", -inW / 2.0, 0, inW / 2.0, 0, barW, 90.0, 90.0);
-            addInnerPieceWithContour(m, m.infillProfileName, 1, inH,
-                    "Ext. Arr/Abj: 90° tubo (0° tronz.) [Cruz Vert.]", 0, -inH / 2.0, 0, inH / 2.0, barW, 90.0, 90.0);
+            addInnerPieceWithGeometry(m, m.infillProfileName, 1, inW,
+                    "Ext. Izq/Der: 90° tubo (0° tronz.) [Cruz Hor.]", -inW / 2.0, 0, inW / 2.0, 0, barW, barD, 90.0, 90.0, "Marco");
+            addInnerPieceWithGeometry(m, m.infillProfileName, 1, inH,
+                    "Ext. Arr/Abj: 90° tubo (0° tronz.) [Cruz Vert.]", 0, -inH / 2.0, 0, inH / 2.0, barW, barD, 90.0, 90.0, "Marco");
             m.spacingAdvisory = "Cruz (+): 1 horizontal y 1 vertical al centro con cortes a 90° (0° tronzadora).";
             return;
         }
@@ -797,10 +891,10 @@ public class GeometryEngine {
             double cutEnd = 90.0 - angDeg / 2.0;
             double sawEnd = 90.0 - cutEnd;
             String desc = String.format(Locale.US, "Ext. A/B: %.1f° tubo (%.1f° tronz.) [Diagonal X]", cutEnd, sawEnd);
-            addInnerPieceWithContour(m, m.infillProfileName, 1, diag, desc,
-                    -inW / 2.0, -inH / 2.0, inW / 2.0, inH / 2.0, barW, cutEnd, cutEnd);
-            addInnerPieceWithContour(m, m.infillProfileName, 1, diag, desc,
-                    -inW / 2.0, inH / 2.0, inW / 2.0, -inH / 2.0, barW, cutEnd, cutEnd);
+            addInnerPieceWithGeometry(m, m.infillProfileName, 1, diag, desc,
+                    -inW / 2.0, -inH / 2.0, inW / 2.0, inH / 2.0, barW, barD, cutEnd, cutEnd, "Esquina Marco");
+            addInnerPieceWithGeometry(m, m.infillProfileName, 1, diag, desc,
+                    -inW / 2.0, inH / 2.0, inW / 2.0, -inH / 2.0, barW, barD, cutEnd, cutEnd, "Esquina Marco");
             m.spacingAdvisory = "Equis (X): 2 diagonales de esquina a esquina interior.";
             return;
         }
@@ -826,8 +920,8 @@ public class GeometryEngine {
                 double uy = ty / dist;
                 String cutsDesc = String.format(Locale.US,
                         "Centro: %.1f° tubo (%.1f° tronz.) | Borde: ajuste a tope", centerCut, centerSaw);
-                addInnerPieceWithContour(m, m.infillProfileName, 1, len, cutsDesc,
-                        ux * hubR, uy * hubR, tx, ty, barW, centerCut, 90.0);
+                addInnerPieceWithGeometry(m, m.infillProfileName, 1, len, cutsDesc,
+                        ux * hubR, uy * hubR, tx, ty, barW, barD, centerCut, 90.0, "Centro/Marco");
             }
             m.spacingAdvisory = String.format(Locale.US,
                     "Radial (%d rayos): corte al centro a %.1f° tubo (%.1f° tronzadora).",
@@ -847,9 +941,9 @@ public class GeometryEngine {
             double startX = -inW / 2.0;
             for (int i = 1; i <= count; i++) {
                 double cx = startX + i * gap + (i - 0.5) * barW;
-                addInnerPieceWithContour(m, m.infillProfileName, 1, inH,
+                addInnerPieceWithGeometry(m, m.infillProfileName, 1, inH,
                         "Arr/Abj: 90° tubo (0° tronz.) [Vertical]",
-                        cx, -inH / 2.0, cx, inH / 2.0, barW, 90.0, 90.0);
+                        cx, -inH / 2.0, cx, inH / 2.0, barW, barD, 90.0, 90.0, "Marco");
             }
         } else if (m.infillType == ProjectModel.InfillType.HORIZONTAL) {
             double freeTotal = inH - (count * barW);
@@ -861,19 +955,19 @@ public class GeometryEngine {
             double startY = -inH / 2.0;
             for (int i = 1; i <= count; i++) {
                 double cy = startY + i * gap + (i - 0.5) * barW;
-                addInnerPieceWithContour(m, m.infillProfileName, 1, inW,
+                addInnerPieceWithGeometry(m, m.infillProfileName, 1, inW,
                         "Izq/Der: 90° tubo (0° tronz.) [Horizontal]",
-                        -inW / 2.0, cy, inW / 2.0, cy, barW, 90.0, 90.0);
+                        -inW / 2.0, cy, inW / 2.0, cy, barW, barD, 90.0, 90.0, "Marco");
             }
         } else if (m.infillType == ProjectModel.InfillType.DIAGONAL) {
-            addDiagonalDirection(m, inW, inH, barW, count, true, "Diag. /");
+            addDiagonalDirection(m, inW, inH, barW, barD, count, true, "Diag. /");
             if (m.enableSecondDirection && m.secondCount > 0) {
-                addDiagonalDirection(m, inW, inH, barW, m.secondCount, false, "Diag. \\");
+                addDiagonalDirection(m, inW, inH, barW, barD, m.secondCount, false, "Diag. \\");
             }
         }
     }
 
-    private static void addDiagonalDirection(ProjectModel m, double inW, double inH, double barW,
+    private static void addDiagonalDirection(ProjectModel m, double inW, double inH, double barW, double barD,
                                              int count, boolean positiveSlope, String tag) {
         double diagSpan = (inW + inH) / Math.sqrt(2.0);
         double step = diagSpan / (count + 1);
@@ -894,8 +988,8 @@ public class GeometryEngine {
                 double len = Math.hypot(seg[2] - seg[0], seg[3] - seg[1]);
                 if (len > 1.0) {
                     String desc = "Ext. A/B: 45° tubo (45° tronz.) [" + tag + "]";
-                    addInnerPieceWithContour(m, m.infillProfileName, 1, len, desc,
-                            seg[0], seg[1], seg[2], seg[3], barW, 45.0, 45.0);
+                    addInnerPieceWithGeometry(m, m.infillProfileName, 1, len, desc,
+                            seg[0], seg[1], seg[2], seg[3], barW, barD, 45.0, 45.0, "Marco");
                 }
             }
         }
@@ -907,6 +1001,7 @@ public class GeometryEngine {
         double sideOut = 2.0 * radiusOut * Math.sin(Math.PI / n);
 
         double f = m.frameFaceCm;
+        double d = m.frameDepthCm;
         double apothemCenter = Math.max(2.0, apothemOut - f / 2.0);
         double radiusCenter = apothemCenter / Math.cos(Math.PI / n);
 
@@ -927,13 +1022,20 @@ public class GeometryEngine {
         }
         for (int i = 0; i < n; i++) {
             int next = (i + 1) % n;
+            double dx = verts[next][0] - verts[i][0];
+            double dy = verts[next][1] - verts[i][1];
+            double len = Math.hypot(dx, dy);
             ProjectModel.CutPiece op = new ProjectModel.CutPiece(
                     "Marco", m.frameProfileName, 1, sideOut, "",
                     verts[i][0], verts[i][1], verts[next][0], verts[next][1]
             );
+            op.widthCm = f;
+            op.depthCm = d;
+            op.dirUx = (len > 1e-6) ? dx / len : 1.0;
+            op.dirUy = (len > 1e-6) ? dy / len : 0.0;
             op.cutAngleADeg = cutAngleFromPipe;
             op.cutAngleBDeg = cutAngleFromPipe;
-            op.contour2D = buildBarContourFromEndpoints(
+            op.contour2D = buildCutContourFromCaps(
                     verts[i][0], verts[i][1], verts[next][0], verts[next][1],
                     f, cutAngleFromPipe, cutAngleFromPipe
             );
@@ -961,20 +1063,21 @@ public class GeometryEngine {
 
         int count = Math.max(0, m.infillCount);
         double barW = m.infillFaceCm;
+        double barD = m.infillDepthCm;
 
         if (m.infillType == ProjectModel.InfillType.CROSS_HV) {
             double[] xH = intersectPolygonHorizontal(inVerts, 0.0);
             if (xH != null) {
                 double lenH = xH[1] - xH[0];
-                addInnerPieceWithContour(m, m.infillProfileName, 1, lenH,
-                        "Ext. Izq/Der: 90° tubo (0° tronz.) [Cruz Hor.]", xH[0], 0, xH[1], 0, barW, 90.0, 90.0);
+                addInnerPieceWithGeometry(m, m.infillProfileName, 1, lenH,
+                        "Ext. Izq/Der: 90° tubo (0° tronz.) [Cruz Hor.]", xH[0], 0, xH[1], 0, barW, barD, 90.0, 90.0, "Marco");
             }
             double[][] vPoly = rotatePoly(inVerts, Math.toRadians(90.0));
             double[] yV = intersectPolygonHorizontal(vPoly, 0.0);
             if (yV != null) {
                 double lenV = yV[1] - yV[0];
-                addInnerPieceWithContour(m, m.infillProfileName, 1, lenV,
-                        "Ext. Arr/Abj: 90° tubo (0° tronz.) [Cruz Vert.]", 0, yV[0], 0, yV[1], barW, 90.0, 90.0);
+                addInnerPieceWithGeometry(m, m.infillProfileName, 1, lenV,
+                        "Ext. Arr/Abj: 90° tubo (0° tronz.) [Cruz Vert.]", 0, yV[0], 0, yV[1], barW, barD, 90.0, 90.0, "Marco");
             }
             m.spacingAdvisory = "Cruz (+): barras horizontal y vertical al centro con corte 90° (0° tronzadora).";
             return;
@@ -991,7 +1094,8 @@ public class GeometryEngine {
                 double ty = radiusIn * Math.sin(ang);
                 String desc = String.format(Locale.US,
                         "Centro: %.1f° tubo (%.1f° tronz.) | Borde: a tope", centerCut, centerSaw);
-                addInnerPieceWithContour(m, m.infillProfileName, 1, radiusIn, desc, 0, 0, tx, ty, barW, centerCut, 90.0);
+                addInnerPieceWithGeometry(m, m.infillProfileName, 1, radiusIn, desc,
+                        0, 0, tx, ty, barW, barD, centerCut, 90.0, "Centro/Marco");
             }
             m.spacingAdvisory = String.format(Locale.US,
                     "Equis / Radios (%d tramos): centro a %.1f° tubo (%.1f° tronzadora).",
@@ -1018,7 +1122,8 @@ public class GeometryEngine {
                 String cutsDesc = String.format(Locale.US,
                         "Centro: %.1f° tubo (%.1f° tronz.) | Punta: %.1f° tubo (%.1f° tronz.)",
                         centerCut, centerSaw, outerCut, outerSaw);
-                addInnerPieceWithContour(m, m.infillProfileName, 1, rayLen, cutsDesc, x1, y1, x2, y2, barW, centerCut, outerCut);
+                addInnerPieceWithGeometry(m, m.infillProfileName, 1, rayLen, cutsDesc,
+                        x1, y1, x2, y2, barW, barD, centerCut, outerCut, "Centro/Marco");
             }
             m.clearSpacingCm = (hubR > 0) ? Math.max(0.0, (2.0 * Math.PI * hubR) / rays - barW) : 0.0;
             m.spacingAdvisory = String.format(Locale.US,
@@ -1043,14 +1148,15 @@ public class GeometryEngine {
         m.centerToCenterSpacingCm = gap + barW;
         updateSpacingAdvisory(m, gap, span, barW);
 
-        addPolygonBarsAtAngle(m, inVerts, rotDeg, count, barW, cutAngleFromPipe, sawAngle);
+        addPolygonBarsAtAngle(m, inVerts, rotDeg, count, barW, barD, cutAngleFromPipe, sawAngle);
         if (m.infillType == ProjectModel.InfillType.DIAGONAL && m.enableSecondDirection && m.secondCount > 0) {
-            addPolygonBarsAtAngle(m, inVerts, -45.0, m.secondCount, barW, cutAngleFromPipe, sawAngle);
+            addPolygonBarsAtAngle(m, inVerts, -45.0, m.secondCount, barW, barD, cutAngleFromPipe, sawAngle);
         }
     }
 
     private static void addPolygonBarsAtAngle(ProjectModel m, double[][] inVerts, double rotDeg,
-                                              int count, double barW, double cutAngleFromPipe, double sawAngle) {
+                                              int count, double barW, double barD,
+                                              double cutAngleFromPipe, double sawAngle) {
         double rad = Math.toRadians(rotDeg);
         double cosR = Math.cos(rad);
         double sinR = Math.sin(rad);
@@ -1085,7 +1191,8 @@ public class GeometryEngine {
                             ? "Ext. A/B: 45° tubo (45° tronz.) [Diagonal]"
                             : String.format(Locale.US, "Ext. A/B: %.1f° tubo (%.1f° tronz.)", cutAngleFromPipe, sawAngle);
 
-                    addInnerPieceWithContour(m, m.infillProfileName, 1, len, angleTag, x1, y1, x2, y2, barW, ang, ang);
+                    addInnerPieceWithGeometry(m, m.infillProfileName, 1, len, angleTag,
+                            x1, y1, x2, y2, barW, barD, ang, ang, "Marco");
                 }
             }
         }

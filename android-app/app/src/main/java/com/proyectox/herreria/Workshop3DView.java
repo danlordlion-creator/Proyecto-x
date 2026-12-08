@@ -281,7 +281,7 @@ public class Workshop3DView extends View {
                     Color.parseColor("#CBD5E1"), Color.parseColor("#64748B"), Color.parseColor("#1E293B"));
         } else {
             for (ProjectModel.CutPiece seg : model.outerSegments) {
-                addPieceContourQuads(outerQuads, seg, frameFace, frameDepth, rx, ry, scale, cx, cy,
+                addPieceGeometryQuads(outerQuads, seg, frameFace, frameDepth, rx, ry, scale, cx, cy,
                         Color.parseColor("#CBD5E1"), Color.parseColor("#64748B"), Color.parseColor("#1E293B"));
             }
         }
@@ -299,10 +299,10 @@ public class Workshop3DView extends View {
             boolean isAngled = (Math.abs(ux) > 0.08 && Math.abs(uy) > 0.08);
 
             if (isAngled) {
-                addPieceContourQuads(angledQuads, seg, barFace, barDepth * 0.9, rx, ry, scale, cx, cy,
+                addPieceGeometryQuads(angledQuads, seg, barFace, barDepth * 0.9, rx, ry, scale, cx, cy,
                         Color.parseColor("#F59E0B"), Color.parseColor("#B45309"), Color.parseColor("#451A03"));
             } else {
-                addPieceContourQuads(primaryPostQuads, seg, barFace, barDepth, rx, ry, scale, cx, cy,
+                addPieceGeometryQuads(primaryPostQuads, seg, barFace, barDepth, rx, ry, scale, cx, cy,
                         Color.parseColor("#FBBF24"), Color.parseColor("#B45309"), Color.parseColor("#451A03"));
             }
         }
@@ -437,10 +437,10 @@ public class Workshop3DView extends View {
         }
     }
 
-    private void addPieceContourQuads(List<Quad3D> out, ProjectModel.CutPiece seg,
-                                      double faceCm, double depthCm,
-                                      double rx, double ry, float scale, float cx, float cy,
-                                      int frontColor, int sideColor, int edgeColor) {
+    private void addPieceGeometryQuads(List<Quad3D> out, ProjectModel.CutPiece seg,
+                                     double faceCm, double depthCm,
+                                     double rx, double ry, float scale, float cx, float cy,
+                                     int frontColor, int sideColor, int edgeColor) {
         double dx = seg.x2 - seg.x1;
         double dy = seg.y2 - seg.y1;
         double len = Math.hypot(dx, dy);

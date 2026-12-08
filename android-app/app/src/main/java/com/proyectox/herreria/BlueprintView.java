@@ -68,10 +68,10 @@ public class BlueprintView extends View {
         invalidate();
     }
 
-    private void drawPieceContour(Canvas canvas, ProjectModel.CutPiece seg, float scale, float cx, float cy,
-                                  Paint fillP, Paint strokeP, double fallbackHalfW) {
+    private void drawPieceGeometry(Canvas canvas, ProjectModel.CutPiece seg, float scale, float cx, float cy,
+                                   Paint fillP, Paint strokeP, double fallbackHalfW) {
+        Path path = new Path();
         if (seg.contour2D != null && seg.contour2D.length >= 3) {
-            Path path = new Path();
             for (int i = 0; i < seg.contour2D.length; i++) {
                 float px = cx + (float) (seg.contour2D[i][0] * scale);
                 float py = cy - (float) (seg.contour2D[i][1] * scale);
@@ -79,8 +79,6 @@ public class BlueprintView extends View {
                 else path.lineTo(px, py);
             }
             path.close();
-            if (fillP != null) canvas.drawPath(path, fillP);
-            canvas.drawPath(path, strokeP);
         } else {
             double dx = seg.x2 - seg.x1;
             double dy = seg.y2 - seg.y1;
@@ -94,7 +92,6 @@ public class BlueprintView extends View {
                     {seg.x2 - nx, seg.y2 - ny},
                     {seg.x1 - nx, seg.y1 - ny}
             };
-            Path path = new Path();
             for (int i = 0; i < 4; i++) {
                 float px = cx + (float) (poly[i][0] * scale);
                 float py = cy - (float) (poly[i][1] * scale);
@@ -102,9 +99,9 @@ public class BlueprintView extends View {
                 else path.lineTo(px, py);
             }
             path.close();
-            if (fillP != null) canvas.drawPath(path, fillP);
-            canvas.drawPath(path, strokeP);
         }
+        if (fillP != null) canvas.drawPath(path, fillP);
+        canvas.drawPath(path, strokeP);
     }
 
     @Override
@@ -135,16 +132,16 @@ public class BlueprintView extends View {
         if (model.innerSegments != null) {
             for (ProjectModel.CutPiece seg : model.innerSegments) {
                 if (seg.sourceStrokeIndex >= 0) {
-                    drawPieceContour(canvas, seg, scale, cx, cy, infillFillPaint, infillPaint, model.infillFaceCm * 0.5);
+                    drawPieceGeometry(canvas, seg, scale, cx, cy, infillFillPaint, infillPaint, model.infillFaceCm * 0.5);
                 } else {
-                    drawPieceContour(canvas, seg, scale, cx, cy, null, innerPaint, model.infillFaceCm * 0.5);
+                    drawPieceGeometry(canvas, seg, scale, cx, cy, null, innerPaint, model.infillFaceCm * 0.5);
                 }
             }
         }
 
         if (model.outerSegments != null) {
             for (ProjectModel.CutPiece seg : model.outerSegments) {
-                drawPieceContour(canvas, seg, scale, cx, cy, frameFillPaint, framePaint, model.frameFaceCm * 0.5);
+                drawPieceGeometry(canvas, seg, scale, cx, cy, frameFillPaint, framePaint, model.frameFaceCm * 0.5);
             }
         }
     }
