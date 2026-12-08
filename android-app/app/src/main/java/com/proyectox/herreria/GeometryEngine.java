@@ -172,6 +172,8 @@ public class GeometryEngine {
             List<ProjectModel.CutPiece> strokeGenerated = new ArrayList<>();
             List<double[]> localWalls = new ArrayList<>(baseWalls);
             int placedInStroke = 0;
+            List<double[]> placedCenters = new ArrayList<>();
+            double maxRayLen = Math.hypot(inW, inH) * 2.0;
 
             for (int c = 1; c <= allowedCopies; c++) {
                 if (stroke.skippedIndices.contains(c)) continue;
@@ -186,10 +188,9 @@ public class GeometryEngine {
                 double anchorX = anchor[0];
                 double anchorY = anchor[1];
 
-                double maxRay = Math.hypot(inW, inH) * 2.0;
-                double[] leftRay = trimRayAgainstWalls(anchorX - nx * effHalfBar, anchorY - ny * effHalfBar, ux, uy, maxRay, localWalls);
-                double[] centerRay = trimRayAgainstWalls(anchorX, anchorY, ux, uy, maxRay, localWalls);
-                double[] rightRay = trimRayAgainstWalls(anchorX + nx * effHalfBar, anchorY + ny * effHalfBar, ux, uy, maxRay, localWalls);
+                double[] leftRay = trimRayAgainstWalls(anchorX - nx * effHalfBar, anchorY - ny * effHalfBar, ux, uy, maxRayLen, localWalls);
+                double[] centerRay = trimRayAgainstWalls(anchorX, anchorY, ux, uy, maxRayLen, localWalls);
+                double[] rightRay = trimRayAgainstWalls(anchorX + nx * effHalfBar, anchorY + ny * effHalfBar, ux, uy, maxRayLen, localWalls);
 
                 double posT = Math.min(leftRay[0], Math.min(centerRay[0], rightRay[0]));
                 double negT = Math.min(leftRay[1], Math.min(centerRay[1], rightRay[1]));
@@ -222,8 +223,36 @@ public class GeometryEngine {
                 ProjectModel.CutPiece piece = addPiece(m, idx, c, realCutLen, pieceDesc, sx, sy, ex, ey);
                 strokeGenerated.add(piece);
                 localWalls.add(new double[]{sx, sy, ex, ey});
+                placedCenters.add(new double[]{0.5 * (sx + ex), 0.5 * (sy + ey)});
                 totalPiecesAdded++;
                 placedInStroke++;
+            }
+
+            if (!placedCenters.isEmpty()) {
+                double minEdgeGap = Double.POSITIVE_INFINITY;
+                for (double[] pc : placedCenters) {
+                    double[] rayN = trimRayAgainstWalls(pc[0], pc[1], nx, ny, maxRayLen, baseWalls);
+                    double distPosEdge = Math.max(0.0, rayN[0] - halfBar);
+                    double distNegEdge = Math.max(0.0, rayN[1] - halfBar);
+                    if (distPosEdge > 0.25 && distPosEdge < minEdgeGap) minEdgeGap = distPosEdge;
+                    if (distNegEdge > 0.25 && distNegEdge < minEdgeGap) minEdgeGap = distNegEdge;
+                }
+                if (placedCenters.size() >= 2) {
+                    for (int i = 0; i < placedCenters.size(); i++) {
+                        for (int j = i + 1; j < placedCenters.size(); j++) {
+                            double dProj = Math.abs(
+                                    (nx * placedCenters.get(j)[0] + ny * placedCenters.get(j)[1]) -
+                                    (nx * placedCenters.get(i)[0] + ny * placedCenters.get(i)[1])
+                            );
+                            double gapBetween = Math.max(0.0, dProj - barW);
+                            if (gapBetween < minEdgeGap) minEdgeGap = gapBetween;
+                        }
+                    }
+                }
+                if (Double.isFinite(minEdgeGap)) {
+                    sumUniformGaps += minEdgeGap;
+                    gapSamples++;
+                }
             }
 
             if (placedInStroke > 0) {
@@ -235,7 +264,7 @@ public class GeometryEngine {
 
         m.maxAllowedCopiesForActiveStroke = activeMaxCopies;
         if (totalPiecesAdded > 0 && gapSamples > 0) {
-            double avgGap = (sumUniformGaps / gapSamples) * 0.65;
+            double avgGap = sumUniformGaps / gapSamples;
             m.clearSpacingCm = avgGap;
             int activeIdx = (m.activeStrokeIndex >= 0 && m.activeStrokeIndex < m.customStrokes.size())
                     ? m.activeStrokeIndex : m.customStrokes.size() - 1;
