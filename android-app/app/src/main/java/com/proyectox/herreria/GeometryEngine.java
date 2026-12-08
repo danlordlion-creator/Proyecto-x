@@ -223,6 +223,7 @@ public class GeometryEngine {
         }
         m.cornerAngleSummary = String.format("Esquina marco: %.0f deg | Corte relleno: ver lista", m.frameMitreCut ? 45.0 : 90.0);
 
+        m.innerSegments.addAll(infillPieces);
         m.cutList.addAll(m.outerSegments);
         m.cutList.addAll(infillPieces);
 
