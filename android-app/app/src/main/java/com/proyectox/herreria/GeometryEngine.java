@@ -151,7 +151,7 @@ public class GeometryEngine {
             double sMidX = seedPt[0];
             double sMidY = seedPt[1];
 
-            CellRegion cell = buildConnectedCellRegion(sMidX, sMidY, hw, hh, baseWalls, effHalfBar);
+            CellRegion cell = buildConnectedCellRegion(sMidX, sMidY, hw, hh, baseWalls, halfBar, effHalfBar);
             double[] spanBounds = cell.projectBounds(nx, ny, effHalfBar);
             double minSpanProj = spanBounds[0];
             double maxSpanProj = spanBounds[1];
@@ -336,7 +336,7 @@ public class GeometryEngine {
 
     private static CellRegion buildConnectedCellRegion(double seedX, double seedY,
                                                        double hw, double hh,
-                                                       List<double[]> walls, double effHalfBar) {
+                                                       List<double[]> walls, double halfBar, double effHalfBar) {
         double maxSide = Math.max(hw * 2.0, hh * 2.0);
         double step = Math.max(0.4, Math.min(1.0, maxSide / 110.0));
         int cols = Math.max(4, (int) Math.ceil((hw * 2.0) / step));
@@ -346,12 +346,17 @@ public class GeometryEngine {
         double cellStep = Math.min(dx, dy);
         double wallBlockRadius = Math.max(cellStep * 0.62, Math.min(effHalfBar * 0.45, cellStep * 0.85));
 
+        List<double[]> frameWalls = walls.subList(0, Math.min(4, walls.size()));
+        List<double[]> innerDividers = walls.size() > 4 ? walls.subList(4, walls.size()) : Collections.emptyList();
+        double dividerEdgeRadius = Math.max(wallBlockRadius, halfBar);
+
         boolean[][] blocked = new boolean[cols][rows];
         for (int ix = 0; ix < cols; ix++) {
             double px = -hw + (ix + 0.5) * dx;
             for (int iy = 0; iy < rows; iy++) {
                 double py = -hh + (iy + 0.5) * dy;
-                blocked[ix][iy] = hitsWallSegments(px, py, walls, wallBlockRadius);
+                blocked[ix][iy] = hitsWallSegments(px, py, frameWalls, wallBlockRadius)
+                        || hitsWallSegments(px, py, innerDividers, dividerEdgeRadius);
             }
         }
 
@@ -483,7 +488,7 @@ public class GeometryEngine {
                                                            double ux, double uy,
                                                            double nx, double ny,
                                                            List<double[]> walls, double halfBar) {
-        CellRegion cell = buildConnectedCellRegion(seedX, seedY, hw, hh, walls, halfBar);
+        CellRegion cell = buildConnectedCellRegion(seedX, seedY, hw, hh, walls, halfBar, halfBar);
         return cell.projectBounds(nx, ny, halfBar);
     }
 
@@ -1140,7 +1145,7 @@ public class GeometryEngine {
                                                          double ux, double uy,
                                                          double nx, double ny,
                                                          List<double[]> walls, double effHalfBar) {
-        CellRegion cell = buildConnectedCellRegion(seedX, seedY, hw, hh, walls, effHalfBar);
+        CellRegion cell = buildConnectedCellRegion(seedX, seedY, hw, hh, walls, effHalfBar, effHalfBar);
         return cell.projectBounds(nx, ny, effHalfBar);
     }
 
@@ -1149,7 +1154,7 @@ public class GeometryEngine {
                                                        double seedX, double seedY,
                                                        double hw, double hh,
                                                        List<double[]> walls, double effHalfBar) {
-        CellRegion cell = buildConnectedCellRegion(seedX, seedY, hw, hh, walls, effHalfBar);
+        CellRegion cell = buildConnectedCellRegion(seedX, seedY, hw, hh, walls, effHalfBar, effHalfBar);
         double nx = -uy;
         double ny = ux;
         double targetProj = nx * baseX + ny * baseY;
