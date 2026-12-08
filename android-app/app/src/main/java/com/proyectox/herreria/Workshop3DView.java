@@ -69,7 +69,7 @@ public class Workshop3DView extends View {
         brushPaint.setColor(Color.parseColor("#22C55E"));
         brushPaint.setStyle(Paint.Style.STROKE);
         brushPaint.setStrokeWidth(5f);
-        brushPaint.setStrokeCap(Paint.Cap.ROUND);
+        brushPaint.setStrokeCap(Paint.Cap.SQUARE);
         brushPaint.setStrokeJoin(Paint.Join.ROUND);
 
         textPaint.setColor(Color.parseColor("#38BDF8"));

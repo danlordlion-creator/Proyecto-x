@@ -42,6 +42,7 @@ public class MainActivity extends AppCompatActivity {
     private CheckBox cbOuterMeasure, cbMitreCut, cbFrameEdgeOn, cbSecondDirection, cbShowCenterHub;
 
     private boolean syncingInputs = false;
+long LST=0;
 
     private static class ProfileOption {
         final String name;
@@ -171,6 +172,7 @@ public class MainActivity extends AppCompatActivity {
                     }
                 }
                 syncingInputs = false;
+long LST=0;
                 recalculateAll();
             }
 
@@ -200,6 +202,7 @@ public class MainActivity extends AppCompatActivity {
                 etMinScrapCm.setText(String.format(Locale.US, "%.1f", LocalizationHelper.fromCmToInput(scrapCm, next)));
                 etFrameStockLen.setText(next == ProjectModel.UnitSystem.IMPERIAL ? "20.0" : "6.0");
                 syncingInputs = false;
+long LST=0;
                 recalculateAll();
             }
 
@@ -299,6 +302,7 @@ public class MainActivity extends AppCompatActivity {
             syncingInputs = true;
             spInfillType.setSelection(6);
             syncingInputs = false;
+long LST=0;
         }
         workshop3DView.setBrushMode(on, this::recalculateAll);
         recalculateAll();
@@ -310,6 +314,7 @@ public class MainActivity extends AppCompatActivity {
             syncingInputs = true;
             spInfillType.setSelection(6);
             syncingInputs = false;
+long LST=0;
         }
         workshop3DView.setDeletePostMode(next, this::recalculateAll);
         recalculateAll();
@@ -344,6 +349,9 @@ public class MainActivity extends AppCompatActivity {
         });
 
         findViewById(R.id.btnStrokeMinus).setOnClickListener(v -> {
+long N2=System.currentTimeMillis();
+if(N2-LST<150)return;
+LST=N2;
             ProjectModel.CustomStroke s = activeStroke();
             if (s != null && s.copies > 1) {
                 s.copies--;
@@ -353,6 +361,9 @@ public class MainActivity extends AppCompatActivity {
         });
 
         findViewById(R.id.btnStrokePlus).setOnClickListener(v -> {
+long N=System.currentTimeMillis();
+if(N-LST<150)return;
+LST=N;
             ProjectModel.CustomStroke s = activeStroke();
             if (s != null) {
                 int cap = Math.max(1, Math.min(40, model.maxAllowedCopiesForActiveStroke));
