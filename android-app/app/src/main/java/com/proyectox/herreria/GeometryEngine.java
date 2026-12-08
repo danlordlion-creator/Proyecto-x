@@ -269,49 +269,43 @@ public class GeometryEngine {
 
         double narrowGap = Double.POSITIVE_INFINITY;
 
-        // Hueco entre barras contiguas a lo largo de la normal (nx, ny)
-        for (int i = 0; i + 1 < barProjs.size(); i++) {
-            double gapBetween = (barProjs.get(i + 1) - barProjs.get(i)) - barW;
-            if (gapBetween > 0.05 && gapBetween < narrowGap) {
-                narrowGap = gapBetween;
+        if (barProjs.size() >= 2) {
+            for (int i = 0; i + 1 < barProjs.size(); i++) {
+                double gapBetween = (barProjs.get(i + 1) - barProjs.get(i)) - barW;
+                if (gapBetween > 0.05 && gapBetween < narrowGap) {
+                    narrowGap = gapBetween;
+                }
             }
+            return Double.isFinite(narrowGap) ? Math.max(0.0, narrowGap) : 0.0;
         }
 
-        // Hueco entre barras extremas y el borde correspondiente de la celda en la normal (nx, ny)
+        double onlyProj = barProjs.get(0);
         if (cell != null && !cell.openPoints.isEmpty()) {
-            double tol = Math.max(cell.step * 1.25, 0.8);
-            double firstProj = barProjs.get(0);
-            double lastProj = barProjs.get(barProjs.size() - 1);
-
-            double minCellAtFirst = firstProj;
-            double maxCellAtLast = lastProj;
+            double p0Along = 0.5 * (pieces.get(0).x1 + pieces.get(0).x2) * ux
+                    + 0.5 * (pieces.get(0).y1 + pieces.get(0).y2) * uy;
+            double tolAlong = Math.max(cell.step * 2.5, 2.0);
+            double minNormHere = onlyProj;
+            double maxNormHere = onlyProj;
             for (double[] pt : cell.openPoints) {
-                double pAlong = pt[0] * ux + pt[1] * uy;
-                double pNorm = pt[0] * nx + pt[1] * ny;
-                double p0Mid = 0.5 * (pieces.get(0).x1 + pieces.get(0).x2) * ux + 0.5 * (pieces.get(0).y1 + pieces.get(0).y2) * uy;
-                double pLastMid = 0.5 * (pieces.get(pieces.size() - 1).x1 + pieces.get(pieces.size() - 1).x2) * ux
-                        + 0.5 * (pieces.get(pieces.size() - 1).y1 + pieces.get(pieces.size() - 1).y2) * uy;
-
-                if (Math.abs(pAlong - p0Mid) <= Math.max(tol * 3.0, 2.5) && pNorm < minCellAtFirst) {
-                    minCellAtFirst = pNorm;
-                }
-                if (Math.abs(pAlong - pLastMid) <= Math.max(tol * 3.0, 2.5) && pNorm > maxCellAtLast) {
-                    maxCellAtLast = pNorm;
+                double al = pt[0] * ux + pt[1] * uy;
+                if (Math.abs(al - p0Along) <= tolAlong) {
+                    double nm = pt[0] * nx + pt[1] * ny;
+                    if (nm < minNormHere) minNormHere = nm;
+                    if (nm > maxNormHere) maxNormHere = nm;
                 }
             }
-
-            double gapFirstWall = (firstProj - Math.max(minSpanProj, minCellAtFirst)) - halfBar;
-            double gapLastWall = (Math.min(maxSpanProj, maxCellAtLast) - lastProj) - halfBar;
-            if (gapFirstWall > 0.05 && gapFirstWall < narrowGap) narrowGap = gapFirstWall;
-            if (gapLastWall > 0.05 && gapLastWall < narrowGap) narrowGap = gapLastWall;
+            double gNeg = Math.max(0.0, (onlyProj - minNormHere) - halfBar);
+            double gPos = Math.max(0.0, (maxNormHere - onlyProj) - halfBar);
+            if (gNeg > 0.05) narrowGap = Math.min(narrowGap, gNeg);
+            if (gPos > 0.05) narrowGap = Math.min(narrowGap, gPos);
         }
 
         if (!Double.isFinite(narrowGap)) {
-            double fallback = Math.max(0.0, (maxSpanProj - minSpanProj) - (barProjs.size() * barW))
-                    / (barProjs.size() + 1.0);
-            return Math.max(0.0, fallback);
+            double gNeg = Math.max(0.0, (onlyProj - minSpanProj) - halfBar);
+            double gPos = Math.max(0.0, (maxSpanProj - onlyProj) - halfBar);
+            narrowGap = Math.min(gNeg, gPos);
         }
-        return Math.max(0.0, narrowGap);
+        return Double.isFinite(narrowGap) ? Math.max(0.0, narrowGap) : 0.0;
     }
 
     private static class CellRegion {
