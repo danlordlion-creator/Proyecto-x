@@ -81,14 +81,10 @@ public class BlueprintPdfExporter {
         Paint infillStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
         infillStroke.setColor(Color.parseColor("#92400E"));
         infillStroke.setStyle(Paint.Style.STROKE);
-        infillStroke.setStrokeWidth(1.0f);
-
-        float facePx = Math.max(4f, (float) (m.frameFaceCm * sc));
-                infillStroke.setStrokeJoin(Paint.Join.ROUND);
+        infillStroke.setStrokeJoin(Paint.Join.ROUND);
         infillStroke.setStrokeCap(Paint.Cap.ROUND);
-        infillStroke.setStrokeWidth(0.8f);
+        infillStroke.setStrokeWidth(0.9f);
 
-        // 1. Rellenos primero: diagonales atrás, luego postes/horizontales encima
         for (ProjectModel.CutPiece seg : m.innerSegments) {
             double dx = seg.x2 - seg.x1;
             double dy = seg.y2 - seg.y1;
@@ -97,11 +93,7 @@ public class BlueprintPdfExporter {
             double ux = dx / len;
             double uy = dy / len;
             if (Math.abs(ux) > 0.08 && Math.abs(uy) > 0.08) {
-                Path p = buildBarPolygonPdf(
-                        seg.x1, seg.y1,
-                        seg.x2, seg.y2,
-                        m.infillFaceCm, sc, cx, cy
-                );
+                Path p = buildBarPolygonPdf(seg, m.infillFaceCm, sc, cx, cy);
                 c.drawPath(p, angledFill);
                 c.drawPath(p, infillStroke);
             }
@@ -115,14 +107,14 @@ public class BlueprintPdfExporter {
             double ux = dx / len;
             double uy = dy / len;
             if (!(Math.abs(ux) > 0.08 && Math.abs(uy) > 0.08)) {
-                Path p = buildBarPolygonPdf(seg.x1, seg.y1, seg.x2, seg.y2, m.infillFaceCm, sc, cx, cy);
+                Path p = buildBarPolygonPdf(seg, m.infillFaceCm, sc, cx, cy);
                 c.drawPath(p, postFill);
                 c.drawPath(p, infillStroke);
             }
         }
 
-        // 3. Marco al frente
         if (m.shape == ProjectModel.ShapeType.RECTANGLE && m.frameMitreCut) {
+            float facePx = Math.max(4f, (float) (m.frameFaceCm * sc));
             float hwIn = (float) ((m.innerWidthCm / 2.0) * sc);
             float hhIn = (float) ((m.innerHeightCm / 2.0) * sc);
             float hwOut = hwIn + facePx;
@@ -148,7 +140,7 @@ public class BlueprintPdfExporter {
             }
         } else {
             for (ProjectModel.CutPiece seg : m.outerSegments) {
-                Path p = buildBarPolygonPdf(seg.x1, seg.y1, seg.x2, seg.y2, m.frameFaceCm, sc, cx, cy);
+                Path p = buildBarPolygonPdf(seg, m.frameFaceCm, sc, cx, cy);
                 c.drawPath(p, frameFill);
                 c.drawPath(p, frameStroke);
             }
@@ -221,12 +213,23 @@ public class BlueprintPdfExporter {
         return outFile;
     }
 
-    private static Path buildBarPolygonPdf(double x1, double y1, double x2, double y2,
+    private static Path buildBarPolygonPdf(ProjectModel.CutPiece seg,
                                            double faceCm, float sc, float cx, float cy) {
-        double dx = x2 - x1;
-        double dy = y2 - y1;
-        double len = Math.hypot(dx, dy);
         Path path = new Path();
+        if (seg.contour2D != null && seg.contour2D.length >= 3) {
+            for (int i = 0; i < seg.contour2D.length; i++) {
+                float px = (float) (cx + seg.contour2D[i][0] * sc);
+                float py = (float) (cy - seg.contour2D[i][1] * sc);
+                if (i == 0) path.moveTo(px, py);
+                else path.lineTo(px, py);
+            }
+            path.close();
+            return path;
+        }
+
+        double dx = seg.x2 - seg.x1;
+        double dy = seg.y2 - seg.y1;
+        double len = Math.hypot(dx, dy);
         if (len < 0.1) return path;
 
         double ux = dx / len;
@@ -236,10 +239,10 @@ public class BlueprintPdfExporter {
         double ny = ux * half;
 
         double[][] pts = new double[][]{
-                {x1 + nx, y1 + ny},
-                {x2 + nx, y2 + ny},
-                {x2 - nx, y2 - ny},
-                {x1 - nx, y1 - ny}
+                {seg.x1 + nx, seg.y1 + ny},
+                {seg.x2 + nx, seg.y2 + ny},
+                {seg.x2 - nx, seg.y2 - ny},
+                {seg.x1 - nx, seg.y1 - ny}
         };
 
         for (int i = 0; i < 4; i++) {

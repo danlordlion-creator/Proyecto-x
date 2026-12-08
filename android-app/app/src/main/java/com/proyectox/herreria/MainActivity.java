@@ -1,4 +1,3 @@
-
 package com.proyectox.herreria;
 
 import android.content.Intent;
@@ -363,7 +362,7 @@ public class MainActivity extends AppCompatActivity {
                     recalculateAll();
                 } else {
                     Toast.makeText(this,
-                            "Límite alcanzado: no cabe otro poste con mínimo 1.0 cm de luz libre.",
+                            "Límite real alcanzado (" + cap + " pz): no caben más postes en el compartimento.",
                             Toast.LENGTH_SHORT).show();
                 }
             }
@@ -559,4 +558,3 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 }
-

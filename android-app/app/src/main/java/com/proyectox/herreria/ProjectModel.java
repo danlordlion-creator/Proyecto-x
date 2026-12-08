@@ -65,6 +65,7 @@ public class ProjectModel {
         public int generatedMemberIndex = -1;
         public double cutAngleADeg = 90.0;
         public double cutAngleBDeg = 90.0;
+        public double[][] contour2D;
 
         public CutPiece(String group, String profileName, int quantity, double lengthCm, String cutAngles,
                         double x1, double y1, double x2, double y2) {
