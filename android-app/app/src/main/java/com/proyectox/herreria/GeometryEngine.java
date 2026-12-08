@@ -229,10 +229,38 @@ public class GeometryEngine {
             }
 
             if (placedInStroke > 0) {
-                double spanGap = (allowedCopies <= 1)
-                        ? Math.max(0.0, (rawClearSpan - barW) * 0.5)
-                        : Math.max(0.0, (rawClearSpan - allowedCopies * barW) / (allowedCopies + 1.0));
-                sumUniformGaps += spanGap;
+                double narrowGap = Double.POSITIVE_INFINITY;
+                for (ProjectModel.CutPiece cp : strokeGenerated) {
+                    double mx = 0.5 * (cp.x1 + cp.x2);
+                    double my = 0.5 * (cp.y1 + cp.y2);
+                    double[] rPos = trimRayAgainstWalls(mx, my, nx, ny, maxRayLen, baseWalls);
+                    double[] rNeg = trimRayAgainstWalls(mx, my, -nx, -ny, maxRayLen, baseWalls);
+                    double gPos = Math.max(0.0, rPos[0] - halfBar);
+                    double gNeg = Math.max(0.0, rNeg[0] - halfBar);
+                    if (gPos > 0.2 && gPos < narrowGap) narrowGap = gPos;
+                    if (gNeg > 0.2 && gNeg < narrowGap) narrowGap = gNeg;
+                }
+                if (strokeGenerated.size() >= 2) {
+                    for (int i = 0; i < strokeGenerated.size(); i++) {
+                        ProjectModel.CutPiece a = strokeGenerated.get(i);
+                        double amx = 0.5 * (a.x1 + a.x2);
+                        double amy = 0.5 * (a.y1 + a.y2);
+                        for (int j = i + 1; j < strokeGenerated.size(); j++) {
+                            ProjectModel.CutPiece b = strokeGenerated.get(j);
+                            double bmx = 0.5 * (b.x1 + b.x2);
+                            double bmy = 0.5 * (b.y1 + b.y2);
+                            double distN = Math.abs((bmx - amx) * nx + (bmy - amy) * ny);
+                            double gBetween = Math.max(0.0, distN - barW);
+                            if (gBetween > 0.2 && gBetween < narrowGap) narrowGap = gBetween;
+                        }
+                    }
+                }
+                if (!Double.isFinite(narrowGap)) {
+                    narrowGap = (allowedCopies <= 1)
+                            ? Math.max(0.0, (rawClearSpan - barW) * 0.5)
+                            : Math.max(0.0, (rawClearSpan - allowedCopies * barW) / (allowedCopies + 1.0));
+                }
+                sumUniformGaps += narrowGap;
                 gapSamples++;
             }
 
