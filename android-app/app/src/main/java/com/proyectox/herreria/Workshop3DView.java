@@ -247,10 +247,10 @@ public class Workshop3DView extends View {
 
         int step = 36;
         for (int gx = 0; gx < w; gx += step) {
-            drawBarCap(canvas,gx, 0, gx, h, gridPaint);
+            canvas.drawLine(gx, 0, gx, h, gridPaint);
         }
         for (int gy = 0; gy < h; gy += step) {
-            drawBarCap(canvas,0, gy, w, gy, gridPaint);
+            canvas.drawLine(0, gy, w, gy, gridPaint);
         }
 
         if (model == null) return;
@@ -326,7 +326,7 @@ public class Workshop3DView extends View {
             for (double[] cPt : corners) {
                 float[] a = project3D(cPt[0], cPt[1], hz, rx, ry, scale, cx, cy);
                 float[] b = project3D(cPt[2], cPt[3], hz, rx, ry, scale, cx, cy);
-                drawBarCap(canvas,a[0], a[1], b[0], b[1], miterLinePaint);
+                canvas.drawLine(a[0], a[1], b[0], b[1], miterLinePaint);
             }
         }
 
