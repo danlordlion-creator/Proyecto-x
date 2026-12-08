@@ -210,8 +210,8 @@ public class GeometryEngine {
         }
 
         return new double[]{
-                clamp(0.5 * (first[0] + last[0]), -hw + 0.25, hw - 0.25),
-                clamp(0.5 * (first[1] + last[1]), -hh + 0.25, hh - 0.25)
+                clamp(0.5 * (first[0] + last[0]), -hw + 0.5, hw - 0.5),
+                clamp(0.5 * (first[1] + last[1]), -hh + 0.5, hh - 0.5)
         };
     }
 
@@ -243,6 +243,12 @@ public class GeometryEngine {
         double frameHalf = Math.max(0.25, m.frameFaceCm * 0.5);
         double innerHalf = Math.max(0.25, m.infillFaceCm * 0.5);
 
+        List<double[]> baseBoxPoly = new ArrayList<>();
+        baseBoxPoly.add(new double[]{-hw, -hh});
+        baseBoxPoly.add(new double[]{hw, -hh});
+        baseBoxPoly.add(new double[]{hw, hh});
+        baseBoxPoly.add(new double[]{-hw, hh});
+
         for (int idx = 0; idx < m.customStrokes.size(); idx++) {
             ProjectModel.CustomStroke stroke = m.customStrokes.get(idx);
             if (stroke.pointsCm.size() < 2) continue;
@@ -251,7 +257,7 @@ public class GeometryEngine {
             double[] p1 = stroke.pointsCm.get(stroke.pointsCm.size() - 1);
             double dx = p1[0] - p0[0];
             double dy = p1[1] - p0[1];
-            if (Math.hypot(dx, dy) < 0.5) continue;
+            if (Math.hypot(dx, dy) < 0.3) continue;
 
             double[] anchor = findStrokeAnchorInsideFrame(stroke, hw, hh);
             double sMidX = anchor[0];
@@ -280,13 +286,11 @@ public class GeometryEngine {
             }
 
             List<double[]> compPoly = buildExactCompartmentPolygon(
-                    sMidX, sMidY, hw, hh, compartmentWalls, innerHalf
+                    sMidX, sMidY, hw, hh, compartmentWalls, Math.min(minGap, innerHalf)
             );
-            if (compPoly.size() < 3) continue;
-
-            double[] seedPt = projectSeedInsidePolygon(sMidX, sMidY, compPoly, compartmentWalls, innerHalf * 0.5);
-            double seedX = seedPt[0];
-            double seedY = seedPt[1];
+            if (compPoly.size() < 3) {
+                compPoly = baseBoxPoly;
+            }
 
             double minProj = Double.POSITIVE_INFINITY;
             double maxProj = Double.NEGATIVE_INFINITY;
@@ -297,14 +301,24 @@ public class GeometryEngine {
             }
 
             double totalSpan = maxProj - minProj;
-            if (totalSpan < barW + 0.2) continue;
+            if (totalSpan < barW * 0.5) {
+                compPoly = baseBoxPoly;
+                minProj = Double.POSITIVE_INFINITY;
+                maxProj = Double.NEGATIVE_INFINITY;
+                for (double[] v : compPoly) {
+                    double p = nx * v[0] + ny * v[1];
+                    if (p < minProj) minProj = p;
+                    if (p > maxProj) maxProj = p;
+                }
+                totalSpan = maxProj - minProj;
+            }
 
             int maxTheoretical = Math.max(1, Math.min(40,
                     (int) Math.floor((totalSpan - minGap) / (barW + minGap))));
             int validMaxCopies = 1;
             for (int cand = maxTheoretical; cand >= 1; cand--) {
                 if (canFitAllMembersInCompartment(cand, minProj, maxProj, barW, minGap,
-                        seedX, seedY, ux, uy, nx, ny, compPoly)) {
+                        sMidX, sMidY, ux, uy, nx, ny, compPoly)) {
                     validMaxCopies = cand;
                     break;
                 }
@@ -320,9 +334,9 @@ public class GeometryEngine {
 
             double uniformGap = (targetCount == 1)
                     ? Math.max(0.0, (totalSpan - barW) * 0.5)
-                    : Math.max(minGap, (totalSpan - targetCount * barW) / (targetCount + 1.0));
+                    : Math.max(0.0, (totalSpan - targetCount * barW) / (targetCount + 1.0));
             double pitch = uniformGap + barW;
-            double seedProj = nx * seedX + ny * seedY;
+            double seedProj = nx * sMidX + ny * sMidY;
 
             List<ProjectModel.CutPiece> placedInGroup = new ArrayList<>();
             String modeLabel = isStraight ? "Recta" : "Diagonal";
@@ -334,22 +348,30 @@ public class GeometryEngine {
                         ? (0.5 * (minProj + maxProj))
                         : (minProj + uniformGap + halfBar + (c - 1) * pitch);
 
-                double ox = seedX + nx * (lineProj - seedProj);
-                double oy = seedY + ny * (lineProj - seedProj);
+                double ox = sMidX + nx * (lineProj - seedProj);
+                double oy = sMidY + ny * (lineProj - seedProj);
 
                 double[] spanCenter = intersectLineWithPolygon(ox, oy, ux, uy, compPoly);
+                if (spanCenter == null) {
+                    spanCenter = intersectLineWithPolygon(ox, oy, ux, uy, baseBoxPoly);
+                }
+                if (spanCenter == null) continue;
+
                 double[] spanLeft = intersectLineWithPolygon(ox - nx * halfBar, oy - ny * halfBar, ux, uy, compPoly);
                 double[] spanRight = intersectLineWithPolygon(ox + nx * halfBar, oy + ny * halfBar, ux, uy, compPoly);
 
-                if (spanCenter == null || spanLeft == null || spanRight == null) {
-                    continue;
+                double tStart = spanCenter[0];
+                double tEnd = spanCenter[1];
+                if (spanLeft != null && spanRight != null) {
+                    double lStart = Math.max(tStart, Math.max(spanLeft[0], spanRight[0]));
+                    double lEnd = Math.min(tEnd, Math.min(spanLeft[1], spanRight[1]));
+                    if (lEnd - lStart >= Math.max(barW * 0.5, 1.0)) {
+                        tStart = lStart;
+                        tEnd = lEnd;
+                    }
                 }
 
-                double tStart = Math.max(spanCenter[0], Math.max(spanLeft[0], spanRight[0]));
-                double tEnd = Math.min(spanCenter[1], Math.min(spanLeft[1], spanRight[1]));
-                if (tEnd - tStart < Math.max(barW * 0.75, 1.2)) {
-                    continue;
-                }
+                if (tEnd - tStart < 0.8) continue;
 
                 CapIntersection capA = computeEndCapGeometry(
                         ox, oy, ux, uy, nx, ny, halfBar, tStart, true, compPoly, compartmentWalls
@@ -365,14 +387,6 @@ public class GeometryEngine {
                         capB.leftPt
                 };
 
-                if (!isContourInsideCompartment(contour, compPoly)) {
-                    double[] aL = new double[]{ox - nx * halfBar + ux * spanLeft[0], oy - ny * halfBar + uy * spanLeft[0]};
-                    double[] aR = new double[]{ox + nx * halfBar + ux * spanRight[0], oy + ny * halfBar + uy * spanRight[0]};
-                    double[] bR = new double[]{ox + nx * halfBar + ux * spanRight[1], oy + ny * halfBar + uy * spanRight[1]};
-                    double[] bL = new double[]{ox - nx * halfBar + ux * spanLeft[1], oy - ny * halfBar + uy * spanLeft[1]};
-                    contour = new double[][]{aL, aR, bR, bL};
-                }
-
                 double pAx = 0.5 * (contour[0][0] + contour[1][0]);
                 double pAy = 0.5 * (contour[0][1] + contour[1][1]);
                 double pBx = 0.5 * (contour[2][0] + contour[3][0]);
@@ -382,7 +396,7 @@ public class GeometryEngine {
                 double edgeLeftLen = Math.hypot(contour[3][0] - contour[0][0], contour[3][1] - contour[0][1]);
                 double edgeRightLen = Math.hypot(contour[2][0] - contour[1][0], contour[2][1] - contour[1][1]);
                 double realCutLen = Math.max(centerLen, Math.max(edgeLeftLen, edgeRightLen));
-                if (realCutLen < Math.max(barW * 0.75, 1.2)) continue;
+                if (realCutLen < 0.8) continue;
 
                 String cutDesc = String.format(Locale.US,
                         "Ext. A: %.1f° tubo (%.1f° tronz., %s) | Ext. B: %.1f° tubo (%.1f° tronz., %s) [%s #%d]",
@@ -441,31 +455,22 @@ public class GeometryEngine {
         double totalSpan = maxProj - minProj;
         double halfBar = barW * 0.5;
         if (count == 1) {
-            return totalSpan >= barW;
+            return totalSpan >= barW * 0.5;
         }
         double uniformGap = (totalSpan - count * barW) / (count + 1.0);
-        if (uniformGap < minGap - 1e-4) return false;
+        if (uniformGap < minGap - 0.15) return false;
 
         double pitch = uniformGap + barW;
         double seedProj = nx * seedX + ny * seedY;
-        double minValidLen = Math.max(barW * 0.85, 1.5);
+        double minValidLen = Math.max(barW * 0.5, 1.0);
 
         for (int c = 1; c <= count; c++) {
             double lineProj = minProj + uniformGap + halfBar + (c - 1) * pitch;
-            if (lineProj - halfBar < minProj + minGap - 1e-3 || lineProj + halfBar > maxProj - minGap + 1e-3) {
-                return false;
-            }
             double ox = seedX + nx * (lineProj - seedProj);
             double oy = seedY + ny * (lineProj - seedProj);
 
             double[] spanCenter = intersectLineWithPolygon(ox, oy, ux, uy, compPoly);
-            double[] spanLeft = intersectLineWithPolygon(ox - nx * halfBar, oy - ny * halfBar, ux, uy, compPoly);
-            double[] spanRight = intersectLineWithPolygon(ox + nx * halfBar, oy + ny * halfBar, ux, uy, compPoly);
-            if (spanCenter == null || spanLeft == null || spanRight == null) return false;
-
-            double tStart = Math.max(spanCenter[0], Math.max(spanLeft[0], spanRight[0]));
-            double tEnd = Math.min(spanCenter[1], Math.min(spanLeft[1], spanRight[1]));
-            if (tEnd - tStart < minValidLen) {
+            if (spanCenter == null || (spanCenter[1] - spanCenter[0]) < minValidLen) {
                 return false;
             }
         }
@@ -482,7 +487,7 @@ public class GeometryEngine {
         poly.add(new double[]{hw, hh});
         poly.add(new double[]{-hw, hh});
 
-        double pad = Math.max(0.2, wallClearance);
+        double pad = Math.max(0.15, wallClearance);
         for (WallMember w : walls) {
             if (w.outerBorder) continue;
 
@@ -494,12 +499,12 @@ public class GeometryEngine {
             double cy = w.y1 + w.uy * tClamped;
             double dist = Math.hypot(seedX - cx, seedY - cy);
 
-            if (dist > pad * 0.25 && wallCrossesPolygon(w, poly)) {
+            if (dist > pad * 0.2 && wallCrossesPolygon(w, poly)) {
                 double sideVal = (seedX - w.x1) * w.nx + (seedY - w.y1) * w.ny;
                 if (Math.abs(sideVal) > 1e-5) {
                     double hnx = (sideVal >= 0) ? w.nx : -w.nx;
                     double hny = (sideVal >= 0) ? w.ny : -w.ny;
-                    double shift = Math.max(pad, w.halfThickness);
+                    double shift = Math.min(pad, w.halfThickness);
                     double px = w.x1 + hnx * shift;
                     double py = w.y1 + hny * shift;
                     List<double[]> clipped = clipPolygonHalfPlane(poly, px, py, hnx, hny);
@@ -560,67 +565,6 @@ public class GeometryEngine {
         return inside;
     }
 
-    private static boolean isContourInsideCompartment(double[][] contour, List<double[]> poly) {
-        if (contour == null || contour.length < 4) return false;
-        double cx = 0.0, cy = 0.0;
-        for (double[] v : poly) {
-            cx += v[0];
-            cy += v[1];
-        }
-        cx /= poly.size();
-        cy /= poly.size();
-
-        for (double[] pt : contour) {
-            double tx = pt[0] + (cx - pt[0]) * 1e-4;
-            double ty = pt[1] + (cy - pt[1]) * 1e-4;
-            if (!pointInPolygon(tx, ty, poly)) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private static double[] projectSeedInsidePolygon(double sx, double sy,
-                                                     List<double[]> poly,
-                                                     List<WallMember> walls,
-                                                     double pad) {
-        if (pointInPolygon(sx, sy, poly) && !hitsWallMembers(sx, sy, walls, pad)) {
-            return new double[]{sx, sy};
-        }
-        double cx = 0.0, cy = 0.0;
-        for (double[] v : poly) {
-            cx += v[0];
-            cy += v[1];
-        }
-        cx /= poly.size();
-        cy /= poly.size();
-        for (int step = 1; step <= 25; step++) {
-            double alpha = step / 25.0;
-            double tx = sx + (cx - sx) * alpha;
-            double ty = sy + (cy - sy) * alpha;
-            if (pointInPolygon(tx, ty, poly) && !hitsWallMembers(tx, ty, walls, pad * 0.8)) {
-                return new double[]{tx, ty};
-            }
-        }
-        return new double[]{cx, cy};
-    }
-
-    private static boolean hitsWallMembers(double px, double py, List<WallMember> walls, double pad) {
-        for (WallMember w : walls) {
-            if (w.outerBorder) continue;
-            double dx = w.x2 - w.x1, dy = w.y2 - w.y1;
-            double lenSq = dx * dx + dy * dy;
-            if (lenSq < 1e-6) continue;
-            double t = clamp(((px - w.x1) * dx + (py - w.y1) * dy) / lenSq, 0.0, 1.0);
-            double cx = w.x1 + t * dx;
-            double cy = w.y1 + t * dy;
-            if (Math.hypot(px - cx, py - cy) < pad + w.halfThickness * 0.4) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     private static double[] intersectLineWithPolygon(double ox, double oy,
                                                      double ux, double uy,
                                                      List<double[]> poly) {
@@ -637,7 +581,7 @@ public class GeometryEngine {
             double qpy = a[1] - oy;
             if (Math.abs(denom) < 1e-9) {
                 double inward = qpx * (-edy) + qpy * edx;
-                if (inward < -1e-5) return null;
+                if (inward < -1e-4) return null;
             } else {
                 double t = (qpx * edy - qpy * edx) / denom;
                 if (denom > 0) {
@@ -647,7 +591,7 @@ public class GeometryEngine {
                 }
             }
         }
-        if (Double.isInfinite(tEnter) || Double.isInfinite(tExit) || tExit <= tEnter + 1e-5) {
+        if (Double.isInfinite(tEnter) || Double.isInfinite(tExit) || tExit <= tEnter + 1e-4) {
             return null;
         }
         return new double[]{tEnter, tExit};
