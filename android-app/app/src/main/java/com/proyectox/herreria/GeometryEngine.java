@@ -8,12 +8,17 @@ private static double[] trimRay(double ox,double oy,double ux,double uy,double m
 double bestT=maxRay;double bestAng=90;
 for(double[] w:walls){double wx1=w[0],wy1=w[1],wx2=w[2],wy2=w[3],half=w[4];double wdx=wx2-wx1,wdy=wy2-wy1;double wLen=Math.hypot(wdx,wdy);if(wLen<1e-9)continue;double wux=wdx/wLen,wuy=wdy/wLen;double denom=ux*wdy-uy*wdx;if(Math.abs(denom)<1e-9)continue;double wnx=-wdy/wLen,wny=wdx/wLen;double side=((ox-wx1)*wnx+(oy-wy1)*wny)>=0?1:-1;double ox2=wx1+wnx*half*side,oy2=wy1+wny*half*side;double qpx=ox2-ox,qpy=oy2-oy;double t=(qpx*wdy-qpy*wdx)/denom;double u=(qpx*uy-qpy*ux)/denom;if(t>=0&&t<bestT&&u>=-0.001&&u<=wLen+0.001){bestT=t;double a=Math.toDegrees(Math.acos(clamp(Math.abs(ux*wux+uy*wuy),0,1)));if(a<20)a=20;if(a>90)a=90;bestAng=a;}}return new double[]{bestT,bestAng};}
 private static boolean hits(double px,double py,List<double[]> walls,double r){for(double[] w:walls){double dx=w[2]-w[0],dy=w[3]-w[1];double l2=dx*dx+dy*dy;if(l2<1e-9)continue;double t=clamp(((px-w[0])*dx+(py-w[1])*dy)/l2,0,1);double cx=w[0]+dx*t,cy=w[1]+dy*t;if(Math.hypot(px-cx,py-cy)<=r)return true;}return false;}
-private static double[] cellSpan(double sx,double sy,double hw,double hh,double nx,double ny,List<double[]> walls,double probe){
-double sp=nx*sx+ny*sy;double step=0.25;double max=Math.hypot(hw*2,hh*2);double mn=sp,mx=sp;
-for(double d=step;d<=max;d+=step){double cp=sp-d;double x=sx+nx*(cp-sp),y=sy+ny*(cp-sp);if(Math.abs(x)>hw||Math.abs(y)>hh)break;if(hits(x,y,walls,probe))break;mn=cp;}
-for(double d=step;d<=max;d+=step){double cp=sp+d;double x=sx+nx*(cp-sp),y=sy+ny*(cp-sp);if(Math.abs(x)>hw||Math.abs(y)>hh)break;if(hits(x,y,walls,probe))break;mx=cp;}
-return new double[]{mn,mx};}
 private static double tip(double half,double ang){if(ang>=89)return 0;return Math.min(half*2,half/Math.tan(Math.toRadians(Math.max(20,ang))));}
+// Caja de la celda: camina N,S,E,O desde semilla hasta pared. Proyecta sus 4 esquinas sobre la normal = vano real, sin que una diagonal que cruza lo recorte.
+private static double[] cellSpanBox(double sx,double sy,double hw,double hh,double nx,double ny,List<double[]> walls,double probe){
+double x0=sx,x1=sx,y0=sy,y1=sy;
+for(double d=0.25;d<=hw*2+hh*2;d+=0.25){double x=sx+d;if(Math.abs(x)>hw)break;if(hits(x,sy,walls,probe))break;x1=x;}
+for(double d=0.25;d<=hw*2+hh*2;d+=0.25){double x=sx-d;if(Math.abs(x)>hw)break;if(hits(x,sy,walls,probe))break;x0=x;}
+for(double d=0.25;d<=hw*2+hh*2;d+=0.25){double y=sy+d;if(Math.abs(y)>hh)break;if(hits(sx,y,walls,probe))break;y1=y;}
+for(double d=0.25;d<=hw*2+hh*2;d+=0.25){double y=sy-d;if(Math.abs(y)>hh)break;if(hits(sx,y,walls,probe))break;y0=y;}
+double[] xs={x0,x0,x1,x1},ys={y0,y1,y0,y1};double mn=1e9,mx=-1e9;
+for(int i=0;i<4;i++){double p=nx*xs[i]+ny*ys[i];if(p<mn)mn=p;if(p>mx)mx=p;}
+return new double[]{mn,mx};}
 public static void calculate(ProjectModel m){
 if(m==null)return;double c=2.54;
 m.frameFaceCm=m.frameEdgeOn?m.frameSideBIn*c:m.frameSideAIn*c;m.frameDepthCm=m.frameEdgeOn?m.frameSideAIn*c:m.frameSideBIn*c;
@@ -41,15 +46,8 @@ ProjectModel.CustomStroke st=m.customStrokes.get(si);if(st==null||st.pointsCm.si
 double[] f=st.pointsCm.get(0),l=st.pointsCm.get(st.pointsCm.size()-1);
 double sx=clamp((f[0]+l[0])/2,-hw+0.05,hw-0.05),sy=clamp((f[1]+l[1])/2,-hh+0.05,hh-0.05);
 double drawn=Math.toDegrees(Math.atan2(l[1]-f[1],l[0]-f[0]));double snapped=Math.round(drawn/45.0)*45.0;double fin=snapped+st.angleOffsetDeg+m.brushTiltAdjustDeg;double rad=Math.toRadians(fin);
-double ux=Math.cos(rad),uy=Math.sin(rad),nx=-uy,ny=ux;
-double[] span=cellSpan(sx,sy,hw,hh,nx,ny,walls,Math.max(0.2,half*0.65));
-double spanLen=Math.max(0,span[1]-span[0]);
-int maxBy=Math.max(1,(int)Math.floor((spanLen-MIN_GAP_CM)/(barThick+MIN_GAP_CM)));maxBy=Math.min(40,maxBy);
-if(si==m.activeStrokeIndex)activeMax=maxBy;
-int wanted=Math.max(1,st.copies);int placed=Math.min(wanted,maxBy);
-double gap=Math.max(MIN_GAP_CM,(spanLen-placed*barThick)/(placed+1.0));
-if(si==m.activeStrokeIndex){activeGap=gap;activePlaced=placed;}
-double ref=ux*sx+uy*sy;
+double ux=Math.cos(rad
+cd ~/ProyectoX_App && cat >> android-app/app/src/main/java/com/proyectox/herreria/GeometryEngine.java << 'JAVA'
 for(int idx=0;idx<placed;idx++){
 if(st.skippedIndices.contains(idx+1)||st.skippedIndices.contains(idx))continue;
 double proj=placed==1?(span[0]+span[1])/2:span[0]+gap+half+idx*(barThick+gap);
@@ -57,23 +55,17 @@ double cx=nx*proj+ux*ref,cy=ny*proj+uy*ref;
 double maxRay=Math.hypot(hw*2,hh*2)*2;
 double[] fw=trimRay(cx,cy,ux,uy,maxRay,walls);double[] bw=trimRay(cx,cy,-ux,-uy,maxRay,walls);
 double x1=cx-ux*bw[0],y1=cy-uy*bw[0],x2=cx+ux*fw[0],y2=cy+uy*fw[0];
-double len=Math.hypot(x2-x1,y2-y1);
-double cutLen=Math.max(0,len+tip(half,fw[1])+tip(half,bw[1]));
-String ca=String.format("%.0f deg / %.0f deg",bw[1],fw[1]);
-ProjectModel.CutPiece p=new ProjectModel.CutPiece("Grupo #"+(si+1),m.infillProfileName,1,cutLen,ca,x1,y1,x2,y2);
+double len=Math.hypot(x2-x1,y2-y1);double cutLen=Math.max(0,len+tip(half,fw[1])+tip(half,bw[1]));
+ProjectModel.CutPiece p=new ProjectModel.CutPiece("Grupo #"+(si+1),m.infillProfileName,1,cutLen,String.format("%.0f deg / %.0f deg",bw[1],fw[1]),x1,y1,x2,y2);
 p.sourceStrokeIndex=si;p.generatedMemberIndex=idx;p.cutAngleADeg=bw[1];p.cutAngleBDeg=fw[1];infill.add(p);
-walls.add(new double[]{x1,y1,x2,y2,half});
-}
-}
-}else if(m.infillType!=ProjectModel.InfillType.NONE){
-double ang=0;if(m.infillType==ProjectModel.InfillType.VERTICAL)ang=90;else if(m.infillType==ProjectModel.InfillType.DIAGONAL)ang=45;else if(m.infillType==ProjectModel.InfillType.CROSS_HV)ang=90;else if(m.infillType==ProjectModel.InfillType.CROSS_X)ang=45;
+walls.add(new double[]{x1,y1,x2,y2,half});}}}
+else if(m.infillType!=ProjectModel.InfillType.NONE){
+double ang=m.infillType==ProjectModel.InfillType.VERTICAL?90:m.infillType==ProjectModel.InfillType.DIAGONAL?45:0;
 double rad=Math.toRadians(ang),ux=Math.cos(rad),uy=Math.sin(rad),nx=-uy,ny=ux;
-double[] span=cellSpan(0,0,hw,hh,nx,ny,walls,Math.max(0.2,half*0.65));double spanLen=Math.max(0,span[1]-span[0]);
+double[] span=cellSpanBox(0,0,hw,hh,nx,ny,walls,Math.max(0.2,half*0.65));double spanLen=Math.max(0,span[1]-span[0]);
 int maxBy=Math.max(1,(int)Math.floor((spanLen-MIN_GAP_CM)/(barThick+MIN_GAP_CM)));activeMax=maxBy;
 int placed=Math.min(Math.max(1,m.infillCount),maxBy);double gap=Math.max(MIN_GAP_CM,(spanLen-placed*barThick)/(placed+1.0));activeGap=gap;activePlaced=placed;
-for(int idx=0;idx<placed;idx++){double proj=placed==1?(span[0]+span[1])/2:span[0]+gap+half+idx*(barThick+gap);double cx=nx*proj,cy=ny*proj;double maxRay=Math.hypot(hw*2,hh*2)*2;double[] fw=trimRay(cx,cy,ux,uy,maxRay,walls);double[] bw=trimRay(cx,cy,-ux,-uy,maxRay,walls);double x1=cx-ux*bw[0],y1=cy-uy*bw[0],x2=cx+ux*fw[0],y2=cy+uy*fw[0];double len=Math.hypot(x2-x1,y2-y1);double cutLen=Math.max(0,len+tip(half,fw[1])+tip(half,bw[1]));ProjectModel.CutPiece p=new ProjectModel.CutPiece("Interior",m.infillProfileName,1,cutLen,String.format("%.0f deg / %.0f deg",bw[1],fw[1]),x1,y1,x2,y2);p.cutAngleADeg=bw[1];p.cutAngleBDeg=fw
-[1];infill.add(p);}
-}
+for(int idx=0;idx<placed;idx++){double proj=placed==1?(span[0]+span[1])/2:span[0]+gap+half+idx*(barThick+gap);double cx=nx*proj,cy=ny*proj;double maxRay=Math.hypot(hw*2,hh*2)*2;double[] fw=trimRay(cx,cy,ux,uy,maxRay,walls);double[] bw=trimRay(cx,cy,-ux,-uy,maxRay,walls);double x1=cx-ux*bw[0],y1=cy-uy*bw[0],x2=cx+ux*fw[0],y2=cy+uy*fw[0];double len=Math.hypot(x2-x1,y2-y1);double cutLen=Math.max(0,len+tip(half,fw[1])+tip(half,bw[1]));ProjectModel.CutPiece p=new ProjectModel.CutPiece("Interior",m.infillProfileName,1,cutLen,String.format("%.0f deg / %.0f deg",bw[1],fw[1]),x1,y1,x2,y2);p.cutAngleADeg=bw[1];p.cutAngleBDeg=fw[1];infill.add(p);}}
 m.maxAllowedCopiesForActiveStroke=activeMax;m.clearSpacingCm=Math.max(0,activeGap);m.centerToCenterSpacingCm=m.clearSpacingCm+barThick;
 if(m.infillType==ProjectModel.InfillType.CUSTOM_BRUSH&&m.activeStrokeIndex>=0&&m.activeStrokeIndex<m.customStrokes.size())m.spacingAdvisory="Grupo #"+(m.activeStrokeIndex+1)+": "+activePlaced+" pz | Luz libre uniforme: "+String.format("%.1f cm",m.clearSpacingCm);
 else if(!infill.isEmpty())m.spacingAdvisory="Relleno: "+activePlaced+" pz | Luz libre uniforme: "+String.format("%.1f cm",m.clearSpacingCm);
