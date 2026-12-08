@@ -151,16 +151,11 @@ public class GeometryEngine {
             double sMidX = seedPt[0];
             double sMidY = seedPt[1];
 
-            CellRegion cell = buildConnectedCellRegion(sMidX, sMidY, hw, hh, baseWalls, halfBar, effHalfBar);
-            double[] rayBounds = measureInnerFaceSpan(sMidX, sMidY, nx, ny, baseWalls, halfBar, Math.hypot(inW, inH) * 2.0);
-            double[] spanBounds = (rayBounds != null) ? rayBounds : cell.projectBounds(nx, ny, effHalfBar);
+            CellRegion cell = buildConnectedCellRegion(sMidX, sMidY, hw, hh, baseWalls, effHalfBar);
+            double[] spanBounds = cell.projectBounds(nx, ny, effHalfBar);
             double minSpanProj = spanBounds[0];
             double maxSpanProj = spanBounds[1];
             double rawClearSpan = Math.max(0.0, maxSpanProj - minSpanProj);
-            // CORRECCION BORDE A BORDE: el span muestreado pierde ~1.9cm por pad+kerf.
-            // Para recta, el span exacto es el interior, sin kerf ni pad.
-            if (isStraight) { rawClearSpan = (Math.abs(nx) > 0.5) ? inW : inH; }
-            else { rawClearSpan = Math.max(0.0, rawClearSpan + 2.0 * effHalfBar); }
 
             int maxByClear = Math.max(1, (int) Math.floor((rawClearSpan - minGap) / (barW + minGap)));
             maxByClear = Math.min(40, maxByClear);
@@ -249,7 +244,6 @@ public class GeometryEngine {
         m.maxAllowedCopiesForActiveStroke = activeMaxCopies;
         if (totalPiecesAdded > 0 && gapSamples > 0) {
             double avgGap = sumUniformGaps / gapSamples;
-            // La luz que se muestra es la del grupo/espacio activo, no el promedio de todos
             double shownGap = (activeGap >= 0.0) ? activeGap : avgGap;
             m.clearSpacingCm = shownGap;
             avgGap = shownGap;
@@ -282,14 +276,12 @@ public class GeometryEngine {
             }
             double minP = Double.POSITIVE_INFINITY;
             double maxP = Double.NEGATIVE_INFINITY;
-            double halfCellAlongN = 0.5 * step * (Math.abs(nx) + Math.abs(ny));
+            double pad = step * 0.5;
             for (double[] pt : openPoints) {
                 double pr = nx * pt[0] + ny * pt[1];
-                if (pr < minP) minP = pr;
-                if (pr > maxP) maxP = pr;
+                if (pr - pad < minP) minP = pr - pad;
+                if (pr + pad > maxP) maxP = pr + pad;
             }
-            minP = minP - halfCellAlongN;
-            maxP = maxP + halfCellAlongN;
             if (maxP - minP < effHalfBar * 2.0) {
                 double mid = 0.5 * (minP + maxP);
                 return new double[]{mid - effHalfBar, mid + effHalfBar};
@@ -343,7 +335,7 @@ public class GeometryEngine {
 
     private static CellRegion buildConnectedCellRegion(double seedX, double seedY,
                                                        double hw, double hh,
-                                                       List<double[]> walls, double halfBar, double effHalfBar) {
+                                                       List<double[]> walls, double effHalfBar) {
         double maxSide = Math.max(hw * 2.0, hh * 2.0);
         double step = Math.max(0.4, Math.min(1.0, maxSide / 110.0));
         int cols = Math.max(4, (int) Math.ceil((hw * 2.0) / step));
@@ -353,17 +345,12 @@ public class GeometryEngine {
         double cellStep = Math.min(dx, dy);
         double wallBlockRadius = Math.max(cellStep * 0.62, Math.min(effHalfBar * 0.45, cellStep * 0.85));
 
-        List<double[]> frameWalls = walls.subList(0, Math.min(4, walls.size()));
-        List<double[]> innerDividers = walls.size() > 4 ? walls.subList(4, walls.size()) : Collections.emptyList();
-        double dividerEdgeRadius = Math.max(wallBlockRadius, halfBar);
-
         boolean[][] blocked = new boolean[cols][rows];
         for (int ix = 0; ix < cols; ix++) {
             double px = -hw + (ix + 0.5) * dx;
             for (int iy = 0; iy < rows; iy++) {
                 double py = -hh + (iy + 0.5) * dy;
-                blocked[ix][iy] = hitsWallSegments(px, py, frameWalls, wallBlockRadius)
-                        || hitsWallSegments(px, py, innerDividers, dividerEdgeRadius);
+                blocked[ix][iy] = hitsWallSegments(px, py, walls, wallBlockRadius);
             }
         }
 
@@ -430,46 +417,6 @@ public class GeometryEngine {
         return new CellRegion(cellStep, pts, sumX / pts.size(), sumY / pts.size());
     }
 
-    private static double[] measureInnerFaceSpan(double ox, double oy,
-                                                 double nx, double ny,
-                                                 List<double[]> walls, double halfBar,
-                                                 double maxRay) {
-        double posDist = maxRay;
-        double negDist = maxRay;
-        double posFaceInset = 0.0;
-        double negFaceInset = 0.0;
-
-        for (int i = 0; i < walls.size(); i++) {
-            double[] w = walls.get(i);
-            double wx1 = w[0], wy1 = w[1], wx2 = w[2], wy2 = w[3];
-            double wdx = wx2 - wx1, wdy = wy2 - wy1;
-            if (Math.hypot(wdx, wdy) < 1e-4) continue;
-
-            double denom = nx * wdy - ny * wdx;
-            if (Math.abs(denom) <= 1e-6) continue;
-
-            double qpx = wx1 - ox, qpy = wy1 - oy;
-            double tRay = (qpx * wdy - qpy * wdx) / denom;
-            double uSeg = (qpx * ny - qpy * nx) / denom;
-            if (uSeg >= -0.02 && uSeg <= 1.02) {
-                double faceInset = (i >= 4) ? halfBar : 0.0;
-                if (tRay > 0.05 && tRay < posDist) {
-                    posDist = tRay;
-                    posFaceInset = faceInset;
-                } else if (tRay < -0.05 && (-tRay) < negDist) {
-                    negDist = -tRay;
-                    negFaceInset = faceInset;
-                }
-            }
-        }
-
-        if (posDist >= maxRay * 0.9 || negDist >= maxRay * 0.9) return null;
-        double seedProj = ox * nx + oy * ny;
-        double minP = seedProj - Math.max(0.0, negDist - negFaceInset);
-        double maxP = seedProj + Math.max(0.0, posDist - posFaceInset);
-        return new double[]{minP, maxP};
-    }
-
     private static double[] trimRayAgainstWalls(double ox, double oy, double ux, double uy,
                                                  double maxRay, List<double[]> walls) {
         double posT = maxRay;
@@ -527,38 +474,6 @@ public class GeometryEngine {
             }
         }
         return new double[]{cx, cy};
-    }
-
-    private static double[] computeExactConnectedNormalSpan(double seedX, double seedY,
-                                                           double seedProj, double refAlong,
-                                                           double hw, double hh,
-                                                           double ux, double uy,
-                                                           double nx, double ny,
-                                                           List<double[]> walls, double halfBar) {
-        CellRegion cell = buildConnectedCellRegion(seedX, seedY, hw, hh, walls, halfBar, halfBar);
-        return cell.projectBounds(nx, ny, halfBar);
-    }
-
-    private static double[] findBestAnchorAlongBar(double baseX, double baseY,
-                                                   double ux, double uy,
-                                                   double refX, double refY,
-                                                   double hw, double hh,
-                                                   List<double[]> walls, double pad) {
-        return findConnectedPointAlongBar(baseX, baseY, ux, uy, refX, refY, hw, hh, walls, pad);
-    }
-
-    private static double[] computeBarIntervalAlongLine(double anchorX, double anchorY,
-                                                        double ux, double uy,
-                                                        double nx, double ny,
-                                                        List<double[]> walls, double halfBar,
-                                                        double hw, double hh) {
-        double maxRay = Math.hypot(hw * 2.0, hh * 2.0);
-        double[] leftRay = trimRayAgainstWalls(anchorX - nx * halfBar, anchorY - ny * halfBar, ux, uy, maxRay, walls);
-        double[] centerRay = trimRayAgainstWalls(anchorX, anchorY, ux, uy, maxRay, walls);
-        double[] rightRay = trimRayAgainstWalls(anchorX + nx * halfBar, anchorY + ny * halfBar, ux, uy, maxRay, walls);
-        double posT = Math.min(leftRay[0], Math.min(centerRay[0], rightRay[0]));
-        double negT = Math.min(leftRay[1], Math.min(centerRay[1], rightRay[1]));
-        return new double[]{negT, posT, centerRay[3], centerRay[2]};
     }
 
     private static boolean hitsWallSegments(double px, double py, List<double[]> walls, double pad) {
@@ -804,7 +719,7 @@ public class GeometryEngine {
         } else if (m.infillType == ProjectModel.InfillType.DIAGONAL) {
             addDiagonalDirection(m, inW, inH, barW, count, true, "Diag. /");
             if (m.enableSecondDirection && m.secondCount > 0) {
-                addDiagonalDirection(m, inW, inH, barW, m.secondCount, false, "Diag. \\");
+                addDiagonalDirection(m, inW, inH, barW, m.secondCount, false, "Diag. \");
             }
         }
     }
@@ -1186,27 +1101,4 @@ public class GeometryEngine {
         res.netMaterialCost = (totalBoughtCm - res.usableScrapCm) * costPerCm;
         return res;
     }
-
-    private static double[] computeConnectedSpanBounds(double seedX, double seedY,
-                                                         double hw, double hh,
-                                                         double ux, double uy,
-                                                         double nx, double ny,
-                                                         List<double[]> walls, double effHalfBar) {
-        CellRegion cell = buildConnectedCellRegion(seedX, seedY, hw, hh, walls, effHalfBar, effHalfBar);
-        return cell.projectBounds(nx, ny, effHalfBar);
-    }
-
-    private static double[] findConnectedPointAlongBar(double baseX, double baseY,
-                                                       double ux, double uy,
-                                                       double seedX, double seedY,
-                                                       double hw, double hh,
-                                                       List<double[]> walls, double effHalfBar) {
-        CellRegion cell = buildConnectedCellRegion(seedX, seedY, hw, hh, walls, effHalfBar, effHalfBar);
-        double nx = -uy;
-        double ny = ux;
-        double targetProj = nx * baseX + ny * baseY;
-        return cell.findBestAnchorAtProj(targetProj, ux, uy, nx, ny, walls, effHalfBar);
-    }
 }
-
-// PARCHE LUZ NO APLICADO - BUSCA gap=

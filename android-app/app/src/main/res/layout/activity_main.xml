@@ -136,7 +136,6 @@
                 android:textSize="12sp" />
         </LinearLayout>
 
-        <!-- Control del grupo / trazo activo: cantidad e inclinación -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
