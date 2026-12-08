@@ -277,12 +277,14 @@ public class GeometryEngine {
             }
             double minP = Double.POSITIVE_INFINITY;
             double maxP = Double.NEGATIVE_INFINITY;
-            double pad = step * 0.5;
+            double halfCellAlongN = 0.5 * step * (Math.abs(nx) + Math.abs(ny));
             for (double[] pt : openPoints) {
                 double pr = nx * pt[0] + ny * pt[1];
-                if (pr - pad < minP) minP = pr - pad;
-                if (pr + pad > maxP) maxP = pr + pad;
+                if (pr < minP) minP = pr;
+                if (pr > maxP) maxP = pr;
             }
+            minP = minP - halfCellAlongN;
+            maxP = maxP + halfCellAlongN;
             if (maxP - minP < effHalfBar * 2.0) {
                 double mid = 0.5 * (minP + maxP);
                 return new double[]{mid - effHalfBar, mid + effHalfBar};
