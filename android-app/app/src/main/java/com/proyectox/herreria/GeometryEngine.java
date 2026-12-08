@@ -151,7 +151,7 @@ public class GeometryEngine {
             double sMidX = seedPt[0];
             double sMidY = seedPt[1];
 
-            CellRegion cell = buildConnectedCellRegion(sMidX, sMidY, hw, hh, baseWalls, effHalfBar);
+            CellRegion cell = buildConnectedCellRegion(sMidX, sMidY, hw, hh, baseWalls, halfBar, effHalfBar);
             double[] rayBounds = measureInnerFaceSpan(sMidX, sMidY, nx, ny, baseWalls, halfBar, Math.hypot(inW, inH) * 2.0);
             double[] spanBounds = (rayBounds != null) ? rayBounds : cell.projectBounds(nx, ny, effHalfBar);
             double minSpanProj = spanBounds[0];
