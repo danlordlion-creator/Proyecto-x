@@ -227,28 +227,9 @@ public class GeometryEngine {
             }
 
             if (placedInStroke > 0) {
-                List<Double> projs = new ArrayList<>();
-                for (ProjectModel.CutPiece cp : strokeGenerated) {
-                    double mx = 0.5 * (cp.x1 + cp.x2);
-                    double my = 0.5 * (cp.y1 + cp.y2);
-                    projs.add(mx * nx + my * ny);
-                }
-                Collections.sort(projs);
-
-                double narrowGap = Double.POSITIVE_INFINITY;
-                double firstEdge = Math.max(0.0, (projs.get(0) - minSpanProj) - halfBar);
-                double lastEdge = Math.max(0.0, (maxSpanProj - projs.get(projs.size() - 1)) - halfBar);
-                if (firstEdge > 0.05) narrowGap = Math.min(narrowGap, firstEdge);
-                if (lastEdge > 0.05) narrowGap = Math.min(narrowGap, lastEdge);
-
-                for (int i = 0; i + 1 < projs.size(); i++) {
-                    double between = Math.max(0.0, (projs.get(i + 1) - projs.get(i)) - barW);
-                    if (between > 0.05) narrowGap = Math.min(narrowGap, between);
-                }
-
-                if (!Double.isFinite(narrowGap)) {
-                    narrowGap = Math.max(0.0, Math.min(firstEdge, lastEdge));
-                }
+                double narrowGap = computeNarrowestNormalClearGap(
+                        strokeGenerated, cell, ux, uy, nx, ny, barW, halfBar, minSpanProj, maxSpanProj
+                );
                 sumNarrowGaps += narrowGap;
                 gapSamples++;
             }
@@ -268,6 +249,229 @@ public class GeometryEngine {
                     LocalizationHelper.formatShortLength(Math.max(0.0, avgGap), m.unitSystem),
                     totalPiecesAdded);
         }
+    }
+
+    private static double computeNarrowestNormalClearGap(List<ProjectModel.CutPiece> pieces,
+                                                         CellRegion cell,
+                                                         double ux, double uy,
+                                                         double nx, double ny,
+                                                         double barW, double halfBar,
+                                                         double minSpanProj, double maxSpanProj) {
+        if (pieces == null || pieces.isEmpty()) return 0.0;
+
+        List<Double> barProjs = new ArrayList<>();
+        for (ProjectModel.CutPiece cp : pieces) {
+            double mx = 0.5 * (cp.x1 + cp.x2);
+            double my = 0.5 * (cp.y1 + cp.y2);
+            barProjs.add(mx * nx + my * ny);
+        }
+        Collections.sort(barProjs);
+
+        double narrowGap = Double.POSITIVE_INFINITY;
+
+        // Hueco entre barras contiguas a lo largo de la normal (nx, ny)
+        for (int i = 0; i + 1 < barProjs.size(); i++) {
+            double gapBetween = (barProjs.get(i + 1) - barProjs.get(i)) - barW;
+            if (gapBetween > 0.05 && gapBetween < narrowGap) {
+                narrowGap = gapBetween;
+            }
+        }
+
+        // Hueco entre barras extremas y el borde correspondiente de la celda en la normal (nx, ny)
+        if (cell != null && !cell.openPoints.isEmpty()) {
+            double tol = Math.max(cell.step * 1.25, 0.8);
+            double firstProj = barProjs.get(0);
+            double lastProj = barProjs.get(barProjs.size() - 1);
+
+            double minCellAtFirst = firstProj;
+            double maxCellAtLast = lastProj;
+            for (double[] pt : cell.openPoints) {
+                double pAlong = pt[0] * ux + pt[1] * uy;
+                double pNorm = pt[0] * nx + pt[1] * ny;
+                double p0Mid = 0.5 * (pieces.get(0).x1 + pieces.get(0).x2) * ux + 0.5 * (pieces.get(0).y1 + pieces.get(0).y2) * uy;
+                double pLastMid = 0.5 * (pieces.get(pieces.size() - 1).x1 + pieces.get(pieces.size() - 1).x2) * ux
+                        + 0.5 * (pieces.get(pieces.size() - 1).y1 + pieces.get(pieces.size() - 1).y2) * uy;
+
+                if (Math.abs(pAlong - p0Mid) <= Math.max(tol * 3.0, 2.5) && pNorm < minCellAtFirst) {
+                    minCellAtFirst = pNorm;
+                }
+                if (Math.abs(pAlong - pLastMid) <= Math.max(tol * 3.0, 2.5) && pNorm > maxCellAtLast) {
+                    maxCellAtLast = pNorm;
+                }
+            }
+
+            double gapFirstWall = (firstProj - Math.max(minSpanProj, minCellAtFirst)) - halfBar;
+            double gapLastWall = (Math.min(maxSpanProj, maxCellAtLast) - lastProj) - halfBar;
+            if (gapFirstWall > 0.05 && gapFirstWall < narrowGap) narrowGap = gapFirstWall;
+            if (gapLastWall > 0.05 && gapLastWall < narrowGap) narrowGap = gapLastWall;
+        }
+
+        if (!Double.isFinite(narrowGap)) {
+            double fallback = Math.max(0.0, (maxSpanProj - minSpanProj) - (barProjs.size() * barW))
+                    / (barProjs.size() + 1.0);
+            return Math.max(0.0, fallback);
+        }
+        return Math.max(0.0, narrowGap);
+    }
+
+    private static class CellRegion {
+        final double step;
+        final List<double[]> openPoints = new ArrayList<>();
+        final double centroidX;
+        final double centroidY;
+
+        CellRegion(double step, List<double[]> pts, double cx, double cy) {
+            this.step = step;
+            this.openPoints.addAll(pts);
+            this.centroidX = cx;
+            this.centroidY = cy;
+        }
+
+        double[] projectBounds(double nx, double ny, double effHalfBar) {
+            if (openPoints.isEmpty()) {
+                return new double[]{-effHalfBar, effHalfBar};
+            }
+            double minP = Double.POSITIVE_INFINITY;
+            double maxP = Double.NEGATIVE_INFINITY;
+            double pad = step * 0.5;
+            for (double[] pt : openPoints) {
+                double pr = nx * pt[0] + ny * pt[1];
+                if (pr - pad < minP) minP = pr - pad;
+                if (pr + pad > maxP) maxP = pr + pad;
+            }
+            if (maxP - minP < effHalfBar * 2.0) {
+                double mid = 0.5 * (minP + maxP);
+                return new double[]{mid - effHalfBar, mid + effHalfBar};
+            }
+            return new double[]{minP, maxP};
+        }
+
+        double[] findBestAnchorAtProj(double targetProj, double ux, double uy, double nx, double ny,
+                                      List<double[]> walls, double effHalfBar) {
+            if (openPoints.isEmpty()) return null;
+            double tol = Math.max(step * 1.15, 0.75);
+            double minAlong = Double.POSITIVE_INFINITY;
+            double maxAlong = Double.NEGATIVE_INFINITY;
+            List<double[]> band = new ArrayList<>();
+
+            for (double[] pt : openPoints) {
+                double pr = nx * pt[0] + ny * pt[1];
+                if (Math.abs(pr - targetProj) <= tol) {
+                    band.add(pt);
+                    double al = ux * pt[0] + uy * pt[1];
+                    if (al < minAlong) minAlong = al;
+                    if (al > maxAlong) maxAlong = al;
+                }
+            }
+            if (band.isEmpty()) return null;
+
+            double midAlong = 0.5 * (minAlong + maxAlong);
+            double probe = Math.max(0.15, Math.min(effHalfBar * 0.45, 0.45));
+
+            double candX = nx * targetProj + ux * midAlong;
+            double candY = ny * targetProj + uy * midAlong;
+            if (!hitsWallSegments(candX, candY, walls, probe)) {
+                return new double[]{candX, candY};
+            }
+
+            double[] best = null;
+            double bestScore = Double.MAX_VALUE;
+            for (double[] pt : band) {
+                if (hitsWallSegments(pt[0], pt[1], walls, probe)) continue;
+                double prDiff = Math.abs((nx * pt[0] + ny * pt[1]) - targetProj);
+                double alDiff = Math.abs((ux * pt[0] + uy * pt[1]) - midAlong);
+                double score = prDiff * 4.0 + alDiff;
+                if (score < bestScore) {
+                    bestScore = score;
+                    best = new double[]{pt[0], pt[1]};
+                }
+            }
+            return best;
+        }
+    }
+
+    private static CellRegion buildConnectedCellRegion(double seedX, double seedY,
+                                                       double hw, double hh,
+                                                       List<double[]> walls, double effHalfBar) {
+        double maxSide = Math.max(hw * 2.0, hh * 2.0);
+        double step = Math.max(0.4, Math.min(1.0, maxSide / 110.0));
+        int cols = Math.max(4, (int) Math.ceil((hw * 2.0) / step));
+        int rows = Math.max(4, (int) Math.ceil((hh * 2.0) / step));
+        double dx = (hw * 2.0) / cols;
+        double dy = (hh * 2.0) / rows;
+        double cellStep = Math.min(dx, dy);
+        double wallBlockRadius = Math.max(cellStep * 0.62, Math.min(effHalfBar * 0.45, cellStep * 0.85));
+
+        boolean[][] blocked = new boolean[cols][rows];
+        for (int ix = 0; ix < cols; ix++) {
+            double px = -hw + (ix + 0.5) * dx;
+            for (int iy = 0; iy < rows; iy++) {
+                double py = -hh + (iy + 0.5) * dy;
+                blocked[ix][iy] = hitsWallSegments(px, py, walls, wallBlockRadius);
+            }
+        }
+
+        int sx = Math.max(0, Math.min(cols - 1, (int) Math.floor((seedX + hw) / dx)));
+        int sy = Math.max(0, Math.min(rows - 1, (int) Math.floor((seedY + hh) / dy)));
+
+        if (blocked[sx][sy]) {
+            int bestX = sx, bestY = sy;
+            double bestD = Double.MAX_VALUE;
+            for (int ix = 0; ix < cols; ix++) {
+                double px = -hw + (ix + 0.5) * dx;
+                for (int iy = 0; iy < rows; iy++) {
+                    if (blocked[ix][iy]) continue;
+                    double py = -hh + (iy + 0.5) * dy;
+                    double d = Math.hypot(px - seedX, py - seedY);
+                    if (d < bestD) {
+                        bestD = d;
+                        bestX = ix;
+                        bestY = iy;
+                    }
+                }
+            }
+            sx = bestX;
+            sy = bestY;
+        }
+
+        boolean[][] visited = new boolean[cols][rows];
+        ArrayDeque<int[]> queue = new ArrayDeque<>();
+        List<double[]> pts = new ArrayList<>();
+
+        if (!blocked[sx][sy]) {
+            visited[sx][sy] = true;
+            queue.add(new int[]{sx, sy});
+        }
+
+        double sumX = 0.0;
+        double sumY = 0.0;
+        int[][] dirs = new int[][]{{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+
+        while (!queue.isEmpty()) {
+            int[] cur = queue.poll();
+            int cx = cur[0];
+            int cy = cur[1];
+            double px = -hw + (cx + 0.5) * dx;
+            double py = -hh + (cy + 0.5) * dy;
+            pts.add(new double[]{px, py});
+            sumX += px;
+            sumY += py;
+
+            for (int[] d : dirs) {
+                int nxIdx = cx + d[0];
+                int nyIdx = cy + d[1];
+                if (nxIdx < 0 || nxIdx >= cols || nyIdx < 0 || nyIdx >= rows) continue;
+                if (visited[nxIdx][nyIdx] || blocked[nxIdx][nyIdx]) continue;
+                visited[nxIdx][nyIdx] = true;
+                queue.add(new int[]{nxIdx, nyIdx});
+            }
+        }
+
+        if (pts.isEmpty()) {
+            pts.add(new double[]{seedX, seedY});
+            return new CellRegion(cellStep, pts, seedX, seedY);
+        }
+        return new CellRegion(cellStep, pts, sumX / pts.size(), sumY / pts.size());
     }
 
     private static double[] trimRayAgainstWalls(double ox, double oy, double ux, double uy,
@@ -327,38 +531,6 @@ public class GeometryEngine {
             }
         }
         return new double[]{cx, cy};
-    }
-
-    private static double[] computeExactConnectedNormalSpan(double seedX, double seedY,
-                                                           double seedProj, double refAlong,
-                                                           double hw, double hh,
-                                                           double ux, double uy,
-                                                           double nx, double ny,
-                                                           List<double[]> walls, double halfBar) {
-        CellRegion cell = buildConnectedCellRegion(seedX, seedY, hw, hh, walls, halfBar);
-        return cell.projectBounds(nx, ny, halfBar);
-    }
-
-    private static double[] findBestAnchorAlongBar(double baseX, double baseY,
-                                                   double ux, double uy,
-                                                   double refX, double refY,
-                                                   double hw, double hh,
-                                                   List<double[]> walls, double pad) {
-        return findConnectedPointAlongBar(baseX, baseY, ux, uy, refX, refY, hw, hh, walls, pad);
-    }
-
-    private static double[] computeBarIntervalAlongLine(double anchorX, double anchorY,
-                                                        double ux, double uy,
-                                                        double nx, double ny,
-                                                        List<double[]> walls, double halfBar,
-                                                        double hw, double hh) {
-        double maxRay = Math.hypot(hw * 2.0, hh * 2.0);
-        double[] leftRay = trimRayAgainstWalls(anchorX - nx * halfBar, anchorY - ny * halfBar, ux, uy, maxRay, walls);
-        double[] centerRay = trimRayAgainstWalls(anchorX, anchorY, ux, uy, maxRay, walls);
-        double[] rightRay = trimRayAgainstWalls(anchorX + nx * halfBar, anchorY + ny * halfBar, ux, uy, maxRay, walls);
-        double posT = Math.min(leftRay[0], Math.min(centerRay[0], rightRay[0]));
-        double negT = Math.min(leftRay[1], Math.min(centerRay[1], rightRay[1]));
-        return new double[]{negT, posT, centerRay[3], centerRay[2]};
     }
 
     private static boolean hitsWallSegments(double px, double py, List<double[]> walls, double pad) {
@@ -985,186 +1157,5 @@ public class GeometryEngine {
         double costPerCm = (stockLenCm > 0) ? (pricePerBar / stockLenCm) : 0.0;
         res.netMaterialCost = (totalBoughtCm - res.usableScrapCm) * costPerCm;
         return res;
-    }
-
-    private static double[] computeConnectedSpanBounds(double seedX, double seedY,
-                                                         double hw, double hh,
-                                                         double ux, double uy,
-                                                         double nx, double ny,
-                                                         List<double[]> walls, double effHalfBar) {
-        CellRegion cell = buildConnectedCellRegion(seedX, seedY, hw, hh, walls, effHalfBar);
-        return cell.projectBounds(nx, ny, effHalfBar);
-    }
-
-    private static double[] findConnectedPointAlongBar(double baseX, double baseY,
-                                                       double ux, double uy,
-                                                       double seedX, double seedY,
-                                                       double hw, double hh,
-                                                       List<double[]> walls, double effHalfBar) {
-        CellRegion cell = buildConnectedCellRegion(seedX, seedY, hw, hh, walls, effHalfBar);
-        double nx = -uy;
-        double ny = ux;
-        double targetProj = nx * baseX + ny * baseY;
-        return cell.findBestAnchorAtProj(targetProj, ux, uy, nx, ny, walls, effHalfBar);
-    }
-
-    private static class CellRegion {
-        final double step;
-        final List<double[]> openPoints = new ArrayList<>();
-        final double centroidX;
-        final double centroidY;
-
-        CellRegion(double step, List<double[]> pts, double cx, double cy) {
-            this.step = step;
-            this.openPoints.addAll(pts);
-            this.centroidX = cx;
-            this.centroidY = cy;
-        }
-
-        double[] projectBounds(double nx, double ny, double effHalfBar) {
-            if (openPoints.isEmpty()) {
-                return new double[]{-effHalfBar, effHalfBar};
-            }
-            double minP = Double.POSITIVE_INFINITY;
-            double maxP = Double.NEGATIVE_INFINITY;
-            double pad = step * 0.5;
-            for (double[] pt : openPoints) {
-                double pr = nx * pt[0] + ny * pt[1];
-                if (pr - pad < minP) minP = pr - pad;
-                if (pr + pad > maxP) maxP = pr + pad;
-            }
-            if (maxP - minP < effHalfBar * 2.0) {
-                double mid = 0.5 * (minP + maxP);
-                return new double[]{mid - effHalfBar, mid + effHalfBar};
-            }
-            return new double[]{minP, maxP};
-        }
-
-        double[] findBestAnchorAtProj(double targetProj, double ux, double uy, double nx, double ny,
-                                      List<double[]> walls, double effHalfBar) {
-            if (openPoints.isEmpty()) return null;
-            double tol = Math.max(step * 1.15, 0.75);
-            double minAlong = Double.POSITIVE_INFINITY;
-            double maxAlong = Double.NEGATIVE_INFINITY;
-            List<double[]> band = new ArrayList<>();
-
-            for (double[] pt : openPoints) {
-                double pr = nx * pt[0] + ny * pt[1];
-                if (Math.abs(pr - targetProj) <= tol) {
-                    band.add(pt);
-                    double al = ux * pt[0] + uy * pt[1];
-                    if (al < minAlong) minAlong = al;
-                    if (al > maxAlong) maxAlong = al;
-                }
-            }
-            if (band.isEmpty()) return null;
-
-            double midAlong = 0.5 * (minAlong + maxAlong);
-            double probe = Math.max(0.15, Math.min(effHalfBar * 0.45, 0.45));
-
-            double candX = nx * targetProj + ux * midAlong;
-            double candY = ny * targetProj + uy * midAlong;
-            if (!hitsWallSegments(candX, candY, walls, probe)) {
-                return new double[]{candX, candY};
-            }
-
-            double[] best = null;
-            double bestScore = Double.MAX_VALUE;
-            for (double[] pt : band) {
-                if (hitsWallSegments(pt[0], pt[1], walls, probe)) continue;
-                double prDiff = Math.abs((nx * pt[0] + ny * pt[1]) - targetProj);
-                double alDiff = Math.abs((ux * pt[0] + uy * pt[1]) - midAlong);
-                double score = prDiff * 4.0 + alDiff;
-                if (score < bestScore) {
-                    bestScore = score;
-                    best = new double[]{pt[0], pt[1]};
-                }
-            }
-            return best;
-        }
-    }
-
-    private static CellRegion buildConnectedCellRegion(double seedX, double seedY,
-                                                       double hw, double hh,
-                                                       List<double[]> walls, double effHalfBar) {
-        double maxSide = Math.max(hw * 2.0, hh * 2.0);
-        double step = Math.max(0.4, Math.min(1.0, maxSide / 110.0));
-        int cols = Math.max(4, (int) Math.ceil((hw * 2.0) / step));
-        int rows = Math.max(4, (int) Math.ceil((hh * 2.0) / step));
-        double dx = (hw * 2.0) / cols;
-        double dy = (hh * 2.0) / rows;
-        double cellStep = Math.min(dx, dy);
-        double wallBlockRadius = Math.max(cellStep * 0.62, Math.min(effHalfBar * 0.45, cellStep * 0.85));
-
-        boolean[][] blocked = new boolean[cols][rows];
-        for (int ix = 0; ix < cols; ix++) {
-            double px = -hw + (ix + 0.5) * dx;
-            for (int iy = 0; iy < rows; iy++) {
-                double py = -hh + (iy + 0.5) * dy;
-                blocked[ix][iy] = hitsWallSegments(px, py, walls, wallBlockRadius);
-            }
-        }
-
-        int sx = Math.max(0, Math.min(cols - 1, (int) Math.floor((seedX + hw) / dx)));
-        int sy = Math.max(0, Math.min(rows - 1, (int) Math.floor((seedY + hh) / dy)));
-
-        if (blocked[sx][sy]) {
-            int bestX = sx, bestY = sy;
-            double bestD = Double.MAX_VALUE;
-            for (int ix = 0; ix < cols; ix++) {
-                double px = -hw + (ix + 0.5) * dx;
-                for (int iy = 0; iy < rows; iy++) {
-                    if (blocked[ix][iy]) continue;
-                    double py = -hh + (iy + 0.5) * dy;
-                    double d = Math.hypot(px - seedX, py - seedY);
-                    if (d < bestD) {
-                        bestD = d;
-                        bestX = ix;
-                        bestY = iy;
-                    }
-                }
-            }
-            sx = bestX;
-            sy = bestY;
-        }
-
-        boolean[][] visited = new boolean[cols][rows];
-        ArrayDeque<int[]> queue = new ArrayDeque<>();
-        List<double[]> pts = new ArrayList<>();
-
-        if (!blocked[sx][sy]) {
-            visited[sx][sy] = true;
-            queue.add(new int[]{sx, sy});
-        }
-
-        double sumX = 0.0;
-        double sumY = 0.0;
-        int[][] dirs = new int[][]{{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
-
-        while (!queue.isEmpty()) {
-            int[] cur = queue.poll();
-            int cx = cur[0];
-            int cy = cur[1];
-            double px = -hw + (cx + 0.5) * dx;
-            double py = -hh + (cy + 0.5) * dy;
-            pts.add(new double[]{px, py});
-            sumX += px;
-            sumY += py;
-
-            for (int[] d : dirs) {
-                int nxIdx = cx + d[0];
-                int nyIdx = cy + d[1];
-                if (nxIdx < 0 || nxIdx >= cols || nyIdx < 0 || nyIdx >= rows) continue;
-                if (visited[nxIdx][nyIdx] || blocked[nxIdx][nyIdx]) continue;
-                visited[nxIdx][nyIdx] = true;
-                queue.add(new int[]{nxIdx, nyIdx});
-            }
-        }
-
-        if (pts.isEmpty()) {
-            pts.add(new double[]{seedX, seedY});
-            return new CellRegion(cellStep, pts, seedX, seedY);
-        }
-        return new CellRegion(cellStep, pts, sumX / pts.size(), sumY / pts.size());
     }
 }
