@@ -365,7 +365,8 @@ public class Workshop3DView extends View {
         }
     }
 
-    private void drawSortedQuads(Canvas canvas, List<Quad3D> quads) {
+    private void drawBarCap(Canvas c,float x1,float y1,float x2,float y2,double face,double aA,double aB,Paint pt){double dx=x2-x1,dy=y2-y1;double L=Math.hypot(dx,dy);if(L<0.1)return;double ux=dx/L,uy=dy/L;double nx=-uy,ny=ux;double h2=face/2.0;double tA=aA<89?h2/Math.tan(Math.toRadians(aA)):0;double tB=aB<89?h2/Math.tan(Math.toRadians(aB)):0;double ex1=x1-ux*tA,ey1=y1-uy*tA;double ex2=x2+ux*tB,ey2=y2+uy*tB;android.graphics.Path ph=new android.graphics.Path();ph.moveTo((float)(ex1+nx*h2),(float)(ey1+ny*h2));ph.lineTo((float)(ex1-nx*h2),(float)(ey1-ny*h2));ph.lineTo((float)(ex2-nx*h2),(float)(ey2-ny*h2));ph.lineTo((float)(ex2+nx*h2),(float)(ey2+ny*h2));ph.close();c.drawPath(ph,pt);}
+private void drawSortedQuads(Canvas canvas, List<Quad3D> quads) {
         Collections.sort(quads, new Comparator<Quad3D>() {
             @Override
             public int compare(Quad3D a, Quad3D b) {
