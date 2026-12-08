@@ -8,14 +8,12 @@ private static double[] trimRay(double ox,double oy,double ux,double uy,double m
 double bestT=maxRay;double bestAng=90;
 for(double[] w:walls){double wx1=w[0],wy1=w[1],wx2=w[2],wy2=w[3],half=w[4];double wdx=wx2-wx1,wdy=wy2-wy1;double wLen=Math.hypot(wdx,wdy);if(wLen<1e-9)continue;double wux=wdx/wLen,wuy=wdy/wLen;double denom=ux*wdy-uy*wdx;if(Math.abs(denom)<1e-9)continue;double wnx=-wdy/wLen,wny=wdx/wLen;double side=((ox-wx1)*wnx+(oy-wy1)*wny)>=0?1:-1;double ox2=wx1+wnx*half*side,oy2=wy1+wny*half*side;double qpx=ox2-ox,qpy=oy2-oy;double t=(qpx*wdy-qpy*wdx)/denom;double u=(qpx*uy-qpy*ux)/denom;if(t>=0&&t<bestT&&u>=-0.001&&u<=wLen+0.001){bestT=t;double a=Math.toDegrees(Math.acos(clamp(Math.abs(ux*wux+uy*wuy),0,1)));if(a<20)a=20;if(a>90)a=90;bestAng=a;}}return new double[]{bestT,bestAng};}
 private static boolean hits(double px,double py,List<double[]> walls,double r){for(double[] w:walls){double dx=w[2]-w[0],dy=w[3]-w[1];double l2=dx*dx+dy*dy;if(l2<1e-9)continue;double t=clamp(((px-w[0])*dx+(py-w[1])*dy)/l2,0,1);double cx=w[0]+dx*t,cy=w[1]+dy*t;if(Math.hypot(px-cx,py-cy)<=r)return true;}return false;}
-// Solo paredes PARALELAS al barrote bloquean el vano lateral. Una diagonal que cruza no debe truncar el centro de una vertical.
 private static List<double[]> parallelWalls(List<double[]> walls,double ux,double uy){List<double[]> o=new ArrayList<>();for(double[] w:walls){double dx=w[2]-w[0],dy=w[3]-w[1];double l=Math.hypot(dx,dy);if(l<1e-9)continue;double dot=Math.abs((dx/l)*ux+(dy/l)*uy);if(dot>0.866)o.add(w);}return o;}
 private static double[] cellSpan(double sx,double sy,double hw,double hh,double nx,double ny,List<double[]> pWalls,double probe){
 double sp=nx*sx+ny*sy;double step=0.25;double max=Math.hypot(hw*2,hh*2);double mn=sp,mx=sp;
 for(double d=step;d<=max;d+=step){double cp=sp-d;double x=sx+nx*(cp-sp),y=sy+ny*(cp-sp);if(Math.abs(x)>hw||Math.abs(y)>hh)break;if(hits(x,y,pWalls,probe))break;mn=cp;}
 for(double d=step;d<=max;d+=step){double cp=sp+d;double x=sx+nx*(cp-sp),y=sy+ny*(cp-sp);if(Math.abs(x)>hw||Math.abs(y)>hh)break;if(hits(x,y,pWalls,probe))break;mx=cp;}
 return new double[]{mn,mx};}
-// Vano maximo en todo el largo: para triangulo, el vano en la base es mayor que en la punta. Sin esto quedan esquinas vacias foto2.
 private static double[] maxSpan(double sx,double sy,double hw,double hh,double ux,double uy,double nx,double ny,List<double[]> pWalls,double probe){
 double bestMn=0,bestMx=0,bestLen=-1;double ref=nx*sx+ny*sy;double along0=ux*sx+uy*sy;
 for(int s=-40;s<=40;s++){double along=along0+s*2.0;double cx0=nx*ref+ux*along,cy0=ny*ref+uy*along;if(Math.abs(cx0)>hw||Math.abs(cy0)>hh)continue;double mn=ref,mx=ref;for(double d=0.25;d<=Math.hypot(hw*2,hh*2);d+=0.25){double cp=ref-d;double x=nx*cp+ux*along,y=ny*cp+uy*along;if(Math.abs(x)>hw||Math.abs(y)>hh)break;if(hits(x,y,pWalls,probe))break;mn=cp;}for(double d=0.25;d<=Math.hypot(hw*2,hh*2);d+=0.25){double cp=ref+d;double x=nx*cp+ux*along,y=ny*cp+uy*along;if(Math.abs(x)>hw||Math.abs(y)>hh)break;if(hits(x,y,pWalls,probe))break;mx=cp;}double len=mx-mn;if(len>bestLen){bestLen=len;bestMn=mn;bestMx=mx;}}
@@ -53,7 +51,6 @@ List<double[]> pWalls=parallelWalls(walls,ux,uy);double probe=Math.max(0.2,half*
 double[] seedSpan=cellSpan(sx,sy,hw,hh,nx,ny,pWalls,probe);
 double[] useSpan=maxSpan(sx,sy,hw,hh,ux,uy,nx,ny,pWalls,probe);
 double spanLen=Math.max(0,useSpan[1]-useSpan[0]);
-// Max: no cabe otro entero si luz bajaria de 1cm. (span - n*thick)/(n+1) >=1  =>  n <= (span-1)/(thick+1)
 int maxBy=Math.max(1,(int)Math.floor((spanLen-MIN_GAP_CM)/(barThick+MIN_GAP_CM)));maxBy=Math.min(40,maxBy);
 if(si==m.activeStrokeIndex)activeMax=maxBy;
 int wanted=Math.max(1,st.copies);int placed=Math.min(wanted,maxBy);
