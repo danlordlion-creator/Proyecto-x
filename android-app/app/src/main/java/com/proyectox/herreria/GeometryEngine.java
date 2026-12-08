@@ -228,37 +228,14 @@ public class GeometryEngine {
                 placedInStroke++;
             }
 
-            if (!placedCenters.isEmpty()) {
-                double minEdgeGap = Double.POSITIVE_INFINITY;
-                for (double[] pc : placedCenters) {
-                    double[] rayN = trimRayAgainstWalls(pc[0], pc[1], nx, ny, maxRayLen, baseWalls);
-                    double distPosEdge = Math.max(0.0, rayN[0] - halfBar);
-                    double distNegEdge = Math.max(0.0, rayN[1] - halfBar);
-                    if (distPosEdge > 0.25 && distPosEdge < minEdgeGap) minEdgeGap = distPosEdge;
-                    if (distNegEdge > 0.25 && distNegEdge < minEdgeGap) minEdgeGap = distNegEdge;
-                }
-                if (placedCenters.size() >= 2) {
-                    for (int i = 0; i < placedCenters.size(); i++) {
-                        for (int j = i + 1; j < placedCenters.size(); j++) {
-                            double dProj = Math.abs(
-                                    (nx * placedCenters.get(j)[0] + ny * placedCenters.get(j)[1]) -
-                                    (nx * placedCenters.get(i)[0] + ny * placedCenters.get(i)[1])
-                            );
-                            double gapBetween = Math.max(0.0, dProj - barW);
-                            if (gapBetween < minEdgeGap) minEdgeGap = gapBetween;
-                        }
-                    }
-                }
-                if (Double.isFinite(minEdgeGap)) {
-                    sumUniformGaps += minEdgeGap;
-                    gapSamples++;
-                }
-            }
-
             if (placedInStroke > 0) {
-                sumUniformGaps += uniformGap;
+                double spanGap = (allowedCopies <= 1)
+                        ? Math.max(0.0, (rawClearSpan - barW) * 0.5)
+                        : Math.max(0.0, (rawClearSpan - allowedCopies * barW) / (allowedCopies + 1.0));
+                sumUniformGaps += spanGap;
                 gapSamples++;
             }
+
             frozenWalls.addAll(strokeGenerated);
         }
 
