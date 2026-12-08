@@ -156,6 +156,10 @@ public class GeometryEngine {
             double minSpanProj = spanBounds[0];
             double maxSpanProj = spanBounds[1];
             double rawClearSpan = Math.max(0.0, maxSpanProj - minSpanProj);
+            // CORRECCION BORDE A BORDE: el span muestreado pierde ~1.9cm por pad+kerf.
+            // Para recta, el span exacto es el interior, sin kerf ni pad.
+            if (isStraight) { rawClearSpan = (Math.abs(nx) > 0.5) ? inW : inH; }
+            else { rawClearSpan = Math.max(0.0, rawClearSpan + 2.0 * effHalfBar); }
 
             int maxByClear = Math.max(1, (int) Math.floor((rawClearSpan - minGap) / (barW + minGap)));
             maxByClear = Math.min(40, maxByClear);
