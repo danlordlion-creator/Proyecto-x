@@ -151,8 +151,9 @@ public class GeometryEngine {
             double sMidX = seedPt[0];
             double sMidY = seedPt[1];
 
-            CellRegion cell = buildConnectedCellRegion(sMidX, sMidY, hw, hh, baseWalls, halfBar, effHalfBar);
-            double[] spanBounds = cell.projectBounds(nx, ny, effHalfBar);
+            CellRegion cell = buildConnectedCellRegion(sMidX, sMidY, hw, hh, baseWalls, effHalfBar);
+            double[] rayBounds = measureInnerFaceSpan(sMidX, sMidY, nx, ny, baseWalls, halfBar, Math.hypot(inW, inH) * 2.0);
+            double[] spanBounds = (rayBounds != null) ? rayBounds : cell.projectBounds(nx, ny, effHalfBar);
             double minSpanProj = spanBounds[0];
             double maxSpanProj = spanBounds[1];
             double rawClearSpan = Math.max(0.0, maxSpanProj - minSpanProj);
@@ -427,6 +428,46 @@ public class GeometryEngine {
             return new CellRegion(cellStep, pts, seedX, seedY);
         }
         return new CellRegion(cellStep, pts, sumX / pts.size(), sumY / pts.size());
+    }
+
+    private static double[] measureInnerFaceSpan(double ox, double oy,
+                                                 double nx, double ny,
+                                                 List<double[]> walls, double halfBar,
+                                                 double maxRay) {
+        double posDist = maxRay;
+        double negDist = maxRay;
+        double posFaceInset = 0.0;
+        double negFaceInset = 0.0;
+
+        for (int i = 0; i < walls.size(); i++) {
+            double[] w = walls.get(i);
+            double wx1 = w[0], wy1 = w[1], wx2 = w[2], wy2 = w[3];
+            double wdx = wx2 - wx1, wdy = wy2 - wy1;
+            if (Math.hypot(wdx, wdy) < 1e-4) continue;
+
+            double denom = nx * wdy - ny * wdx;
+            if (Math.abs(denom) <= 1e-6) continue;
+
+            double qpx = wx1 - ox, qpy = wy1 - oy;
+            double tRay = (qpx * wdy - qpy * wdx) / denom;
+            double uSeg = (qpx * ny - qpy * nx) / denom;
+            if (uSeg >= -0.02 && uSeg <= 1.02) {
+                double faceInset = (i >= 4) ? halfBar : 0.0;
+                if (tRay > 0.05 && tRay < posDist) {
+                    posDist = tRay;
+                    posFaceInset = faceInset;
+                } else if (tRay < -0.05 && (-tRay) < negDist) {
+                    negDist = -tRay;
+                    negFaceInset = faceInset;
+                }
+            }
+        }
+
+        if (posDist >= maxRay * 0.9 || negDist >= maxRay * 0.9) return null;
+        double seedProj = ox * nx + oy * ny;
+        double minP = seedProj - Math.max(0.0, negDist - negFaceInset);
+        double maxP = seedProj + Math.max(0.0, posDist - posFaceInset);
+        return new double[]{minP, maxP};
     }
 
     private static double[] trimRayAgainstWalls(double ox, double oy, double ux, double uy,
