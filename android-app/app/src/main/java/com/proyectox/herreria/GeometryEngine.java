@@ -8,6 +8,7 @@ import java.util.Locale;
 public class GeometryEngine {
 
     private static final double INCH_TO_CM = 2.54;
+    private static final double MIN_CLEAR_GAP_CM = 1.0;
 
     public static void calculate(ProjectModel m) {
         m.outerSegments.clear();
@@ -96,7 +97,7 @@ public class GeometryEngine {
         double halfBar = barW / 2.0;
         double kerfCm = Math.max(0.0, m.kerfMm / 10.0);
         double effHalfBar = halfBar + kerfCm * 0.5;
-        double minGap = Math.max(1.0, kerfCm);
+        double minGap = Math.max(MIN_CLEAR_GAP_CM, kerfCm);
 
         List<ProjectModel.CutPiece> frozenWalls = new ArrayList<>(m.innerSegments);
         int totalPiecesAdded = 0;
@@ -120,9 +121,6 @@ public class GeometryEngine {
             double rawMidX = (clippedStroke != null) ? 0.5 * (clippedStroke[0] + clippedStroke[2]) : 0.5 * (p0[0] + p1[0]);
             double rawMidY = (clippedStroke != null) ? 0.5 * (clippedStroke[1] + clippedStroke[3]) : 0.5 * (p0[1] + p1[1]);
 
-            double sMidX = clamp(rawMidX, -hw + 0.25, hw - 0.25);
-            double sMidY = clamp(rawMidY, -hh + 0.25, hh - 0.25);
-
             double drawnDeg = Math.toDegrees(Math.atan2(dy, dx));
             double snappedDeg = snapToNearest45(drawnDeg);
             boolean isStraight = (Math.abs(snappedDeg % 90.0) < 1.0);
@@ -135,17 +133,21 @@ public class GeometryEngine {
             double nx = -uy;
             double ny = ux;
 
-            List<double[]> allWalls = new ArrayList<>();
-            allWalls.add(new double[]{-hw, -hh, hw, -hh});
-            allWalls.add(new double[]{hw, -hh, hw, hh});
-            allWalls.add(new double[]{hw, hh, -hw, hh});
-            allWalls.add(new double[]{-hw, hh, -hw, -hh});
+            List<double[]> baseWalls = new ArrayList<>();
+            baseWalls.add(new double[]{-hw, -hh, hw, -hh});
+            baseWalls.add(new double[]{hw, -hh, hw, hh});
+            baseWalls.add(new double[]{hw, hh, -hw, hh});
+            baseWalls.add(new double[]{-hw, hh, -hw, -hh});
             for (ProjectModel.CutPiece w : frozenWalls) {
-                allWalls.add(new double[]{w.x1, w.y1, w.x2, w.y2});
+                baseWalls.add(new double[]{w.x1, w.y1, w.x2, w.y2});
             }
 
+            double[] seedPt = findSeedInOpenSpace(rawMidX, rawMidY, hw, hh, baseWalls, effHalfBar);
+            double sMidX = seedPt[0];
+            double sMidY = seedPt[1];
+
             double[] spanBounds = computeConnectedSpanBounds(
-                    sMidX, sMidY, hw, hh, ux, uy, nx, ny, allWalls, effHalfBar
+                    sMidX, sMidY, hw, hh, ux, uy, nx, ny, baseWalls, effHalfBar
             );
             double minSpanProj = spanBounds[0];
             double maxSpanProj = spanBounds[1];
@@ -165,10 +167,10 @@ public class GeometryEngine {
                     ? Math.max(0.0, (rawClearSpan - barW) * 0.5)
                     : totalClearForCopies / (allowedCopies + 1.0);
             double pitch = uniformGap + barW;
-            double refAlong = ux * sMidX + uy * sMidY;
 
             String modeLabel = isStraight ? "Recta" : "Diagonal";
             List<ProjectModel.CutPiece> strokeGenerated = new ArrayList<>();
+            List<double[]> localWalls = new ArrayList<>(baseWalls);
             int placedInStroke = 0;
 
             for (int c = 1; c <= allowedCopies; c++) {
@@ -178,47 +180,36 @@ public class GeometryEngine {
                         ? ((minSpanProj + maxSpanProj) * 0.5)
                         : (minSpanProj + uniformGap + halfBar + (c - 1) * pitch);
 
-                double baseX = nx * targetProj + ux * refAlong;
-                double baseY = ny * targetProj + uy * refAlong;
-
-                double[] freePt = findConnectedPointAlongBar(
-                        baseX, baseY, ux, uy, sMidX, sMidY, hw, hh, allWalls, effHalfBar
+                double[] anchor = findAnchorNearSeedAtProj(
+                        sMidX, sMidY, targetProj, ux, uy, nx, ny, hw, hh, localWalls, effHalfBar
                 );
-                double anchorX = (freePt != null) ? freePt[0] : clamp(baseX, -hw + 0.2, hw - 0.2);
-                double anchorY = (freePt != null) ? freePt[1] : clamp(baseY, -hh + 0.2, hh - 0.2);
+                if (anchor == null) continue;
+
+                double anchorX = anchor[0];
+                double anchorY = anchor[1];
 
                 double maxRay = Math.hypot(inW, inH) * 2.0;
-                double[] leftRay = trimRayAgainstWalls(anchorX - nx * effHalfBar, anchorY - ny * effHalfBar, ux, uy, maxRay, allWalls);
-                double[] centerRay = trimRayAgainstWalls(anchorX, anchorY, ux, uy, maxRay, allWalls);
-                double[] rightRay = trimRayAgainstWalls(anchorX + nx * effHalfBar, anchorY + ny * effHalfBar, ux, uy, maxRay, allWalls);
+                double[] leftRay = trimRayAgainstWalls(anchorX - nx * effHalfBar, anchorY - ny * effHalfBar, ux, uy, maxRay, localWalls);
+                double[] centerRay = trimRayAgainstWalls(anchorX, anchorY, ux, uy, maxRay, localWalls);
+                double[] rightRay = trimRayAgainstWalls(anchorX + nx * effHalfBar, anchorY + ny * effHalfBar, ux, uy, maxRay, localWalls);
 
                 double posT = Math.min(leftRay[0], Math.min(centerRay[0], rightRay[0]));
                 double negT = Math.min(leftRay[1], Math.min(centerRay[1], rightRay[1]));
                 double wallAnglePosDeg = centerRay[2];
                 double wallAngleNegDeg = centerRay[3];
 
-                if (posT + negT < Math.max(barW * 0.5, 1.0)) {
-                    posT = maxRay;
-                    negT = maxRay;
-                }
+                if (posT + negT < Math.max(barW * 0.5, 1.0)) continue;
 
                 double[] clipped = clipSegmentToBox(
                         anchorX - ux * negT, anchorY - uy * negT,
                         anchorX + ux * posT, anchorY + uy * posT,
                         -hw, hw, -hh, hh
                 );
-                if (clipped == null) {
-                    clipped = clipSegmentToBox(
-                            anchorX - ux * maxRay, anchorY - uy * maxRay,
-                            anchorX + ux * maxRay, anchorY + uy * maxRay,
-                            -hw, hw, -hh, hh
-                    );
-                }
                 if (clipped == null) continue;
 
                 double sx = clipped[0], sy = clipped[1], ex = clipped[2], ey = clipped[3];
                 double centerLen = Math.hypot(ex - sx, ey - sy);
-                if (centerLen < 0.5) continue;
+                if (centerLen < 0.8) continue;
 
                 double tipExtraA = (wallAngleNegDeg < 89.0) ? (halfBar / Math.tan(Math.toRadians(wallAngleNegDeg))) : 0.0;
                 double tipExtraB = (wallAnglePosDeg < 89.0) ? (halfBar / Math.tan(Math.toRadians(wallAnglePosDeg))) : 0.0;
@@ -232,7 +223,7 @@ public class GeometryEngine {
 
                 ProjectModel.CutPiece piece = addPiece(m, idx, c, realCutLen, pieceDesc, sx, sy, ex, ey);
                 strokeGenerated.add(piece);
-                allWalls.add(new double[]{sx, sy, ex, ey});
+                localWalls.add(new double[]{sx, sy, ex, ey});
                 totalPiecesAdded++;
                 placedInStroke++;
             }
@@ -296,7 +287,7 @@ public class GeometryEngine {
 
     private static double[] findSeedInOpenSpace(double sMidX, double sMidY, double hw, double hh,
                                                 List<double[]> walls, double halfBar) {
-        double pad = Math.min(halfBar * 0.65, Math.min(hw, hh) * 0.25);
+        double pad = Math.max(0.2, Math.min(halfBar * 0.5, Math.min(hw, hh) * 0.2));
         double cx = clamp(sMidX, -hw + pad, hw - pad);
         double cy = clamp(sMidY, -hh + pad, hh - pad);
         if (!hitsWallSegments(cx, cy, walls, pad)) {
@@ -324,32 +315,7 @@ public class GeometryEngine {
                                                            double ux, double uy,
                                                            double nx, double ny,
                                                            List<double[]> walls, double halfBar) {
-        double maxNormalExtent = Math.hypot(hw * 2.0, hh * 2.0);
-        double step = 0.25;
-        double pad = Math.min(halfBar * 0.75, Math.min(hw, hh) * 0.25);
-
-        double minProj = seedProj;
-        for (double p = seedProj - step; p >= -maxNormalExtent; p -= step) {
-            double bx = nx * p + ux * refAlong;
-            double by = ny * p + uy * refAlong;
-            double[] pt = findBestAnchorAlongBar(bx, by, ux, uy, seedX, seedY, hw, hh, walls, pad);
-            if (pt == null) break;
-            minProj = p;
-        }
-
-        double maxProj = seedProj;
-        for (double p = seedProj + step; p <= maxNormalExtent; p += step) {
-            double bx = nx * p + ux * refAlong;
-            double by = ny * p + uy * refAlong;
-            double[] pt = findBestAnchorAlongBar(bx, by, ux, uy, seedX, seedY, hw, hh, walls, pad);
-            if (pt == null) break;
-            maxProj = p;
-        }
-
-        if (maxProj <= minProj) {
-            return new double[]{seedProj - halfBar, seedProj + halfBar};
-        }
-        return new double[]{minProj, maxProj};
+        return computeConnectedSpanBounds(seedX, seedY, hw, hh, ux, uy, nx, ny, walls, halfBar);
     }
 
     private static double[] findBestAnchorAlongBar(double baseX, double baseY,
@@ -357,27 +323,7 @@ public class GeometryEngine {
                                                    double refX, double refY,
                                                    double hw, double hh,
                                                    List<double[]> walls, double pad) {
-        double effPad = Math.min(pad, Math.min(hw, hh) * 0.25);
-        double maxSpan = Math.hypot(hw * 2.0, hh * 2.0);
-        double[] best = null;
-        double bestDist = Double.MAX_VALUE;
-
-        for (double t = -maxSpan; t <= maxSpan; t += 0.25) {
-            double px = baseX + ux * t;
-            double py = baseY + uy * t;
-            if (px < -hw + effPad * 0.5 || px > hw - effPad * 0.5 ||
-                    py < -hh + effPad * 0.5 || py > hh - effPad * 0.5) {
-                continue;
-            }
-            if (hitsWallSegments(px, py, walls, effPad)) continue;
-
-            double d = Math.hypot(px - refX, py - refY);
-            if (d < bestDist) {
-                bestDist = d;
-                best = new double[]{px, py};
-            }
-        }
-        return best;
+        return findConnectedPointAlongBar(baseX, baseY, ux, uy, refX, refY, hw, hh, walls, pad);
     }
 
     private static double[] computeBarIntervalAlongLine(double anchorX, double anchorY,
@@ -386,68 +332,12 @@ public class GeometryEngine {
                                                         List<double[]> walls, double halfBar,
                                                         double hw, double hh) {
         double maxRay = Math.hypot(hw * 2.0, hh * 2.0);
-        double[] offsets = new double[]{-halfBar * 0.85, 0.0, halfBar * 0.85};
-
-        double bestPos = maxRay;
-        double bestNeg = maxRay;
-        double angPosDeg = 90.0;
-        double angNegDeg = 90.0;
-
-        for (double off : offsets) {
-            double ox = anchorX + nx * off;
-            double oy = anchorY + ny * off;
-
-            for (double[] w : walls) {
-                double wx1 = w[0], wy1 = w[1], wx2 = w[2], wy2 = w[3];
-                double wdx = wx2 - wx1, wdy = wy2 - wy1;
-                double wLen = Math.hypot(wdx, wdy);
-                if (wLen < 1e-4) continue;
-
-                double wux = wdx / wLen, wuy = wdy / wLen;
-                double wnx = -wuy, wny = wux;
-
-                double sideSign = (((ox - wx1) * wnx + (oy - wy1) * wny) >= 0.0) ? 1.0 : -1.0;
-                double swx1 = wx1 + wnx * halfBar * sideSign;
-                double swy1 = wy1 + wny * halfBar * sideSign;
-                double swx2 = wx2 + wnx * halfBar * sideSign;
-                double swy2 = wy2 + wny * halfBar * sideSign;
-
-                double rdx = swx2 - swx1, rdy = swy2 - swy1;
-                double denom = ux * rdy - uy * rdx;
-                if (Math.abs(denom) < 1e-6) continue;
-
-                double qpx = swx1 - ox, qpy = swy1 - oy;
-                double tRay = (qpx * rdy - qpy * rdx) / denom;
-                double uSeg = (qpx * uy - qpy * ux) / denom;
-
-                if (uSeg >= -0.01 && uSeg <= 1.01) {
-                    double dot = clamp(Math.abs(ux * wux + uy * wuy), 0.0, 1.0);
-                    double ang = Math.toDegrees(Math.acos(dot));
-                    if (ang < 5.0) ang = 90.0;
-
-                    if (tRay > 0.0 && tRay < bestPos) {
-                        bestPos = tRay;
-                        angPosDeg = ang;
-                    } else if (tRay < 0.0 && (-tRay) < bestNeg) {
-                        bestNeg = -tRay;
-                        angNegDeg = ang;
-                    }
-                }
-            }
-        }
-
-        double[] clipped = clipSegmentToBox(
-                anchorX - ux * bestNeg, anchorY - uy * bestNeg,
-                anchorX + ux * bestPos, anchorY + uy * bestPos,
-                -hw + halfBar * 0.5, hw - halfBar * 0.5,
-                -hh + halfBar * 0.5, hh - halfBar * 0.5
-        );
-        if (clipped == null) return null;
-
-        double sx = clipped[0], sy = clipped[1], ex = clipped[2], ey = clipped[3];
-        double finalNeg = Math.max(0.0, (anchorX - sx) * ux + (anchorY - sy) * uy);
-        double finalPos = Math.max(0.0, (ex - anchorX) * ux + (ey - anchorY) * uy);
-        return new double[]{finalNeg, finalPos, angNegDeg, angPosDeg};
+        double[] leftRay = trimRayAgainstWalls(anchorX - nx * halfBar, anchorY - ny * halfBar, ux, uy, maxRay, walls);
+        double[] centerRay = trimRayAgainstWalls(anchorX, anchorY, ux, uy, maxRay, walls);
+        double[] rightRay = trimRayAgainstWalls(anchorX + nx * halfBar, anchorY + ny * halfBar, ux, uy, maxRay, walls);
+        double posT = Math.min(leftRay[0], Math.min(centerRay[0], rightRay[0]));
+        double negT = Math.min(leftRay[1], Math.min(centerRay[1], rightRay[1]));
+        return new double[]{negT, posT, centerRay[3], centerRay[2]};
     }
 
     private static boolean hitsWallSegments(double px, double py, List<double[]> walls, double pad) {
@@ -1082,42 +972,72 @@ public class GeometryEngine {
                                                          double nx, double ny,
                                                          List<double[]> walls, double effHalfBar) {
         double seedProj = nx * seedX + ny * seedY;
-        double step = Math.max(0.25, Math.min(effHalfBar * 0.5, Math.min(hw, hh) / 40.0));
+        double alongSeed = ux * seedX + uy * seedY;
+        double step = 0.25;
         double maxSearch = Math.hypot(hw * 2.0, hh * 2.0);
-        double probeRadius = Math.max(0.15, Math.min(effHalfBar * 0.4, 0.5));
+        double probeRadius = Math.max(0.18, Math.min(effHalfBar * 0.45, 0.5));
 
         double minProj = seedProj;
-        for (double d = step; d <= maxSearch; d += step) {
-            double candProj = seedProj - d;
-            double[] pt = findConnectedPointAlongBar(
-                    nx * candProj, ny * candProj, ux, uy, seedX, seedY, hw, hh, walls, probeRadius
-            );
+        double curAlongMin = alongSeed;
+        for (double p = seedProj - step; p >= -maxSearch; p -= step) {
+            double bx = nx * p + ux * curAlongMin;
+            double by = ny * p + uy * curAlongMin;
+            double[] pt = findConnectedPointAlongBar(bx, by, ux, uy, bx, by, hw, hh, walls, probeRadius);
             if (pt == null) break;
-            minProj = candProj;
+            minProj = p;
+            curAlongMin = ux * pt[0] + uy * pt[1];
         }
 
         double maxProj = seedProj;
-        for (double d = step; d <= maxSearch; d += step) {
-            double candProj = seedProj + d;
-            double[] pt = findConnectedPointAlongBar(
-                    nx * candProj, ny * candProj, ux, uy, seedX, seedY, hw, hh, walls, probeRadius
-            );
+        double curAlongMax = alongSeed;
+        for (double p = seedProj + step; p <= maxSearch; p += step) {
+            double bx = nx * p + ux * curAlongMax;
+            double by = ny * p + uy * curAlongMax;
+            double[] pt = findConnectedPointAlongBar(bx, by, ux, uy, bx, by, hw, hh, walls, probeRadius);
             if (pt == null) break;
-            maxProj = candProj;
+            maxProj = p;
+            curAlongMax = ux * pt[0] + uy * pt[1];
         }
 
         if (maxProj - minProj < effHalfBar * 2.0) {
-            double boxMin = Double.POSITIVE_INFINITY;
-            double boxMax = Double.NEGATIVE_INFINITY;
-            double[][] corners = new double[][]{{-hw, -hh}, {hw, -hh}, {hw, hh}, {-hw, hh}};
-            for (double[] cPt : corners) {
-                double pr = nx * cPt[0] + ny * cPt[1];
-                if (pr < boxMin) boxMin = pr;
-                if (pr > boxMax) boxMax = pr;
-            }
-            return new double[]{boxMin, boxMax};
+            return new double[]{seedProj - effHalfBar, seedProj + effHalfBar};
         }
         return new double[]{minProj, maxProj};
+    }
+
+    private static double[] findAnchorNearSeedAtProj(double seedX, double seedY,
+                                                   double targetProj,
+                                                   double ux, double uy,
+                                                   double nx, double ny,
+                                                   double hw, double hh,
+                                                   List<double[]> walls, double effHalfBar) {
+        double seedProj = nx * seedX + ny * seedY;
+        double alongSeed = ux * seedX + uy * seedY;
+        double step = 0.25;
+        double probeRadius = Math.max(0.18, Math.min(effHalfBar * 0.45, 0.5));
+
+        double curAlong = alongSeed;
+        if (targetProj < seedProj) {
+            for (double p = seedProj - step; p >= targetProj - 1e-6; p -= step) {
+                double bx = nx * p + ux * curAlong;
+                double by = ny * p + uy * curAlong;
+                double[] pt = findConnectedPointAlongBar(bx, by, ux, uy, bx, by, hw, hh, walls, probeRadius);
+                if (pt == null) return null;
+                curAlong = ux * pt[0] + uy * pt[1];
+            }
+        } else if (targetProj > seedProj) {
+            for (double p = seedProj + step; p <= targetProj + 1e-6; p += step) {
+                double bx = nx * p + ux * curAlong;
+                double by = ny * p + uy * curAlong;
+                double[] pt = findConnectedPointAlongBar(bx, by, ux, uy, bx, by, hw, hh, walls, probeRadius);
+                if (pt == null) return null;
+                curAlong = ux * pt[0] + uy * pt[1];
+            }
+        }
+
+        double tx = nx * targetProj + ux * curAlong;
+        double ty = ny * targetProj + uy * curAlong;
+        return findConnectedPointAlongBar(tx, ty, ux, uy, tx, ty, hw, hh, walls, probeRadius);
     }
 
     private static double[] findConnectedPointAlongBar(double baseX, double baseY,
@@ -1126,22 +1046,54 @@ public class GeometryEngine {
                                                        double hw, double hh,
                                                        List<double[]> walls, double effHalfBar) {
         double maxSpan = Math.hypot(hw * 2.0, hh * 2.0);
+        double probe = Math.max(0.18, Math.min(effHalfBar * 0.45, 0.5));
+        double step = 0.25;
+
+        double ox = clamp(baseX, -hw + 0.1, hw - 0.1);
+        double oy = clamp(baseY, -hh + 0.1, hh - 0.1);
+        if (!hitsWallSegments(ox, oy, walls, probe)) {
+            return new double[]{ox, oy};
+        }
+
         double[] best = null;
         double bestDist = Double.MAX_VALUE;
-        double probe = Math.max(0.15, Math.min(effHalfBar * 0.45, 0.5));
 
-        for (double t = -maxSpan; t <= maxSpan; t += 0.25) {
-            double cx = baseX + ux * t;
-            double cy = baseY + uy * t;
-            if (cx < -hw + 0.05 || cx > hw - 0.05 || cy < -hh + 0.05 || cy > hh - 0.05) continue;
-            if (hitsWallSegments(cx, cy, walls, probe)) continue;
-
-            double d = Math.hypot(cx - seedX, cy - seedY);
-            if (d < bestDist) {
-                bestDist = d;
-                best = new double[]{cx, cy};
+        for (double t = step; t <= maxSpan; t += step) {
+            boolean hitPos = false;
+            double px = baseX + ux * t;
+            double py = baseY + uy * t;
+            if (px < -hw + 0.05 || px > hw - 0.05 || py < -hh + 0.05 || py > hh - 0.05) {
+                hitPos = true;
+            } else if (hitsWallSegments(px, py, walls, probe)) {
+                hitPos = true;
+            } else {
+                double d = Math.hypot(px - seedX, py - seedY);
+                if (d < bestDist) {
+                    bestDist = d;
+                    best = new double[]{px, py};
+                }
             }
+            if (hitPos && best != null) break;
         }
+
+        for (double t = step; t <= maxSpan; t += step) {
+            boolean hitNeg = false;
+            double qx = baseX - ux * t;
+            double qy = baseY - uy * t;
+            if (qx < -hw + 0.05 || qx > hw - 0.05 || qy < -hh + 0.05 || qy > hh - 0.05) {
+                hitNeg = true;
+            } else if (hitsWallSegments(qx, qy, walls, probe)) {
+                hitNeg = true;
+            } else {
+                double d = Math.hypot(qx - seedX, qy - seedY);
+                if (d < bestDist) {
+                    bestDist = d;
+                    best = new double[]{qx, qy};
+                }
+            }
+            if (hitNeg && best != null) break;
+        }
+
         return best;
     }
 }
