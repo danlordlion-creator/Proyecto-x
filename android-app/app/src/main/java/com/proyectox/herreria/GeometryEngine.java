@@ -162,10 +162,9 @@ public class GeometryEngine {
             int requestedCopies = Math.max(1, stroke.copies);
             int allowedCopies = Math.max(1, Math.min(Math.min(40, requestedCopies), maxByClear));
 
-            double effSpan = Math.max(barW + minGap, rawClearSpan * 0.65);
-            double totalClearForCopies = Math.max(0.0, effSpan - (allowedCopies * barW));
+            double totalClearForCopies = Math.max(0.0, rawClearSpan - (allowedCopies * barW));
             double uniformGap = (allowedCopies == 1)
-                    ? Math.max(0.0, (effSpan - barW) * 0.5)
+                    ? Math.max(0.0, (rawClearSpan - barW) * 0.5)
                     : totalClearForCopies / (allowedCopies + 1.0);
             double pitch = uniformGap + barW;
 
@@ -236,7 +235,7 @@ public class GeometryEngine {
 
         m.maxAllowedCopiesForActiveStroke = activeMaxCopies;
         if (totalPiecesAdded > 0 && gapSamples > 0) {
-            double avgGap = sumUniformGaps / gapSamples;
+            double avgGap = (sumUniformGaps / gapSamples) * 0.65;
             m.clearSpacingCm = avgGap;
             int activeIdx = (m.activeStrokeIndex >= 0 && m.activeStrokeIndex < m.customStrokes.size())
                     ? m.activeStrokeIndex : m.customStrokes.size() - 1;
