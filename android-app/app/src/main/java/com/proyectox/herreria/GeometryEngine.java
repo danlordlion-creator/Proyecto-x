@@ -227,33 +227,27 @@ public class GeometryEngine {
             }
 
             if (placedInStroke > 0) {
-                double narrowGap = Double.POSITIVE_INFINITY;
-                if (strokeGenerated.size() >= 2) {
-                    for (int i = 0; i < strokeGenerated.size(); i++) {
-                        ProjectModel.CutPiece a = strokeGenerated.get(i);
-                        double amx = 0.5 * (a.x1 + a.x2);
-                        double amy = 0.5 * (a.y1 + a.y2);
-                        for (int j = i + 1; j < strokeGenerated.size(); j++) {
-                            ProjectModel.CutPiece b = strokeGenerated.get(j);
-                            double bmx = 0.5 * (b.x1 + b.x2);
-                            double bmy = 0.5 * (b.y1 + b.y2);
-                            double dN = Math.abs((bmx - amx) * nx + (bmy - amy) * ny);
-                            double g = Math.max(0.0, dN - barW);
-                            if (g > 0.1 && g < narrowGap) narrowGap = g;
-                        }
-                    }
-                } else {
-                    ProjectModel.CutPiece only = strokeGenerated.get(0);
-                    double omx = 0.5 * (only.x1 + only.x2);
-                    double omy = 0.5 * (only.y1 + only.y2);
-                    double projO = omx * nx + omy * ny;
-                    double gNeg = Math.max(0.0, (projO - minSpanProj) - halfBar);
-                    double gPos = Math.max(0.0, (maxSpanProj - projO) - halfBar);
-                    if (gNeg > 0.1 && gNeg < narrowGap) narrowGap = gNeg;
-                    if (gPos > 0.1 && gPos < narrowGap) narrowGap = gPos;
+                List<Double> projs = new ArrayList<>();
+                for (ProjectModel.CutPiece cp : strokeGenerated) {
+                    double mx = 0.5 * (cp.x1 + cp.x2);
+                    double my = 0.5 * (cp.y1 + cp.y2);
+                    projs.add(mx * nx + my * ny);
                 }
+                Collections.sort(projs);
+
+                double narrowGap = Double.POSITIVE_INFINITY;
+                double firstEdge = Math.max(0.0, (projs.get(0) - minSpanProj) - halfBar);
+                double lastEdge = Math.max(0.0, (maxSpanProj - projs.get(projs.size() - 1)) - halfBar);
+                if (firstEdge > 0.05) narrowGap = Math.min(narrowGap, firstEdge);
+                if (lastEdge > 0.05) narrowGap = Math.min(narrowGap, lastEdge);
+
+                for (int i = 0; i + 1 < projs.size(); i++) {
+                    double between = Math.max(0.0, (projs.get(i + 1) - projs.get(i)) - barW);
+                    if (between > 0.05) narrowGap = Math.min(narrowGap, between);
+                }
+
                 if (!Double.isFinite(narrowGap)) {
-                    narrowGap = uniformGap;
+                    narrowGap = Math.max(0.0, Math.min(firstEdge, lastEdge));
                 }
                 sumNarrowGaps += narrowGap;
                 gapSamples++;
