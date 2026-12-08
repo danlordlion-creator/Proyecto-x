@@ -74,11 +74,10 @@ double[] bw=trimRay(cx,cy,-ux,-uy,maxRay,walls);
 double x1=cx-ux*bw[0],y1=cy-uy*bw[0],x2=cx+ux*fw[0],y2=cy+uy*fw[0];
 double len=Math.hypot(x2-x1,y2-y1);
 double cutLen=Math.max(0,len+tip(half,fw[1])+tip(half,bw[1]));
-ProjectModel.CutPiece p=new ProjectModel.CutPiece("Interior",m.infillProfileName,1,cutLen,String.format("%.0f deg / %.0f deg",bw[1],fw[1]),x1,y1,x2,y2);
-p.cutAngleADeg=bw[1];p.cutAngleBDeg=fw[1];infill.add(p);}}
+ProjectModel.CutPiece q=new ProjectModel.CutPiece("Interior",m.infillProfileName,1,cutLen,String.format("%.0f deg / %.0f deg",bw[1],fw[1]),x1,y1,x2,y2);
+q.cutAngleADeg=bw[1];q.cutAngleBDeg=fw[1];infill.add(q);}}
 m.maxAllowedCopiesForActiveStroke=activeMax;m.clearSpacingCm=Math.max(0,activeGap);m.centerToCenterSpacingCm=m.clearSpacingCm+barThick;
 if(m.infillType==ProjectModel.InfillType.CUSTOM_BRUSH&&m.activeStrokeIndex>=0&&m.activeStrokeIndex<m.customStrokes.size())m.spacingAdvisory="Grupo #"+(m.activeStrokeIndex+1)+": "+activePlaced+" pz | Luz libre uniforme: "+String.format("%.1f cm",m.clearSpacingCm);
-else if(!infill.isEmpty())m.spacingAdvisory="Relleno: "+activePlaced+" pz | Luz libre uniforme: "+String.format("%.1f cm",m.clearSpacingCm);
 else m.spacingAdvisory="Sin relleno";
 m.cornerAngleSummary=String.format("Esquina marco: %.0f deg | Corte relleno: ver lista",m.frameMitreCut?45.0:90.0);
 m.innerSegments.addAll(infill);m.cutList.addAll(m.outerSegments);m.cutList.addAll(infill);
@@ -88,5 +87,5 @@ m.totalExtrasCost=m.consumablesCost+m.laborCost+m.paintCost;
 m.totalPurchaseCost=(m.frameStockResult!=null?m.frameStockResult.purchaseCost:0)+(m.infillStockResult!=null?m.infillStockResult.purchaseCost:0);
 m.totalProjectQuote=m.totalPurchaseCost+m.totalExtrasCost;
 }
-private static ProjectModel.StockResult buildStock(String role,String prof,List<ProjectModel.CutPiece> pcs,double len,double price){ProjectModel.StockResult r=new ProjectModel.StockResult();r.roleTitle=role;r.profileDesc=prof;r.stockLengthCm=len;double tot=0;for(ProjectModel.CutPiece p:pcs)tot+=p.lengthCm*p.quantity;r.totalUsedNetCm=tot;int bars=len>0?(int)Math.ceil(tot/len):0;r.stockBarsNeeded=bars;r.usableScrapCm=Math.max(0,bars*len-tot);r.wasteScrapCm=0;r.purchaseCost=bars*price;r.netMaterialCost=r.purchaseCost;r.barLayouts.add(role+": "+bars+" barras de "+String.format("%.0f cm",len));return r;}
+private static ProjectModel.StockResult buildStock(String role,String prof,List<ProjectModel.CutPiece> pcs,double len,double price){ProjectModel.StockResult r=new ProjectModel.StockResult();r.roleTitle=role;r.profileDesc=prof;r.stockLengthCm=len;double tot=0;for(ProjectModel.CutPiece pc:pcs)tot+=pc.lengthCm*pc.quantity;r.totalUsedNetCm=tot;int bars=len>0?(int)Math.ceil(tot/len):0;r.stockBarsNeeded=bars;r.usableScrapCm=Math.max(0,bars*len-tot);r.wasteScrapCm=0;r.purchaseCost=bars*price;r.netMaterialCost=r.purchaseCost;r.barLayouts.add(role+": "+bars+" barras de "+String.format("%.0f cm",len));return r;}
 }
