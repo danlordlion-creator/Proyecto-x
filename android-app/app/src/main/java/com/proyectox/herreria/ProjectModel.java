@@ -54,6 +54,18 @@ public class ProjectModel {
         public final List<Integer> skippedIndices = new ArrayList<>();
     }
 
+    public static class EndCapGeometry {
+        public double hitX;
+        public double hitY;
+        public double wallUx = 1.0;
+        public double wallUy = 0.0;
+        public double wallNx = 0.0;
+        public double wallNy = 1.0;
+        public double pipeAngleDeg = 90.0;
+        public double sawAngleDeg = 0.0;
+        public String limitingProfile = "Marco";
+    }
+
     public static class CutPiece {
         public String group;
         public String profileName;
@@ -61,10 +73,17 @@ public class ProjectModel {
         public double lengthCm;
         public String cutAngles;
         public double x1, y1, x2, y2;
+        public double widthCm = 2.54;
+        public double depthCm = 2.54;
+        public double dirUx = 1.0;
+        public double dirUy = 0.0;
         public int sourceStrokeIndex = -1;
         public int generatedMemberIndex = -1;
         public double cutAngleADeg = 90.0;
         public double cutAngleBDeg = 90.0;
+        public EndCapGeometry endA = new EndCapGeometry();
+        public EndCapGeometry endB = new EndCapGeometry();
+        public double[][] contour2D;
 
         public CutPiece(String group, String profileName, int quantity, double lengthCm, String cutAngles,
                         double x1, double y1, double x2, double y2) {
