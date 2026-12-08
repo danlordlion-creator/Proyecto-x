@@ -46,8 +46,6 @@ ProjectModel.CustomStroke st=m.customStrokes.get(si);if(st==null||st.pointsCm.si
 double[] f=st.pointsCm.get(0),l=st.pointsCm.get(st.pointsCm.size()-1);
 double sx=clamp((f[0]+l[0])/2,-hw+0.05,hw-0.05),sy=clamp((f[1]+l[1])/2,-hh+0.05,hh-0.05);
 double drawn=Math.toDegrees(Math.atan2(l[1]-f[1],l[0]-f[0]));double snapped=Math.round(drawn/45.0)*45.0;double fin=snapped+st.angleOffsetDeg+m.brushTiltAdjustDeg;double rad=Math.toRadians(fin);
-double ux=Math.cos(rad
-cd ~/ProyectoX_App && cat >> android-app/app/src/main/java/com/proyectox/herreria/GeometryEngine.java << 'JAVA'
 for(int idx=0;idx<placed;idx++){
 if(st.skippedIndices.contains(idx+1)||st.skippedIndices.contains(idx))continue;
 double proj=placed==1?(span[0]+span[1])/2:span[0]+gap+half+idx*(barThick+gap);
