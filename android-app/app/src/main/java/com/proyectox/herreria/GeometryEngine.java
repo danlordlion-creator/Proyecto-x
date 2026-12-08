@@ -1163,3 +1163,5 @@ public class GeometryEngine {
         return cell.findBestAnchorAtProj(targetProj, ux, uy, nx, ny, walls, effHalfBar);
     }
 }
+
+// PARCHE LUZ NO APLICADO - BUSCA gap=
