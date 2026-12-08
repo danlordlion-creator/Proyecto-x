@@ -719,7 +719,7 @@ public class GeometryEngine {
         } else if (m.infillType == ProjectModel.InfillType.DIAGONAL) {
             addDiagonalDirection(m, inW, inH, barW, count, true, "Diag. /");
             if (m.enableSecondDirection && m.secondCount > 0) {
-                addDiagonalDirection(m, inW, inH, barW, m.secondCount, false, "Diag. \");
+                addDiagonalDirection(m, inW, inH, barW, m.secondCount, false, "Diag. \\");
             }
         }
     }
