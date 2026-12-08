@@ -267,45 +267,51 @@ public class GeometryEngine {
         }
         Collections.sort(barProjs);
 
-        double narrowGap = Double.POSITIVE_INFINITY;
-
         if (barProjs.size() >= 2) {
+            double sumBetween = 0.0;
+            int countBetween = 0;
             for (int i = 0; i + 1 < barProjs.size(); i++) {
-                double gapBetween = (barProjs.get(i + 1) - barProjs.get(i)) - barW;
-                if (gapBetween > 0.05 && gapBetween < narrowGap) {
-                    narrowGap = gapBetween;
-                }
+                double gapBetween = Math.max(0.0, (barProjs.get(i + 1) - barProjs.get(i)) - barW);
+                sumBetween += gapBetween;
+                countBetween++;
             }
-            return Double.isFinite(narrowGap) ? Math.max(0.0, narrowGap) : 0.0;
+            if (countBetween > 0) {
+                return sumBetween / countBetween;
+            }
         }
 
-        double onlyProj = barProjs.get(0);
+        ProjectModel.CutPiece first = pieces.get(0);
+        double fmx = 0.5 * (first.x1 + first.x2);
+        double fmy = 0.5 * (first.y1 + first.y2);
+        double alongPos = fmx * ux + fmy * uy;
+        double normPos = barProjs.get(0);
+
+        double localMin = minSpanProj;
+        double localMax = maxSpanProj;
         if (cell != null && !cell.openPoints.isEmpty()) {
-            double p0Along = 0.5 * (pieces.get(0).x1 + pieces.get(0).x2) * ux
-                    + 0.5 * (pieces.get(0).y1 + pieces.get(0).y2) * uy;
-            double tolAlong = Math.max(cell.step * 2.5, 2.0);
-            double minNormHere = onlyProj;
-            double maxNormHere = onlyProj;
+            double sliceTol = Math.max(cell.step * 2.0, barW * 1.2);
+            double minSlice = Double.POSITIVE_INFINITY;
+            double maxSlice = Double.NEGATIVE_INFINITY;
             for (double[] pt : cell.openPoints) {
                 double al = pt[0] * ux + pt[1] * uy;
-                if (Math.abs(al - p0Along) <= tolAlong) {
+                if (Math.abs(al - alongPos) <= sliceTol) {
                     double nm = pt[0] * nx + pt[1] * ny;
-                    if (nm < minNormHere) minNormHere = nm;
-                    if (nm > maxNormHere) maxNormHere = nm;
+                    if (nm < minSlice) minSlice = nm;
+                    if (nm > maxSlice) maxSlice = nm;
                 }
             }
-            double gNeg = Math.max(0.0, (onlyProj - minNormHere) - halfBar);
-            double gPos = Math.max(0.0, (maxNormHere - onlyProj) - halfBar);
-            if (gNeg > 0.05) narrowGap = Math.min(narrowGap, gNeg);
-            if (gPos > 0.05) narrowGap = Math.min(narrowGap, gPos);
+            if (Double.isFinite(minSlice) && Double.isFinite(maxSlice) && maxSlice > minSlice) {
+                localMin = minSlice - cell.step * 0.5;
+                localMax = maxSlice + cell.step * 0.5;
+            }
         }
 
-        if (!Double.isFinite(narrowGap)) {
-            double gNeg = Math.max(0.0, (onlyProj - minSpanProj) - halfBar);
-            double gPos = Math.max(0.0, (maxSpanProj - onlyProj) - halfBar);
-            narrowGap = Math.min(gNeg, gPos);
+        double gapNeg = Math.max(0.0, (normPos - localMin) - halfBar);
+        double gapPos = Math.max(0.0, (localMax - normPos) - halfBar);
+        if (gapNeg > 0.05 && gapPos > 0.05) {
+            return Math.min(gapNeg, gapPos);
         }
-        return Double.isFinite(narrowGap) ? Math.max(0.0, narrowGap) : 0.0;
+        return Math.max(gapNeg, gapPos);
     }
 
     private static class CellRegion {
