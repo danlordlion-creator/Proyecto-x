@@ -15,6 +15,14 @@ import java.util.Locale;
 
 public class BlueprintPdfExporter {
 
+    public static File exportClient(Context context, ProjectModel m) throws Exception {
+        return exportBlueprint(context, m, true);
+    }
+
+    public static File exportWorkshop(Context context, ProjectModel m) throws Exception {
+        return exportBlueprint(context, m, false);
+    }
+
     public static File exportBlueprint(Context context, ProjectModel m, boolean includePrices) throws Exception {
         PdfDocument doc = new PdfDocument();
         PdfDocument.PageInfo pageInfo = new PdfDocument.PageInfo.Builder(612, 792, 1).create();
