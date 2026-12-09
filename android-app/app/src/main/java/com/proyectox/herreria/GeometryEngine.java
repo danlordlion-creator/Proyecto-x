@@ -207,12 +207,13 @@ public class GeometryEngine {
         double ny = ux;
         double half = Math.max(0.25, faceWidthCm * 0.5);
 
-        // En cada extremo, la cara de corte es perpendicular al eje si el angulo es ~90 deg,
-        // o inclinada segun angleDeg respecto al eje del tubo.
-        double[] endA_L = computeEndCorner(x1, y1, ux, uy, nx, ny, half, true, angleADeg);
-        double[] endA_R = computeEndCorner(x1, y1, ux, uy, nx, ny, -half, true, angleADeg);
-        double[] endB_L = computeEndCorner(x2, y2, ux, uy, nx, ny, half, false, angleBDeg);
-        double[] endB_R = computeEndCorner(x2, y2, ux, uy, nx, ny, -half, false, angleBDeg);
+        // Intersectamos cada borde lateral del barrote (izquierdo = +half*n, derecho = -half*n)
+        // con la linea de corte en el extremo A y en el extremo B para que ambas esquinas toquen
+        // exactamente el perfil/pared sin hueco ni desfase.
+        double[] endA_L = intersectEdgeWithEndCut(x1, y1, ux, uy, nx, ny, half, true, angleADeg);
+        double[] endA_R = intersectEdgeWithEndCut(x1, y1, ux, uy, nx, ny, -half, true, angleADeg);
+        double[] endB_L = intersectEdgeWithEndCut(x2, y2, ux, uy, nx, ny, half, false, angleBDeg);
+        double[] endB_R = intersectEdgeWithEndCut(x2, y2, ux, uy, nx, ny, -half, false, angleBDeg);
 
         return new double[][]{
                 endA_L,
@@ -222,28 +223,44 @@ public class GeometryEngine {
         };
     }
 
-    private static double[] computeEndCorner(double ex, double ey, double ux, double uy,
-                                           double nx, double ny, double lateralOffset,
-                                           boolean isStartA, double angleDeg) {
-        // Punto base sobre el borde lateral (izquierdo o derecho) del barrote
-        double bx = ex + nx * lateralOffset;
-        double by = ey + ny * lateralOffset;
+    private static double[] intersectEdgeWithEndCut(double ex, double ey, double ux, double uy,
+                                                 double nx, double ny, double lateralOffset,
+                                                 boolean isStartA, double angleDeg) {
+        // Origen sobre el borde lateral del barrote
+        double ox = ex + nx * lateralOffset;
+        double oy = ey + ny * lateralOffset;
 
         if (Math.abs(angleDeg - 90.0) < 1.2 || angleDeg <= 10.0) {
-            return new double[]{bx, by};
+            return new double[]{ox, oy};
         }
 
-        // Si el extremo A va hacia +u o el extremo B va hacia -u, el avance a lo largo del eje
-        // para mantener el corte recto/biselado opuesto al error anterior:
-        // En el borde superior/izquierdo (lateralOffset > 0) vs inferior/derecho (lateralOffset < 0),
-        // el desplazamiento axial es opuesto entre ambos lados del perfil.
-        double signSide = (lateralOffset >= 0.0) ? 1.0 : -1.0;
-        double signEnd = isStartA ? 1.0 : -1.0;
-        double tanA = Math.tan(Math.toRadians(clamp(angleDeg, 15.0, 85.0)));
-        double deltaAlong = clamp((Math.abs(lateralOffset) / Math.max(tanA, 0.25)) * signSide * signEnd,
-                -Math.abs(lateralOffset) * 1.5, Math.abs(lateralOffset) * 1.5);
+        // Vector director de la cara de corte en el extremo (girado angleDeg respecto al eje del tubo)
+        double cutRad = Math.toRadians(clamp(angleDeg, 15.0, 85.0));
+        double signDir = isStartA ? 1.0 : -1.0;
+        double cosC = Math.cos(cutRad);
+        double sinC = Math.sin(cutRad) * signDir;
 
-        return new double[]{bx + ux * deltaAlong, by + uy * deltaAlong};
+        // Direccion de la linea de corte en el plano XY
+        double cdx = ux * cosC - nx * sinC;
+        double cdy = uy * cosC + ny * sinC;
+
+        // Recta del borde lateral: P(t) = (ox, oy) + t * (ux, uy)
+        // Recta del corte:     Q(s) = (ex, ey) + s * (cdx, cdy)
+        double denom = ux * cdy - uy * cdx;
+        if (Math.abs(denom) < 1e-6) {
+            return new double[]{ox, oy};
+        }
+
+        double qpx = ex - ox;
+        double qpy = ey - oy;
+        double t = (qpx * cdy - qpy * cdx) / denom;
+        t = clamp(t, -halfMaxShift(lateralOffset), halfMaxShift(lateralOffset));
+
+        return new double[]{ox + ux * t, oy + uy * t};
+    }
+
+    private static double halfMaxShift(double lateralOffset) {
+        return Math.max(1.5, Math.abs(lateralOffset) * 2.5);
     }
 
     private static void appendCustomStrokes(ProjectModel m, double inW, double inH) {
