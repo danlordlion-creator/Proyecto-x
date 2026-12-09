@@ -207,29 +207,43 @@ public class GeometryEngine {
         double ny = ux;
         double half = Math.max(0.25, faceWidthCm * 0.5);
 
-        double bevelA = (angleADeg > 12.0 && angleADeg < 88.5)
-                ? clamp(half / Math.tan(Math.toRadians(angleADeg)), -half * 1.5, half * 1.5)
-                : 0.0;
-        double bevelB = (angleBDeg > 12.0 && angleBDeg < 88.5)
-                ? clamp(half / Math.tan(Math.toRadians(angleBDeg)), -half * 1.5, half * 1.5)
-                : 0.0;
-
-        double pA_left_x = x1 + nx * half + ux * bevelA;
-        double pA_left_y = y1 + ny * half + uy * bevelA;
-        double pA_right_x = x1 - nx * half - ux * bevelA;
-        double pA_right_y = y1 - ny * half - uy * bevelA;
-
-        double pB_left_x = x2 + nx * half - ux * bevelB;
-        double pB_left_y = y2 + ny * half - uy * bevelB;
-        double pB_right_x = x2 - nx * half + ux * bevelB;
-        double pB_right_y = y2 - ny * half + uy * bevelB;
+        // En cada extremo, la cara de corte es perpendicular al eje si el angulo es ~90 deg,
+        // o inclinada segun angleDeg respecto al eje del tubo.
+        double[] endA_L = computeEndCorner(x1, y1, ux, uy, nx, ny, half, true, angleADeg);
+        double[] endA_R = computeEndCorner(x1, y1, ux, uy, nx, ny, -half, true, angleADeg);
+        double[] endB_L = computeEndCorner(x2, y2, ux, uy, nx, ny, half, false, angleBDeg);
+        double[] endB_R = computeEndCorner(x2, y2, ux, uy, nx, ny, -half, false, angleBDeg);
 
         return new double[][]{
-                {pA_left_x, pA_left_y},
-                {pB_left_x, pB_left_y},
-                {pB_right_x, pB_right_y},
-                {pA_right_x, pA_right_y}
+                endA_L,
+                endB_L,
+                endB_R,
+                endA_R
         };
+    }
+
+    private static double[] computeEndCorner(double ex, double ey, double ux, double uy,
+                                           double nx, double ny, double lateralOffset,
+                                           boolean isStartA, double angleDeg) {
+        // Punto base sobre el borde lateral (izquierdo o derecho) del barrote
+        double bx = ex + nx * lateralOffset;
+        double by = ey + ny * lateralOffset;
+
+        if (Math.abs(angleDeg - 90.0) < 1.2 || angleDeg <= 10.0) {
+            return new double[]{bx, by};
+        }
+
+        // Si el extremo A va hacia +u o el extremo B va hacia -u, el avance a lo largo del eje
+        // para mantener el corte recto/biselado opuesto al error anterior:
+        // En el borde superior/izquierdo (lateralOffset > 0) vs inferior/derecho (lateralOffset < 0),
+        // el desplazamiento axial es opuesto entre ambos lados del perfil.
+        double signSide = (lateralOffset >= 0.0) ? 1.0 : -1.0;
+        double signEnd = isStartA ? 1.0 : -1.0;
+        double tanA = Math.tan(Math.toRadians(clamp(angleDeg, 15.0, 85.0)));
+        double deltaAlong = clamp((Math.abs(lateralOffset) / Math.max(tanA, 0.25)) * signSide * signEnd,
+                -Math.abs(lateralOffset) * 1.5, Math.abs(lateralOffset) * 1.5);
+
+        return new double[]{bx + ux * deltaAlong, by + uy * deltaAlong};
     }
 
     private static void appendCustomStrokes(ProjectModel m, double inW, double inH) {
