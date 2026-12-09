@@ -4,35 +4,47 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
-import android.graphics.Path;
+import android.graphics.Typeface;
 import android.graphics.pdf.PdfDocument;
 
 import java.io.File;
 import java.io.FileOutputStream;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 
 public class BlueprintPdfExporter {
 
-    public static File exportClient(Context context, ProjectModel m) throws Exception {
-        return exportBlueprint(context, m, true);
-    }
+    private static final int PAGE_W = 612;
+    private static final int PAGE_H = 792;
 
-    public static File exportWorkshop(Context context, ProjectModel m) throws Exception {
-        return exportBlueprint(context, m, false);
-    }
+    // Columnas de la tabla de cortes
+    private static final float COL_NUM = 42f;
+    private static final float COL_QTY = 76f;
+    private static final float COL_GROUP = 108f;
+    private static final float COL_PROFILE = 160f;
+    private static final float COL_LEN = 268f;
+    private static final float COL_ANGLES = 330f;
+    private static final float COL_RIGHT = 574f;
 
     public static File exportBlueprint(Context context, ProjectModel m, boolean includePrices) throws Exception {
+        CompanyProfile company = CompanyProfile.load(context);
         PdfDocument doc = new PdfDocument();
-        PdfDocument.PageInfo pageInfo = new PdfDocument.PageInfo.Builder(612, 792, 1).create();
-        PdfDocument.Page page = doc.startPage(pageInfo);
+        int pageNo = 1;
+        PdfDocument.Page page = doc.startPage(new PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNo).create());
         Canvas c = page.getCanvas();
 
         Paint border = new Paint(Paint.ANTI_ALIAS_FLAG);
         border.setStyle(Paint.Style.STROKE);
         border.setColor(Color.BLACK);
         border.setStrokeWidth(1.5f);
+
+        Paint thin = new Paint(Paint.ANTI_ALIAS_FLAG);
+        thin.setStyle(Paint.Style.STROKE);
+        thin.setColor(Color.parseColor("#CBD5E1"));
+        thin.setStrokeWidth(0.6f);
 
         Paint titleP = new Paint(Paint.ANTI_ALIAS_FLAG);
         titleP.setColor(Color.BLACK);
@@ -53,107 +65,12 @@ public class BlueprintPdfExporter {
         dimP.setTextSize(8.5f);
         dimP.setFakeBoldText(true);
 
-        c.drawRect(24, 24, 588, 768, border);
-        c.drawRect(24, 24, 588, 78, border);
-        c.drawText(m.workshopName.toUpperCase(Locale.US) + " — PLANO DE FABRICACIÓN", 34, 43, titleP);
-        String dateStr = new SimpleDateFormat("dd/MM/yyyy", Locale.US).format(new Date());
-        c.drawText("Proyecto: " + m.projectName + "   |   Figura: " + m.shape.label + "   |   Fecha: " + dateStr, 34, 60, bodyP);
-        c.drawText(m.cornerAngleSummary, 34, 72, dimP);
+        drawHeader(c, m, company, border, titleP, bodyP, dimP);
 
+        // ---------------- Dibujo con numeracion ----------------
         float drawLeft = 34f, drawTop = 88f, drawRight = 340f, drawBottom = 355f;
         c.drawRect(drawLeft, drawTop, drawRight, drawBottom, border);
-
-        double maxDim = Math.max(m.widthCm, m.heightCm);
-        if (maxDim <= 0) maxDim = 100.0;
-        float sc = (float) (185.0 / maxDim);
-        float cx = (drawLeft + drawRight) / 2f;
-        float cy = (drawTop + drawBottom) / 2f - 8f;
-
-        Paint frameFill = new Paint(Paint.ANTI_ALIAS_FLAG);
-        frameFill.setColor(Color.parseColor("#CBD5E1"));
-        frameFill.setStyle(Paint.Style.FILL);
-
-        Paint frameStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
-        frameStroke.setColor(Color.parseColor("#334155"));
-        frameStroke.setStyle(Paint.Style.STROKE);
-        frameStroke.setStrokeJoin(Paint.Join.MITER);
-        frameStroke.setStrokeWidth(1.1f);
-
-        Paint angledFill = new Paint(Paint.ANTI_ALIAS_FLAG);
-        angledFill.setColor(Color.parseColor("#F59E0B"));
-        angledFill.setStyle(Paint.Style.FILL);
-
-        Paint postFill = new Paint(Paint.ANTI_ALIAS_FLAG);
-        postFill.setColor(Color.parseColor("#FBBF24"));
-        postFill.setStyle(Paint.Style.FILL);
-
-        Paint infillStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
-        infillStroke.setColor(Color.parseColor("#92400E"));
-        infillStroke.setStyle(Paint.Style.STROKE);
-        infillStroke.setStrokeJoin(Paint.Join.MITER);
-        infillStroke.setStrokeCap(Paint.Cap.BUTT);
-        infillStroke.setStrokeWidth(0.9f);
-
-        for (ProjectModel.CutPiece seg : m.innerSegments) {
-            double dx = seg.x2 - seg.x1;
-            double dy = seg.y2 - seg.y1;
-            double len = Math.hypot(dx, dy);
-            if (len < 0.1) continue;
-            double ux = dx / len;
-            double uy = dy / len;
-            if (Math.abs(ux) > 0.08 && Math.abs(uy) > 0.08) {
-                Path p = buildBarPolygonPdf(seg, m.infillFaceCm, sc, cx, cy);
-                c.drawPath(p, angledFill);
-                c.drawPath(p, infillStroke);
-            }
-        }
-
-        for (ProjectModel.CutPiece seg : m.innerSegments) {
-            double dx = seg.x2 - seg.x1;
-            double dy = seg.y2 - seg.y1;
-            double len = Math.hypot(dx, dy);
-            if (len < 0.1) continue;
-            double ux = dx / len;
-            double uy = dy / len;
-            if (!(Math.abs(ux) > 0.08 && Math.abs(uy) > 0.08)) {
-                Path p = buildBarPolygonPdf(seg, m.infillFaceCm, sc, cx, cy);
-                c.drawPath(p, postFill);
-                c.drawPath(p, infillStroke);
-            }
-        }
-
-        if (m.shape == ProjectModel.ShapeType.RECTANGLE && m.frameMitreCut) {
-            float facePx = Math.max(4f, (float) (m.frameFaceCm * sc));
-            float hwIn = (float) ((m.innerWidthCm / 2.0) * sc);
-            float hhIn = (float) ((m.innerHeightCm / 2.0) * sc);
-            float hwOut = hwIn + facePx;
-            float hhOut = hhIn + facePx;
-
-            double[][][] trapezoids = new double[][][]{
-                    {{-hwOut, -hhOut}, {hwOut, -hhOut}, {hwIn, -hhIn}, {-hwIn, -hhIn}},
-                    {{-hwIn, hhIn}, {hwIn, hhIn}, {hwOut, hhOut}, {-hwOut, hhOut}},
-                    {{-hwOut, -hhOut}, {-hwIn, -hhIn}, {-hwIn, hhIn}, {-hwOut, hhOut}},
-                    {{hwIn, -hhIn}, {hwOut, -hhOut}, {hwOut, hhOut}, {hwIn, hhIn}}
-            };
-            for (double[][] poly : trapezoids) {
-                Path p = new Path();
-                for (int i = 0; i < 4; i++) {
-                    float px = (float) (cx + poly[i][0]);
-                    float py = (float) (cy - poly[i][1]);
-                    if (i == 0) p.moveTo(px, py);
-                    else p.lineTo(px, py);
-                }
-                p.close();
-                c.drawPath(p, frameFill);
-                c.drawPath(p, frameStroke);
-            }
-        } else {
-            for (ProjectModel.CutPiece seg : m.outerSegments) {
-                Path p = buildBarPolygonPdf(seg, m.frameFaceCm, sc, cx, cy);
-                c.drawPath(p, frameFill);
-                c.drawPath(p, frameStroke);
-            }
-        }
+        PdfDesignPainter.drawDesign(c, m, drawLeft, drawTop, drawRight, 326f, 18f, true);
 
         c.drawText(String.format(Locale.US, "Dimensión: %.1f x %.1f cm (%s)",
                 m.widthCm, m.heightCm, m.isOuterMeasure ? "Exterior" : "Interior"), 42, 336, dimP);
@@ -161,6 +78,7 @@ public class BlueprintPdfExporter {
             c.drawText(String.format(Locale.US, "Luz libre entre barrotes: %.1f cm", m.clearSpacingCm), 42, 348, dimP);
         }
 
+        // ---------------- Resumen de materiales ----------------
         float rightLeft = 350f;
         c.drawRect(rightLeft, drawTop, 578, drawBottom, border);
         float ry = 104f;
@@ -188,26 +106,38 @@ public class BlueprintPdfExporter {
             c.drawText("MODO HOJA DE TALLER (Sin precios)", rightLeft + 8, ry, dimP);
         }
 
+        // ---------------- Lista de cortes agrupada por numero ----------------
         float tableTop = 366f;
         c.drawRect(34, tableTop, 578, 756, border);
-        float ty = tableTop + 16f;
-        c.drawText("LISTA DE CORTES Y ÁNGULOS (TRONZADORA)", 42, ty, headerP);
-        ty += 15f;
-        c.drawText("Cant. | Grupo     | Perfil              | Largo Corte | Ángulos de Corte", 42, ty, headerP);
-        ty += 6f;
-        c.drawLine(34, ty, 578, ty, border);
-        ty += 13f;
+        float ty = drawTableHeader(c, tableTop, headerP, border, false);
 
+        Paint rowNumP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        rowNumP.setColor(Color.BLACK);
+        rowNumP.setTextSize(9f);
+        rowNumP.setFakeBoldText(true);
+
+        int totalPieces = 0;
         for (ProjectModel.CutPiece cp : m.cutList) {
-            if (ty > 744f) break;
-            String line = String.format(Locale.US, "%-5d | %-9s | %-19s | %7.2f cm  | %s",
-                    cp.quantity,
-                    cp.group,
-                    cp.profileName.length() > 19 ? cp.profileName.substring(0, 19) : cp.profileName,
-                    cp.lengthCm,
-                    cp.cutAngles);
-            c.drawText(line, 42, ty, bodyP);
-            ty += 13f;
+            totalPieces += cp.quantity;
+            List<String> lines = angleLines(cp.cutAngles);
+            float rowH = Math.max(13f, 10f * lines.size() + 3f);
+            if (ty + rowH > 750f) {
+                doc.finishPage(page);
+                pageNo++;
+                page = doc.startPage(new PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNo).create());
+                c = page.getCanvas();
+                c.drawRect(24, 24, 588, 768, border);
+                c.drawText(String.format(Locale.US, "%s — LISTA DE CORTES (continuación) — %s",
+                        company.name.isEmpty() ? m.workshopName.toUpperCase(Locale.US) : company.name.toUpperCase(Locale.US),
+                        m.projectName), 34, 44, headerP);
+                c.drawRect(34, 56, 578, 756, border);
+                ty = drawTableHeader(c, 56f, headerP, border, true);
+            }
+            ty = drawRow(c, cp, ty, rowNumP, bodyP, dimP, thin, rowH, lines);
+        }
+        if (ty + 14f < 752f) {
+            c.drawText(String.format(Locale.US, "Total de piezas: %d   (los números son iguales cuando largo y cortes son iguales)", totalPieces),
+                    42, ty + 6f, dimP);
         }
 
         doc.finishPage(page);
@@ -222,46 +152,132 @@ public class BlueprintPdfExporter {
         return outFile;
     }
 
-    private static Path buildBarPolygonPdf(ProjectModel.CutPiece seg,
-                                           double faceCm, float sc, float cx, float cy) {
-        Path path = new Path();
-        if (seg.contour2D != null && seg.contour2D.length >= 3) {
-            for (int i = 0; i < seg.contour2D.length; i++) {
-                float px = (float) (cx + seg.contour2D[i][0] * sc);
-                float py = (float) (cy - seg.contour2D[i][1] * sc);
-                if (i == 0) path.moveTo(px, py);
-                else path.lineTo(px, py);
+    private static void drawHeader(Canvas c, ProjectModel m, CompanyProfile co, Paint border,
+                                   Paint titleP, Paint bodyP, Paint dimP) {
+        c.drawRect(24, 24, 588, 768, border);
+        c.drawRect(24, 24, 588, 78, border);
+
+        float textLeft = 34f;
+        if (co.logo != null) {
+            PdfDesignPainter.drawLogoFit(c, co.logo, 30f, 28f, 84f, 74f);
+            textLeft = 92f;
+        }
+
+        // Bloque derecho: empresa, eslogan, telefono
+        float rightEdge = 582f;
+        float blockW = 0f;
+        float ry = 38f;
+        Paint nameP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        nameP.setColor(Color.BLACK);
+        nameP.setTextSize(10.5f);
+        nameP.setFakeBoldText(true);
+        nameP.setTextAlign(Paint.Align.RIGHT);
+        Paint sloganP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        sloganP.setColor(Color.DKGRAY);
+        sloganP.setTextSize(8f);
+        sloganP.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.ITALIC));
+        sloganP.setTextAlign(Paint.Align.RIGHT);
+        Paint phoneP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        phoneP.setColor(Color.DKGRAY);
+        phoneP.setTextSize(8.5f);
+        phoneP.setTextAlign(Paint.Align.RIGHT);
+
+        final float maxBlock = 165f;
+        if (!co.name.isEmpty()) {
+            String t = PdfDesignPainter.fitShrink(co.name, nameP, maxBlock, 7f);
+            c.drawText(t, rightEdge, ry, nameP);
+            blockW = Math.max(blockW, nameP.measureText(t));
+            ry += 12f;
+        }
+        if (!co.slogan.isEmpty()) {
+            String t = PdfDesignPainter.fitShrink(co.slogan, sloganP, maxBlock, 6.5f);
+            c.drawText(t, rightEdge, ry, sloganP);
+            blockW = Math.max(blockW, sloganP.measureText(t));
+            ry += 11f;
+        }
+        if (!co.phone.isEmpty()) {
+            String t = PdfDesignPainter.fitShrink("Tel: " + co.phone, phoneP, maxBlock, 6.5f);
+            c.drawText(t, rightEdge, ry, phoneP);
+            blockW = Math.max(blockW, phoneP.measureText(t));
+        }
+        float blockLeft = (blockW > 0f) ? (rightEdge - blockW - 8f) : 584f;
+        float maxTextW = Math.max(60f, blockLeft - textLeft);
+
+        String title = co.name.isEmpty()
+                ? m.workshopName.toUpperCase(Locale.US) + " — PLANO DE FABRICACIÓN"
+                : "PLANO DE FABRICACIÓN";
+        float origSize = titleP.getTextSize();
+        String fittedTitle = PdfDesignPainter.fitShrink(title, titleP, maxTextW, 9f);
+        c.drawText(fittedTitle, textLeft, 43, titleP);
+        titleP.setTextSize(origSize);
+
+        String dateStr = new SimpleDateFormat("dd/MM/yyyy", Locale.US).format(new Date());
+        String info = "Proyecto: " + m.projectName + "   |   Figura: " + m.shape.label + "   |   Fecha: " + dateStr;
+        c.drawText(PdfDesignPainter.fit(info, bodyP, maxTextW), textLeft, 60, bodyP);
+        c.drawText(PdfDesignPainter.fit(m.cornerAngleSummary == null ? "" : m.cornerAngleSummary, dimP, maxTextW),
+                textLeft, 72, dimP);
+    }
+
+    private static float drawTableHeader(Canvas c, float tableTop, Paint headerP, Paint border, boolean continuation) {
+        float ty = tableTop + 16f;
+        c.drawText(continuation ? "LISTA DE CORTES (continuación)" : "LISTA DE CORTES Y ÁNGULOS (TRONZADORA)", 42, ty, headerP);
+        ty += 15f;
+        float orig = headerP.getTextSize();
+        headerP.setTextSize(8.5f);
+        c.drawText("Nº", COL_NUM, ty, headerP);
+        c.drawText("Cant.", COL_QTY, ty, headerP);
+        c.drawText("Grupo", COL_GROUP, ty, headerP);
+        c.drawText("Perfil", COL_PROFILE, ty, headerP);
+        c.drawText("Largo corte", COL_LEN, ty, headerP);
+        c.drawText("Ángulos de corte (tubo / tronzadora)", COL_ANGLES, ty, headerP);
+        headerP.setTextSize(orig);
+        ty += 6f;
+        c.drawLine(34, ty, 578, ty, border);
+        return ty + 13f;
+    }
+
+    private static List<String> angleLines(String desc) {
+        List<String> lines = new ArrayList<>();
+        if (desc == null || desc.trim().isEmpty()) {
+            lines.add("");
+            return lines;
+        }
+        String[] parts = desc.split("\\s\\|\\s");
+        if (parts.length <= 3) {
+            for (String p : parts) lines.add(p.trim());
+        } else {
+            lines.add(parts[0].trim());
+            lines.add(parts[1].trim());
+            StringBuilder sb = new StringBuilder();
+            for (int i = 2; i < parts.length; i++) {
+                if (sb.length() > 0) sb.append(" | ");
+                sb.append(parts[i].trim());
             }
-            path.close();
-            return path;
+            lines.add(sb.toString());
         }
+        return lines;
+    }
 
-        double dx = seg.x2 - seg.x1;
-        double dy = seg.y2 - seg.y1;
-        double len = Math.hypot(dx, dy);
-        if (len < 0.1) return path;
+    private static float drawRow(Canvas c, ProjectModel.CutPiece cp, float y, Paint numP, Paint bodyP,
+                                 Paint dimP, Paint thin, float rowH, List<String> lines) {
+        c.drawText(cp.label == null || cp.label.isEmpty() ? "-" : cp.label, COL_NUM, y, numP);
+        c.drawText(String.valueOf(cp.quantity), COL_QTY, y, bodyP);
+        c.drawText(cp.group == null ? "" : cp.group, COL_GROUP, y, bodyP);
+        c.drawText(PdfDesignPainter.fit(cp.profileName, bodyP, COL_LEN - COL_PROFILE - 6f), COL_PROFILE, y, bodyP);
+        c.drawText(String.format(Locale.US, "%.2f cm", cp.lengthCm), COL_LEN, y, dimP);
 
-        double ux = dx / len;
-        double uy = dy / len;
-        double half = Math.max(faceCm, 2.0) / 2.0;
-        double nx = -uy * half;
-        double ny = ux * half;
-
-        double[][] pts = new double[][]{
-                {seg.x1 + nx, seg.y1 + ny},
-                {seg.x2 + nx, seg.y2 + ny},
-                {seg.x2 - nx, seg.y2 - ny},
-                {seg.x1 - nx, seg.y1 - ny}
-        };
-
-        for (int i = 0; i < 4; i++) {
-            float px = (float) (cx + pts[i][0] * sc);
-            float py = (float) (cy - pts[i][1] * sc);
-            if (i == 0) path.moveTo(px, py);
-            else path.lineTo(px, py);
+        float maxW = COL_RIGHT - COL_ANGLES;
+        float orig = bodyP.getTextSize();
+        float ly = y;
+        for (String line : lines) {
+            bodyP.setTextSize(7.5f);
+            c.drawText(PdfDesignPainter.fitShrink(line, bodyP, maxW, 6f), COL_ANGLES, ly, bodyP);
+            ly += 10f;
         }
-        path.close();
-        return path;
+        bodyP.setTextSize(orig);
+        float sepY = y + rowH - 9.5f;
+        c.drawLine(34f, sepY, 578f, sepY, thin);
+        return y + rowH;
     }
 
     private static float drawStockSummary(Canvas c, ProjectModel.StockResult sr, float x, float y,

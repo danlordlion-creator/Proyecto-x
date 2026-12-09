@@ -1,8 +1,10 @@
 package com.proyectox.herreria;
 
 import android.content.Intent;
+import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
+import android.text.InputType;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.View;
@@ -11,14 +13,21 @@ import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.FileProvider;
 
 import java.io.File;
+import java.util.ArrayList;
 import java.util.Locale;
 
 public class MainActivity extends AppCompatActivity {
@@ -42,6 +51,11 @@ public class MainActivity extends AppCompatActivity {
     private CheckBox cbOuterMeasure, cbMitreCut, cbFrameEdgeOn, cbSecondDirection, cbShowCenterHub;
 
     private boolean syncingInputs = false;
+
+    private ActivityResultLauncher<String> logoPicker;
+    private ImageView dlgLogoPreview;
+    private Bitmap pendingLogo;
+    private boolean pendingLogoRemoved;
 
     private static class ProfileOption {
         final String name;
@@ -77,6 +91,18 @@ public class MainActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
+
+        logoPicker = registerForActivityResult(new ActivityResultContracts.GetContent(), uri -> {
+            if (uri == null) return;
+            Bitmap b = CompanyProfile.decodeScaled(this, uri, 600);
+            if (b == null) {
+                Toast.makeText(this, "No se pudo leer esa imagen", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            pendingLogo = b;
+            pendingLogoRemoved = false;
+            if (dlgLogoPreview != null) dlgLogoPreview.setImageBitmap(b);
+        });
 
         workshop3DView = findViewById(R.id.workshop3DView);
         tvLiveBanner = findViewById(R.id.tvLiveBanner);
@@ -431,9 +457,10 @@ public class MainActivity extends AppCompatActivity {
         Button btnRecalc = findViewById(R.id.btnRecalculate);
         btnRecalc.setOnClickListener(v -> recalculateAll());
 
+        findViewById(R.id.btnSettings).setOnClickListener(v -> showSettingsDialog());
+        findViewById(R.id.btnPdfBasic).setOnClickListener(v -> exportBasicOnly());
         findViewById(R.id.btnPdfWorkshop).setOnClickListener(v -> exportAndSharePdf(false));
         findViewById(R.id.btnPdfQuote).setOnClickListener(v -> exportAndSharePdf(true));
-        findViewById(R.id.btnPdfClient).setOnClickListener(v -> exportAndShareClientPdf());
     }
 
     private void recalculateAll() {
@@ -498,7 +525,8 @@ public class MainActivity extends AppCompatActivity {
         StringBuilder sb = new StringBuilder();
         sb.append("=== LISTA DE CORTES ===\n");
         for (ProjectModel.CutPiece cp : model.cutList) {
-            sb.append(String.format(Locale.US, "• %dx %s | %s\n  %s\n",
+            sb.append(String.format(Locale.US, "• Nº %s | %dx %s | %s\n  %s\n",
+                    (cp.label == null || cp.label.isEmpty()) ? "-" : cp.label,
                     cp.quantity, cp.profileName,
                     LocalizationHelper.formatLength(cp.lengthCm, model.unitSystem),
                     cp.cutAngles));
@@ -537,31 +565,114 @@ public class MainActivity extends AppCompatActivity {
     private void exportAndSharePdf(boolean includePrices) {
         try {
             recalculateAll();
-            File pdfFile = BlueprintPdfExporter.exportBlueprint(this, model, includePrices);
-            Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", pdfFile);
-            Intent intent = new Intent(Intent.ACTION_SEND);
+            File plano = BlueprintPdfExporter.exportBlueprint(this, model, includePrices);
+            File basico = BasicPdfExporter.exportBasic(this, model);
+            ArrayList<Uri> uris = new ArrayList<>();
+            uris.add(FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", plano));
+            uris.add(FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", basico));
+            Intent intent = new Intent(Intent.ACTION_SEND_MULTIPLE);
             intent.setType("application/pdf");
-            intent.putExtra(Intent.EXTRA_STREAM, uri);
+            intent.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(Intent.createChooser(intent, "Compartir o Imprimir Plano PDF"));
+            startActivity(Intent.createChooser(intent, "Compartir o Imprimir los 2 PDF"));
         } catch (Exception e) {
             Toast.makeText(this, "Error generando PDF: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
     }
 
-    private void exportAndShareClientPdf() {
+    private void exportBasicOnly() {
         try {
             recalculateAll();
-            File pdfFile = BlueprintPdfExporter.exportClient(this, model);
-            Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", pdfFile);
+            File basico = BasicPdfExporter.exportBasic(this, model);
+            Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", basico);
             Intent intent = new Intent(Intent.ACTION_SEND);
             intent.setType("application/pdf");
             intent.putExtra(Intent.EXTRA_STREAM, uri);
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(Intent.createChooser(intent, "Compartir PDF para el cliente"));
+            startActivity(Intent.createChooser(intent, "Compartir PDF básico"));
         } catch (Exception e) {
-            Toast.makeText(this, "Error generando PDF cliente: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "Error generando PDF: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
+    }
+
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    private void showSettingsDialog() {
+        final CompanyProfile cp = CompanyProfile.load(this);
+        pendingLogo = null;
+        pendingLogoRemoved = false;
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(20), dp(10), dp(20), dp(6));
+
+        TextView tvLogo = new TextView(this);
+        tvLogo.setText("Logo (sale en los 2 PDF)");
+        root.addView(tvLogo);
+
+        dlgLogoPreview = new ImageView(this);
+        dlgLogoPreview.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        dlgLogoPreview.setBackgroundColor(0x22888888);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(120), dp(120));
+        lp.topMargin = dp(6);
+        dlgLogoPreview.setLayoutParams(lp);
+        if (cp.logo != null) dlgLogoPreview.setImageBitmap(cp.logo);
+        root.addView(dlgLogoPreview);
+
+        Button pick = new Button(this);
+        pick.setText("Buscar logo en mi almacenamiento");
+        pick.setOnClickListener(v -> logoPicker.launch("image/*"));
+        root.addView(pick);
+
+        Button remove = new Button(this);
+        remove.setText("Quitar logo");
+        remove.setOnClickListener(v -> {
+            pendingLogo = null;
+            pendingLogoRemoved = true;
+            dlgLogoPreview.setImageDrawable(null);
+        });
+        root.addView(remove);
+
+        final EditText etName = new EditText(this);
+        etName.setHint("Nombre de la empresa");
+        etName.setSingleLine(true);
+        etName.setText(cp.name);
+        root.addView(etName);
+
+        final EditText etSlogan = new EditText(this);
+        etSlogan.setHint("Eslogan");
+        etSlogan.setSingleLine(true);
+        etSlogan.setText(cp.slogan);
+        root.addView(etSlogan);
+
+        final EditText etPhone = new EditText(this);
+        etPhone.setHint("Teléfono");
+        etPhone.setInputType(InputType.TYPE_CLASS_PHONE);
+        etPhone.setSingleLine(true);
+        etPhone.setText(cp.phone);
+        root.addView(etPhone);
+
+        ScrollView sv = new ScrollView(this);
+        sv.addView(root);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Configuración")
+                .setView(sv)
+                .setPositiveButton("Guardar", (d, w) -> {
+                    CompanyProfile.saveText(this, etName.getText().toString(),
+                            etSlogan.getText().toString(), etPhone.getText().toString());
+                    if (pendingLogo != null) {
+                        CompanyProfile.saveLogo(this, pendingLogo);
+                    } else if (pendingLogoRemoved) {
+                        CompanyProfile.deleteLogo(this);
+                    }
+                    Toast.makeText(this, "Configuración guardada", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancelar", null)
+                .setOnDismissListener(d -> dlgLogoPreview = null)
+                .show();
     }
 
     private double parseDouble(EditText et, double fallback) {

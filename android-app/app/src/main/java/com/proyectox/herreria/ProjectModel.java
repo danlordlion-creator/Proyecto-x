@@ -84,6 +84,12 @@ public class ProjectModel {
         public EndCapGeometry endA = new EndCapGeometry();
         public EndCapGeometry endB = new EndCapGeometry();
         public double[][] contour2D;
+        /** Numero de pieza (1,2,3...) asignado por PieceNumbering; 0 = sin numero. */
+        public int number = 0;
+        /** Texto que se dibuja: "3" para postes, "M1" para piezas de marco. */
+        public String label = "";
+        /** Firma geometrica (largo + tipo de corte en cada extremo) usada para agrupar. */
+        public String sigKey = "";
 
         public CutPiece(String group, String profileName, int quantity, double lengthCm, String cutAngles,
                         double x1, double y1, double x2, double y2) {
@@ -97,24 +103,6 @@ public class ProjectModel {
             this.x2 = x2;
             this.y2 = y2;
         }
-    }
-
-    public static class PieceDetail {
-        public String group;
-        public String profileName;
-        public String label;
-        public String fullName;
-        public int number;
-        public int seqInNumber;
-        public int totalInNumber;
-        public double lengthCm;
-        public String endADesc = "";
-        public String endBDesc = "";
-        public String keyText = "";
-        public double centerX, centerY;
-        public double ux = 0.0, uy = 1.0;
-        public double posXFromCornerCm, posYFromCornerCm;
-        public double[][] contour;
     }
 
     public static class StockResult {
@@ -187,10 +175,6 @@ public class ProjectModel {
     public double centerToCenterSpacingCm;
     public String cornerAngleSummary;
     public String spacingAdvisory;
-
-    public final List<PieceDetail> pieces = new ArrayList<>();
-    public double[][] openingPoly;
-    public double[][] outerPoly;
 
     public List<CutPiece> outerSegments = new ArrayList<>();
     public List<CutPiece> innerSegments = new ArrayList<>();
