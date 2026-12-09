@@ -45,8 +45,22 @@ jobs:
         working-directory: android-app
         run: gradle assembleDebug --no-daemon --stacktrace
 
+      - name: Prepare APK
+        run: |
+          mkdir -p dist
+          APK=$(find android-app -name "*.apk" -path "*debug*" | head -n 1)
+          echo "APK encontrada: $APK"
+          if [ -z "$APK" ]; then
+            echo "No se generó ninguna APK"
+            exit 1
+          fi
+          cp "$APK" dist/ProyectoX-Fase1.apk
+          ls -l dist
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: ProyectoX-debug-apk
-          path: android-app/app/build/outputs/apk/debug/*.apk
+          name: ProyectoX-Fase1.apk
+          path: dist/ProyectoX-Fase1.apk
+          if-no-files-found: error
+          retention-days: 30
