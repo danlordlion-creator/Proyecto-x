@@ -433,6 +433,7 @@ public class MainActivity extends AppCompatActivity {
 
         findViewById(R.id.btnPdfWorkshop).setOnClickListener(v -> exportAndSharePdf(false));
         findViewById(R.id.btnPdfQuote).setOnClickListener(v -> exportAndSharePdf(true));
+        findViewById(R.id.btnPdfClient).setOnClickListener(v -> exportAndShareClientPdf());
     }
 
     private void recalculateAll() {
@@ -545,6 +546,21 @@ public class MainActivity extends AppCompatActivity {
             startActivity(Intent.createChooser(intent, "Compartir o Imprimir Plano PDF"));
         } catch (Exception e) {
             Toast.makeText(this, "Error generando PDF: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void exportAndShareClientPdf() {
+        try {
+            recalculateAll();
+            File pdfFile = BlueprintPdfExporter.exportClient(this, model);
+            Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", pdfFile);
+            Intent intent = new Intent(Intent.ACTION_SEND);
+            intent.setType("application/pdf");
+            intent.putExtra(Intent.EXTRA_STREAM, uri);
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(intent, "Compartir PDF para el cliente"));
+        } catch (Exception e) {
+            Toast.makeText(this, "Error generando PDF cliente: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
     }
 

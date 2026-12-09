@@ -99,6 +99,24 @@ public class ProjectModel {
         }
     }
 
+    public static class PieceDetail {
+        public String group;
+        public String profileName;
+        public String label;
+        public String fullName;
+        public int number;
+        public int seqInNumber;
+        public int totalInNumber;
+        public double lengthCm;
+        public String endADesc = "";
+        public String endBDesc = "";
+        public String keyText = "";
+        public double centerX, centerY;
+        public double ux = 0.0, uy = 1.0;
+        public double posXFromCornerCm, posYFromCornerCm;
+        public double[][] contour;
+    }
+
     public static class StockResult {
         public String roleTitle;
         public String profileDesc;
@@ -169,6 +187,10 @@ public class ProjectModel {
     public double centerToCenterSpacingCm;
     public String cornerAngleSummary;
     public String spacingAdvisory;
+
+    public final List<PieceDetail> pieces = new ArrayList<>();
+    public double[][] openingPoly;
+    public double[][] outerPoly;
 
     public List<CutPiece> outerSegments = new ArrayList<>();
     public List<CutPiece> innerSegments = new ArrayList<>();

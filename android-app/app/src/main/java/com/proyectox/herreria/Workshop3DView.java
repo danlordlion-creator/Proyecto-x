@@ -280,7 +280,16 @@ public class Workshop3DView extends View {
         double barDepth = Math.max(model.infillDepthCm, 5.0);
 
         List<Quad3D> outerQuads = new ArrayList<>();
-        if (model.shape == ProjectModel.ShapeType.RECTANGLE && model.frameMitreCut) {
+        boolean frameHasContour = !model.outerSegments.isEmpty();
+        for (ProjectModel.CutPiece seg : model.outerSegments) {
+            if (seg.contour2D == null || seg.contour2D.length < 3) frameHasContour = false;
+        }
+        if (frameHasContour) {
+            for (ProjectModel.CutPiece seg : model.outerSegments) {
+                addPrismFromPoly(outerQuads, seg.contour2D, frameDepth / 2.0, rx, ry, scale, cx, cy,
+                        Color.parseColor("#CBD5E1"), Color.parseColor("#64748B"), Color.parseColor("#1E293B"));
+            }
+        } else if (model.shape == ProjectModel.ShapeType.RECTANGLE && model.frameMitreCut) {
             addMiteredRectangleFrameQuads(outerQuads, model.innerWidthCm, model.innerHeightCm,
                     frameFace, frameDepth, rx, ry, scale, cx, cy,
                     Color.parseColor("#CBD5E1"), Color.parseColor("#64748B"), Color.parseColor("#1E293B"));
@@ -304,7 +313,16 @@ public class Workshop3DView extends View {
             double uy = dy / len;
             boolean isAngled = (Math.abs(ux) > 0.08 && Math.abs(uy) > 0.08);
 
-            if (isAngled) {
+            boolean hasContour = seg.contour2D != null && seg.contour2D.length >= 3;
+            if (hasContour) {
+                if (isAngled) {
+                    addPrismFromPoly(angledQuads, seg.contour2D, (barDepth * 0.9) / 2.0, rx, ry, scale, cx, cy,
+                            Color.parseColor("#F59E0B"), Color.parseColor("#B45309"), Color.parseColor("#451A03"));
+                } else {
+                    addPrismFromPoly(primaryPostQuads, seg.contour2D, barDepth / 2.0, rx, ry, scale, cx, cy,
+                            Color.parseColor("#FBBF24"), Color.parseColor("#B45309"), Color.parseColor("#451A03"));
+                }
+            } else if (isAngled) {
                 addExtendedBarQuads(angledQuads, seg.x1, seg.y1, seg.x2, seg.y2,
                         barFace, barDepth * 0.9, 0.0, rx, ry, scale, cx, cy,
                         Color.parseColor("#F59E0B"), Color.parseColor("#B45309"), Color.parseColor("#451A03"));
@@ -315,15 +333,17 @@ public class Workshop3DView extends View {
             }
         }
 
-        drawSortedQuads(canvas, angledQuads);
-        drawSortedQuads(canvas, primaryPostQuads);
-        drawSortedQuads(canvas, outerQuads);
+        List<Quad3D> allQuads = new ArrayList<>();
+        allQuads.addAll(angledQuads);
+        allQuads.addAll(primaryPostQuads);
+        allQuads.addAll(outerQuads);
+        drawSortedQuads(canvas, allQuads);
 
         if (model.shape == ProjectModel.ShapeType.RECTANGLE && model.frameMitreCut) {
             double hwIn = model.innerWidthCm / 2.0;
             double hhIn = model.innerHeightCm / 2.0;
-            double hwOut = hwIn + frameFace;
-            double hhOut = hhIn + frameFace;
+            double hwOut = hwIn + model.frameFaceCm;
+            double hhOut = hhIn + model.frameFaceCm;
             double hz = frameDepth / 2.0;
             double[][] corners = new double[][]{
                     {-hwIn, -hhIn, -hwOut, -hhOut},

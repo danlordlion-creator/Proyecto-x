@@ -628,6 +628,18 @@
                 android:text="PDF Cotización"
                 android:textColor="#0F172A"
                 android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnPdfClient"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:layout_marginStart="8dp"
+                android:backgroundTint="#22C55E"
+                android:maxLines="1"
+                android:text="PDF Cliente"
+                android:textColor="#0F172A"
+                android:textSize="12sp" />
         </LinearLayout>
 
     </LinearLayout>

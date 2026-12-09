@@ -84,6 +84,8 @@ public class GeometryEngine {
             m.infillStockResult = null;
         }
 
+        PieceAnalyzer.analyze(m);
+
         m.totalPurchaseCost = m.frameStockResult.purchaseCost +
                 (m.infillStockResult != null ? m.infillStockResult.purchaseCost : 0.0);
         m.totalExtrasCost = m.consumablesCost + m.laborCost + m.paintCost;
