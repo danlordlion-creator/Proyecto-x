@@ -107,6 +107,7 @@ public class GeometryEngine {
         int activeIdxForGap = (m.activeStrokeIndex >= 0 && m.activeStrokeIndex < m.customStrokes.size())
                 ? m.activeStrokeIndex : m.customStrokes.size() - 1;
         double activeGap = -1.0;
+        int activePlaced = 0;
         int activeMaxCopies = 40;
 
         for (int idx = 0; idx < m.customStrokes.size(); idx++) {
