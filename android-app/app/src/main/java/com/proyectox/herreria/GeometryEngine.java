@@ -195,8 +195,8 @@ public class GeometryEngine {
                 double[] centerRay = trimRayAgainstWalls(anchorX, anchorY, ux, uy, maxRay, localWalls);
                 double[] rightRay = trimRayAgainstWalls(anchorX + nx * effHalfBar, anchorY + ny * effHalfBar, ux, uy, maxRay, localWalls);
 
-                double posT = Math.min(leftRay[0], Math.min(centerRay[0], rightRay[0]));
-                double negT = Math.min(leftRay[1], Math.min(centerRay[1], rightRay[1]));
+                double posT = centerRay[0];
+                double negT = centerRay[1];
                 double wallAnglePosDeg = centerRay[2];
                 double wallAngleNegDeg = centerRay[3];
 
@@ -485,23 +485,17 @@ public class GeometryEngine {
         return new CellRegion(cellStep, pts, sumX / pts.size(), sumY / pts.size());
     }
 
-    private static double[] trimRayAgainstWalls(double ox, double oy, double ux, double uy,
-                                                 double maxRay, List<double[]> walls) {
-        double posT = maxRay;
-        double negT = maxRay;
-        double wallAnglePosDeg = 90.0;
-        double wallAngleNegDeg = 90.0;
-
+    private static double[] trimRayAgainstWalls(double ox, double oy, double ux, double uy, double maxRay, List<double[]> walls) {
+        double posT = maxRay; double negT = maxRay;
+        double wallAnglePosDeg = 90.0; double wallAngleNegDeg = 90.0;
         for (double[] w : walls) {
             double wx1 = w[0], wy1 = w[1], wx2 = w[2], wy2 = w[3];
             double wdx = wx2 - wx1, wdy = wy2 - wy1;
             double wLen = Math.hypot(wdx, wdy);
             if (wLen < 1e-4) continue;
-
             double wux = wdx / wLen, wuy = wdy / wLen;
             double denom = ux * wdy - uy * wdx;
             if (Math.abs(denom) <= 1e-6) continue;
-
             double qpx = wx1 - ox, qpy = wy1 - oy;
             double tRay = (qpx * wdy - qpy * wdx) / denom;
             double uSeg = (qpx * uy - qpy * ux) / denom;
@@ -511,14 +505,10 @@ public class GeometryEngine {
                 double faceOff = 0.0;
                 if (w.length > 4 && w[4] > 0.0) {
                     faceOff = w[4] / Math.max(Math.sin(Math.toRadians(ang)), 0.2);
+                    faceOff = Math.min(faceOff, w[4] * 1.2);
                 }
-                if (tRay > 0.05 && Math.max(0.0, tRay - faceOff) < posT) {
-                    posT = Math.max(0.0, tRay - faceOff);
-                    wallAnglePosDeg = ang;
-                } else if (tRay < -0.05 && Math.max(0.0, -tRay - faceOff) < negT) {
-                    negT = Math.max(0.0, -tRay - faceOff);
-                    wallAngleNegDeg = ang;
-                }
+                if (tRay > 0.05 && Math.max(0.0, tRay - faceOff) < posT) { posT = Math.max(0.0, tRay - faceOff); wallAnglePosDeg = ang; }
+                else if (tRay < -0.05 && Math.max(0.0, -tRay - faceOff) < negT) { negT = Math.max(0.0, -tRay - faceOff); wallAngleNegDeg = ang; }
             }
         }
         return new double[]{posT, negT, wallAnglePosDeg, wallAngleNegDeg};
