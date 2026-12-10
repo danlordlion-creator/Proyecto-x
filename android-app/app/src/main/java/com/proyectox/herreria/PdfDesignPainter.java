@@ -3,12 +3,14 @@ package com.proyectox.herreria;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.DashPathEffect;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /** Dibujo del diseno (marco + relleno + numeros) y utilidades de membrete, compartidos por los dos PDF. */
 final class PdfDesignPainter {
@@ -49,14 +51,10 @@ final class PdfDesignPainter {
      */
     static float[] drawDesign(Canvas c, ProjectModel m, float left, float top, float right, float bottom,
                               float pad, boolean labels) {
-        double[] bb = outerBounds(m);
-        double bw = Math.max(1.0, bb[2] - bb[0]);
-        double bh = Math.max(1.0, bb[3] - bb[1]);
-        float availW = Math.max(10f, right - left - 2f * pad);
-        float availH = Math.max(10f, bottom - top - 2f * pad);
-        float sc = (float) Math.min(availW / bw, availH / bh);
-        float cx = (left + right) / 2f - sc * (float) ((bb[0] + bb[2]) / 2.0);
-        float cy = (top + bottom) / 2f + sc * (float) ((bb[1] + bb[3]) / 2.0);
+        float[] tfm = transform(m, left, top, right, bottom, pad);
+        float sc = tfm[0];
+        float cx = tfm[1];
+        float cy = tfm[2];
 
         Paint frameFill = new Paint(Paint.ANTI_ALIAS_FLAG);
         frameFill.setColor(Color.parseColor("#CBD5E1"));
@@ -102,6 +100,178 @@ final class PdfDesignPainter {
 
         if (labels) drawLabels(c, m, sc, cx, cy);
         return new float[]{sc, cx, cy};
+    }
+
+    /** Escala y centro del dibujo dentro del rectangulo: {pt por cm, cx, cy}. */
+    static float[] transform(ProjectModel m, float left, float top, float right, float bottom, float pad) {
+        double[] bb = outerBounds(m);
+        double bw = Math.max(1.0, bb[2] - bb[0]);
+        double bh = Math.max(1.0, bb[3] - bb[1]);
+        float availW = Math.max(10f, right - left - 2f * pad);
+        float availH = Math.max(10f, bottom - top - 2f * pad);
+        float sc = (float) Math.min(availW / bw, availH / bh);
+        float cx = (left + right) / 2f - sc * (float) ((bb[0] + bb[2]) / 2.0);
+        float cy = (top + bottom) / 2f + sc * (float) ((bb[1] + bb[3]) / 2.0);
+        return new float[]{sc, cx, cy};
+    }
+
+    // ------------------------------------------------------------------
+    // Cotas de los espacios entre postes (PDF de taller)
+    // ------------------------------------------------------------------
+
+    private static final float GAP_TEXT_SIZE = 6.5f;
+
+    private static Paint gapTextPaint() {
+        Paint t = new Paint(Paint.ANTI_ALIAS_FLAG);
+        t.setColor(Color.parseColor("#0E7490"));
+        t.setTextSize(GAP_TEXT_SIZE);
+        t.setFakeBoldText(true);
+        t.setTextAlign(Paint.Align.CENTER);
+        return t;
+    }
+
+    private static boolean gapFitsInside(GapDimensions.Gap g, float sc, Paint tp) {
+        String txt = String.format(Locale.US, "%.1f", g.sizeCm);
+        return g.sizeCm * sc >= tp.measureText(txt) + 16f;
+    }
+
+    /** true si alguna cota no cabe legible dentro de su espacio (hay que sacarla del marco). */
+    static boolean gapsNeedOutside(List<GapDimensions.Gap> gaps, float sc) {
+        if (gaps == null) return false;
+        Paint tp = gapTextPaint();
+        for (GapDimensions.Gap g : gaps) {
+            if (!gapFitsInside(g, sc, tp)) return true;
+        }
+        return false;
+    }
+
+    static void drawGapDims(Canvas c, ProjectModel m, List<GapDimensions.Gap> gaps, float[] tf,
+                            float aL, float aT, float aR, float aB) {
+        if (gaps == null || gaps.isEmpty()) return;
+        final float sc = tf[0];
+        final float cx = tf[1];
+        final float cy = tf[2];
+        double[] bb = outerBounds(m);
+        final float bx0 = cx + (float) bb[0] * sc;
+        final float bx1 = cx + (float) bb[2] * sc;
+        final float by0 = cy - (float) bb[3] * sc;
+        final float by1 = cy - (float) bb[1] * sc;
+        final float margin = 16f;
+
+        Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
+        line.setColor(Color.parseColor("#0E7490"));
+        line.setStyle(Paint.Style.STROKE);
+        line.setStrokeWidth(0.7f);
+        Paint ext = new Paint(Paint.ANTI_ALIAS_FLAG);
+        ext.setColor(Color.parseColor("#0E7490"));
+        ext.setStyle(Paint.Style.STROKE);
+        ext.setStrokeWidth(0.5f);
+        ext.setPathEffect(new DashPathEffect(new float[]{2.5f, 2f}, 0f));
+        Paint halo = new Paint(Paint.ANTI_ALIAS_FLAG);
+        halo.setColor(Color.WHITE);
+        halo.setStyle(Paint.Style.FILL);
+        Paint tp = gapTextPaint();
+
+        for (GapDimensions.Gap g : gaps) {
+            float x1 = cx + (float) g.p1x * sc;
+            float y1 = cy - (float) g.p1y * sc;
+            float x2 = cx + (float) g.p2x * sc;
+            float y2 = cy - (float) g.p2y * sc;
+            String txt = String.format(Locale.US, "%.1f", g.sizeCm);
+
+            if (gapFitsInside(g, sc, tp)) {
+                dimLine(c, x1, y1, x2, y2, line);
+                drawHaloText(c, txt, (x1 + x2) / 2f, (y1 + y2) / 2f - 1.2f, tp, halo);
+                continue;
+            }
+
+            // Afuera del marco: se prolongan las dos caras a lo largo del eje de los postes.
+            float dx = (float) g.ux;
+            float dy = -(float) g.uy;
+            float bestT = -1f;
+            float bestSgn = 1f;
+            for (int k = 0; k < 2; k++) {
+                float sgn = (k == 0) ? 1f : -1f;
+                for (float t = 0f; t <= 320f; t += 1f) {
+                    float q1x = x1 + sgn * dx * t;
+                    float q1y = y1 + sgn * dy * t;
+                    float q2x = x2 + sgn * dx * t;
+                    float q2y = y2 + sgn * dy * t;
+                    boolean out1 = outsideBox(q1x, q1y, bx0, by0, bx1, by1, margin);
+                    boolean out2 = outsideBox(q2x, q2y, bx0, by0, bx1, by1, margin);
+                    if (out1 && out2) {
+                        float tx = (q1x + q2x) / 2f + sgn * dx * 8f;
+                        float ty = (q1y + q2y) / 2f + sgn * dy * 8f;
+                        boolean inArea = q1x > aL + 3f && q1x < aR - 3f && q2x > aL + 3f && q2x < aR - 3f
+                                && q1y > aT + 3f && q1y < aB - 3f && q2y > aT + 3f && q2y < aB - 3f
+                                && tx > aL + 6f && tx < aR - 6f && ty > aT + 6f && ty < aB - 3f;
+                        if (inArea && (bestT < 0f || t < bestT)) {
+                            bestT = t;
+                            bestSgn = sgn;
+                        }
+                        break;
+                    }
+                }
+            }
+
+            if (bestT < 0f) {
+                // Sin lugar afuera: se deja junto al espacio, con el texto a un lado.
+                dimLine(c, x1, y1, x2, y2, line);
+                float nx = -(y2 - y1);
+                float ny = (x2 - x1);
+                float nl = (float) Math.hypot(nx, ny);
+                if (nl > 1e-3f) {
+                    nx /= nl;
+                    ny /= nl;
+                }
+                drawHaloText(c, txt, (x1 + x2) / 2f + nx * 7f, (y1 + y2) / 2f + ny * 7f, tp, halo);
+                continue;
+            }
+
+            float q1x = x1 + bestSgn * dx * bestT;
+            float q1y = y1 + bestSgn * dy * bestT;
+            float q2x = x2 + bestSgn * dx * bestT;
+            float q2y = y2 + bestSgn * dy * bestT;
+            c.drawLine(x1, y1, q1x + bestSgn * dx * 2.5f, q1y + bestSgn * dy * 2.5f, ext);
+            c.drawLine(x2, y2, q2x + bestSgn * dx * 2.5f, q2y + bestSgn * dy * 2.5f, ext);
+            dimLine(c, q1x, q1y, q2x, q2y, line);
+            drawHaloText(c, txt, (q1x + q2x) / 2f + bestSgn * dx * 8f, (q1y + q2y) / 2f + bestSgn * dy * 8f, tp, halo);
+        }
+    }
+
+    private static boolean outsideBox(float x, float y, float x0, float y0, float x1, float y1, float m) {
+        return x < x0 - m || x > x1 + m || y < y0 - m || y > y1 + m;
+    }
+
+    private static void drawHaloText(Canvas c, String txt, float x, float y, Paint tp, Paint halo) {
+        float tw = tp.measureText(txt);
+        c.drawRect(x - tw / 2f - 1.5f, y - GAP_TEXT_SIZE * 0.95f, x + tw / 2f + 1.5f, y + GAP_TEXT_SIZE * 0.35f, halo);
+        c.drawText(txt, x, y + GAP_TEXT_SIZE * 0.3f - 0.8f, tp);
+    }
+
+    /** Linea de cota con puntas de flecha (hacia afuera si el espacio es muy chico). */
+    private static void dimLine(Canvas c, float ax, float ay, float bx, float by, Paint p) {
+        float len = (float) Math.hypot(bx - ax, by - ay);
+        if (len < 0.5f) return;
+        float ux = (bx - ax) / len;
+        float uy = (by - ay) / len;
+        float px = -uy;
+        float py = ux;
+        final float ah = 4.2f;
+        final float aw = 1.8f;
+        if (len >= 11f) {
+            c.drawLine(ax, ay, bx, by, p);
+            c.drawLine(ax, ay, ax + ux * ah + px * aw, ay + uy * ah + py * aw, p);
+            c.drawLine(ax, ay, ax + ux * ah - px * aw, ay + uy * ah - py * aw, p);
+            c.drawLine(bx, by, bx - ux * ah + px * aw, by - uy * ah + py * aw, p);
+            c.drawLine(bx, by, bx - ux * ah - px * aw, by - uy * ah - py * aw, p);
+        } else {
+            c.drawLine(ax - ux * 8f, ay - uy * 8f, bx + ux * 8f, by + uy * 8f, p);
+            c.drawLine(ax, ay, ax - ux * ah + px * aw, ay - uy * ah + py * aw, p);
+            c.drawLine(ax, ay, ax - ux * ah - px * aw, ay - uy * ah - py * aw, p);
+            c.drawLine(bx, by, bx + ux * ah + px * aw, by + uy * ah + py * aw, p);
+            c.drawLine(bx, by, bx + ux * ah - px * aw, by + uy * ah - py * aw, p);
+        }
     }
 
     private static boolean isAngled(ProjectModel.CutPiece seg) {

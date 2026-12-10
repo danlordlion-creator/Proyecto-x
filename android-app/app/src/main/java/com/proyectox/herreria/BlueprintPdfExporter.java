@@ -70,7 +70,21 @@ public class BlueprintPdfExporter {
         // ---------------- Dibujo con numeracion ----------------
         float drawLeft = 34f, drawTop = 88f, drawRight = 340f, drawBottom = 355f;
         c.drawRect(drawLeft, drawTop, drawRight, drawBottom, border);
-        PdfDesignPainter.drawDesign(c, m, drawLeft, drawTop, drawRight, 326f, 18f, true);
+        // Cotas de los espacios entre postes (una por tramo de espacios iguales y misma orientacion)
+        List<GapDimensions.Gap> gaps = GapDimensions.compute(m);
+        float designPad = 18f;
+        if (!gaps.isEmpty()) {
+            float[] t0 = PdfDesignPainter.transform(m, drawLeft, drawTop, drawRight, 326f, 18f);
+            if (PdfDesignPainter.gapsNeedOutside(gaps, t0[0])) designPad = 40f;
+        }
+        float[] designTf = PdfDesignPainter.drawDesign(c, m, drawLeft, drawTop, drawRight, 326f, designPad, true);
+        if (!gaps.isEmpty()) {
+            PdfDesignPainter.drawGapDims(c, m, gaps, designTf, drawLeft, drawTop, drawRight, 326f);
+            Paint legend = new Paint(Paint.ANTI_ALIAS_FLAG);
+            legend.setColor(Color.parseColor("#0E7490"));
+            legend.setTextSize(6.5f);
+            c.drawText("Cotas entre postes (cm)", 42, 99, legend);
+        }
 
         c.drawText(String.format(Locale.US, "Dimensión: %.1f x %.1f cm (%s)",
                 m.widthCm, m.heightCm, m.isOuterMeasure ? "Exterior" : "Interior"), 42, 336, dimP);

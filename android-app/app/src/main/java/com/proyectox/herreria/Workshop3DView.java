@@ -361,7 +361,7 @@ public class Workshop3DView extends View {
             }
         }
 
-        drawPieceLabels(canvas, rx, ry, scale, cx, cy, frameDepth / 2.0, barDepth / 2.0);
+        // La numeracion de piezas ya no se dibuja en la vista principal (solo en el PDF de taller).
 
         if (brushMode) {
             for (ProjectModel.CustomStroke st : model.customStrokes) {

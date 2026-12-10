@@ -427,6 +427,19 @@ public class MainActivity extends AppCompatActivity {
                 model.infillCount++;
                 tvBarCount.setText(String.valueOf(model.infillCount));
                 recalculateAll();
+
+                // Si ya no cabe con la luz libre minima (1 cm, igual que el pincel), los barrotes se
+                // pegarian o encimarian y el diseno se veria "engordado": se regresa a la cantidad anterior.
+                boolean spacedType = model.infillType == ProjectModel.InfillType.VERTICAL
+                        || model.infillType == ProjectModel.InfillType.HORIZONTAL
+                        || model.infillType == ProjectModel.InfillType.DIAGONAL;
+                if (spacedType && model.infillCount > 1 && model.clearSpacingCm < 1.0) {
+                    model.infillCount--;
+                    tvBarCount.setText(String.valueOf(model.infillCount));
+                    recalculateAll();
+                    Toast.makeText(this, "Ya no caben más barrotes: la luz libre mínima es 1 cm",
+                            Toast.LENGTH_SHORT).show();
+                }
             }
         });
 
@@ -460,7 +473,6 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.btnSettings).setOnClickListener(v -> showSettingsDialog());
         findViewById(R.id.btnPdfBasic).setOnClickListener(v -> exportBasicOnly());
         findViewById(R.id.btnPdfWorkshop).setOnClickListener(v -> exportAndSharePdf(false));
-        findViewById(R.id.btnPdfQuote).setOnClickListener(v -> exportAndSharePdf(true));
     }
 
     private void recalculateAll() {
@@ -566,15 +578,12 @@ public class MainActivity extends AppCompatActivity {
         try {
             recalculateAll();
             File plano = BlueprintPdfExporter.exportBlueprint(this, model, includePrices);
-            File basico = BasicPdfExporter.exportBasic(this, model);
-            ArrayList<Uri> uris = new ArrayList<>();
-            uris.add(FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", plano));
-            uris.add(FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", basico));
-            Intent intent = new Intent(Intent.ACTION_SEND_MULTIPLE);
+            Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", plano);
+            Intent intent = new Intent(Intent.ACTION_SEND);
             intent.setType("application/pdf");
-            intent.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
+            intent.putExtra(Intent.EXTRA_STREAM, uri);
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(Intent.createChooser(intent, "Compartir o Imprimir los 2 PDF"));
+            startActivity(Intent.createChooser(intent, "Compartir o Imprimir PDF Taller"));
         } catch (Exception e) {
             Toast.makeText(this, "Error generando PDF: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
@@ -589,7 +598,7 @@ public class MainActivity extends AppCompatActivity {
             intent.setType("application/pdf");
             intent.putExtra(Intent.EXTRA_STREAM, uri);
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(Intent.createChooser(intent, "Compartir PDF básico"));
+            startActivity(Intent.createChooser(intent, "Compartir PDF Cliente"));
         } catch (Exception e) {
             Toast.makeText(this, "Error generando PDF: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }

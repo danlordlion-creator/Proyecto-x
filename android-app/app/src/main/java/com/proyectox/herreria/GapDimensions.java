@@ -1,0 +1,364 @@
+package com.proyectox.herreria;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Calcula las cotas de los espacios libres entre postes (y entre un poste y el marco).
+ *
+ * Reglas:
+ *  - Solo se miden espacios entre piezas paralelas que se ven de frente (se traslapan a lo largo de su eje)
+ *    y que no tienen otra pieza en medio.
+ *  - Varios espacios del mismo tamano, misma orientacion y encadenados (cada uno comparte un poste con
+ *    el siguiente) forman un tramo: solo se devuelve UNA cota por tramo.
+ *  - Otra orientacion u otro tamano = otro grupo = otra cota.
+ *
+ * Es Java puro (sin Android) para poder probarlo en cualquier PC.
+ */
+public final class GapDimensions {
+
+    private GapDimensions() {
+    }
+
+    public static final class Gap {
+        /** Punto sobre la cara del primer elemento (cm). */
+        public double p1x, p1y;
+        /** Punto sobre la cara del segundo elemento (cm). */
+        public double p2x, p2y;
+        /** Direccion del eje de los postes (unitario). */
+        public double ux, uy;
+        /** Tamano del espacio libre en cm. */
+        public double sizeCm;
+        /** Largo del traslape entre los dos elementos (para elegir la cota representante). */
+        public double overlapCm;
+        // uso interno
+        int aId, bId;
+        boolean aWall, bWall;
+        int bucket;
+        double sLo, sHi, sCur;   // rango y posicion actual de la cota a lo largo del eje
+    }
+
+    private static final class Elem {
+        int id;
+        boolean wall;
+        double cx, cy;      // centro (poste) o punto del muro
+        double ux, uy;      // direccion del eje (theta en [0, pi))
+        double half;        // medio ancho (0 para muros)
+        double e1, e2;      // extremos proyectados en el eje de su cubeta (se llenan por cubeta)
+        double theta;
+        ProjectModel.CutPiece piece;
+    }
+
+    private static final double ANG_TOL = Math.toRadians(1.5);
+    private static final double MIN_GAP_CM = 0.3;
+    private static final double MIN_OVERLAP_CM = 1.0;
+    private static final double SIZE_TOL_CM = 0.2;
+    private static final double POS_ALONG_OVERLAP = 0.28;
+
+    public static List<Gap> compute(ProjectModel m) {
+        List<Gap> result = new ArrayList<>();
+        if (m == null || m.innerSegments == null || m.innerSegments.isEmpty()) return result;
+
+        double half = Math.max(0.25, m.infillFaceCm / 2.0);
+        List<Elem> elems = new ArrayList<>();
+        int id = 0;
+        for (ProjectModel.CutPiece p : m.innerSegments) {
+            double dx = p.x2 - p.x1;
+            double dy = p.y2 - p.y1;
+            double len = Math.hypot(dx, dy);
+            if (len < 1.0) continue;
+            Elem e = new Elem();
+            e.id = id++;
+            e.wall = false;
+            e.cx = (p.x1 + p.x2) / 2.0;
+            e.cy = (p.y1 + p.y2) / 2.0;
+            setDir(e, dx / len, dy / len);
+            e.half = half;
+            e.piece = p;
+            elems.add(e);
+        }
+        if (elems.isEmpty()) return result;
+
+        List<double[]> wallDefs = wallDefinitions(m);
+        List<double[][]> wallEnds = new ArrayList<>();
+        for (double[] w : wallDefs) {
+            Elem e = new Elem();
+            e.id = id++;
+            e.wall = true;
+            e.cx = w[0];
+            e.cy = w[1];
+            setDir(e, w[2], w[3]);
+            e.half = 0.0;
+            elems.add(e);
+            wallEnds.add(new double[][]{{w[4], w[5]}, {w[6], w[7]}});
+        }
+
+        // Extremos de cada elemento (en coordenadas del modelo) para proyectarlos luego.
+        double[][][] ends = new double[elems.size()][2][2];
+        int wi = 0;
+        for (Elem e : elems) {
+            if (!e.wall) {
+                ends[e.id][0] = new double[]{e.piece.x1, e.piece.y1};
+                ends[e.id][1] = new double[]{e.piece.x2, e.piece.y2};
+            } else {
+                double[][] we = wallEnds.get(wi++);
+                ends[e.id][0] = we[0];
+                ends[e.id][1] = we[1];
+            }
+        }
+
+        // Cubetas por orientacion
+        List<Integer> bucketOf = new ArrayList<>();
+        List<Double> bucketTheta = new ArrayList<>();
+        for (Elem e : elems) {
+            int b = -1;
+            for (int k = 0; k < bucketTheta.size(); k++) {
+                double d = Math.abs(bucketTheta.get(k) - e.theta);
+                if (d < ANG_TOL || Math.abs(d - Math.PI) < ANG_TOL) {
+                    b = k;
+                    break;
+                }
+            }
+            if (b < 0) {
+                bucketTheta.add(e.theta);
+                b = bucketTheta.size() - 1;
+            }
+            bucketOf.add(b);
+        }
+
+        int[] lineOf = new int[elems.size()];
+        for (int i = 0; i < lineOf.length; i++) lineOf[i] = i;
+        List<Gap> all = new ArrayList<>();
+        for (int b = 0; b < bucketTheta.size(); b++) {
+            double th = bucketTheta.get(b);
+            double ux = Math.cos(th);
+            double uy = Math.sin(th);
+            double nx = -uy;
+            double ny = ux;
+
+            List<Elem> members = new ArrayList<>();
+            for (int i = 0; i < elems.size(); i++) {
+                if (bucketOf.get(i) == b) members.add(elems.get(i));
+            }
+            int n = members.size();
+            double[] off = new double[n];
+            double[] lo = new double[n];
+            double[] hi = new double[n];
+            for (int i = 0; i < n; i++) {
+                Elem e = members.get(i);
+                off[i] = e.cx * nx + e.cy * ny;
+                double a = ends[e.id][0][0] * ux + ends[e.id][0][1] * uy;
+                double c = ends[e.id][1][0] * ux + ends[e.id][1][1] * uy;
+                lo[i] = Math.min(a, c);
+                hi[i] = Math.max(a, c);
+            }
+
+            // Postes colineales que se tocan (rayos opuestos, p. ej.) cuentan como un mismo poste.
+            for (int i = 0; i < n; i++) {
+                for (int j = i + 1; j < n; j++) {
+                    if (members.get(i).wall || members.get(j).wall) continue;
+                    if (Math.abs(off[i] - off[j]) < 0.3 && lo[j] <= hi[i] + 1.5 && lo[i] <= hi[j] + 1.5) {
+                        union(lineOf, members.get(i).id, members.get(j).id);
+                    }
+                }
+            }
+
+            for (int i = 0; i < n; i++) {
+                for (int j = i + 1; j < n; j++) {
+                    Elem A = members.get(i);
+                    Elem B = members.get(j);
+                    if (A.wall && B.wall) continue;
+                    double sepC = Math.abs(off[i] - off[j]);
+                    double gap = sepC - A.half - B.half;
+                    if (gap < MIN_GAP_CM) continue;
+                    double ovLo = Math.max(lo[i], lo[j]);
+                    double ovHi = Math.min(hi[i], hi[j]);
+                    double ovLen = ovHi - ovLo;
+                    if (ovLen < MIN_OVERLAP_CM) continue;
+
+                    double oMin = Math.min(off[i], off[j]);
+                    double oMax = Math.max(off[i], off[j]);
+                    boolean blocked = false;
+                    for (int k = 0; k < n && !blocked; k++) {
+                        if (k == i || k == j) continue;
+                        if (off[k] > oMin + 0.05 && off[k] < oMax - 0.05) {
+                            double l2 = Math.max(ovLo, lo[k]);
+                            double h2 = Math.min(ovHi, hi[k]);
+                            if (h2 - l2 > 0.5) blocked = true;
+                        }
+                    }
+                    if (blocked) continue;
+
+                    double sgn = (off[j] >= off[i]) ? 1.0 : -1.0;
+                    double s = ovLo + POS_ALONG_OVERLAP * ovLen;
+                    double oA = off[i] + sgn * A.half;
+                    double oB = off[j] - sgn * B.half;
+
+                    Gap g = new Gap();
+                    g.p1x = s * ux + oA * nx;
+                    g.p1y = s * uy + oA * ny;
+                    g.p2x = s * ux + oB * nx;
+                    g.p2y = s * uy + oB * ny;
+                    g.ux = ux;
+                    g.uy = uy;
+                    g.sizeCm = gap;
+                    g.overlapCm = ovLen;
+                    g.aId = A.id;
+                    g.bId = B.id;
+                    g.aWall = A.wall;
+                    g.bWall = B.wall;
+                    g.bucket = b;
+                    g.sLo = ovLo;
+                    g.sHi = ovHi;
+                    g.sCur = s;
+                    all.add(g);
+                }
+            }
+        }
+        if (all.isEmpty()) return result;
+
+        // Tramos: espacios del mismo tamano y orientacion que comparten un poste (no un muro).
+        int[] parent = new int[all.size()];
+        for (int i = 0; i < parent.length; i++) parent[i] = i;
+        for (int i = 0; i < all.size(); i++) {
+            for (int j = i + 1; j < all.size(); j++) {
+                Gap a = all.get(i);
+                Gap b = all.get(j);
+                if (a.bucket != b.bucket) continue;
+                if (Math.abs(a.sizeCm - b.sizeCm) > SIZE_TOL_CM) continue;
+                boolean share = (!a.aWall && ((!b.aWall && find(lineOf, a.aId) == find(lineOf, b.aId))
+                        || (!b.bWall && find(lineOf, a.aId) == find(lineOf, b.bId))))
+                        || (!a.bWall && ((!b.aWall && find(lineOf, a.bId) == find(lineOf, b.aId))
+                        || (!b.bWall && find(lineOf, a.bId) == find(lineOf, b.bId))));
+                if (share) union(parent, i, j);
+            }
+        }
+
+        boolean[] done = new boolean[all.size()];
+        for (int i = 0; i < all.size(); i++) {
+            int root = find(parent, i);
+            if (done[root]) continue;
+            done[root] = true;
+            int best = -1;
+            for (int j = 0; j < all.size(); j++) {
+                if (find(parent, j) != root) continue;
+                if (best < 0 || all.get(j).overlapCm > all.get(best).overlapCm + 1e-9) best = j;
+            }
+            result.add(all.get(best));
+        }
+        spreadOut(result);
+        return result;
+    }
+
+    private static final double[] SLIDE_FRACTIONS = {0.28, 0.72, 0.5, 0.15, 0.85};
+    private static final double MIN_MID_DIST_CM = 11.0;
+
+    /** Desliza cada cota a lo largo de su espacio para que no se crucen ni se encimen sus textos. */
+    private static void spreadOut(List<Gap> gaps) {
+        List<Gap> placed = new ArrayList<>();
+        for (Gap g : gaps) {
+            double bestScore = -1.0;
+            double bestShift = 0.0;
+            for (double f : SLIDE_FRACTIONS) {
+                double target = g.sLo + f * (g.sHi - g.sLo);
+                double shift = target - g.sCur;
+                double a1x = g.p1x + g.ux * shift, a1y = g.p1y + g.uy * shift;
+                double a2x = g.p2x + g.ux * shift, a2y = g.p2y + g.uy * shift;
+                double mx = (a1x + a2x) / 2.0, my = (a1y + a2y) / 2.0;
+                boolean conflict = false;
+                double minDist = 1e9;
+                for (Gap o : placed) {
+                    double omx = (o.p1x + o.p2x) / 2.0, omy = (o.p1y + o.p2y) / 2.0;
+                    double d = Math.hypot(mx - omx, my - omy);
+                    minDist = Math.min(minDist, d);
+                    if (d < MIN_MID_DIST_CM || segmentsCross(a1x, a1y, a2x, a2y, o.p1x, o.p1y, o.p2x, o.p2y)) {
+                        conflict = true;
+                    }
+                }
+                if (!conflict) {
+                    bestShift = shift;
+                    bestScore = 1e9;
+                    break;
+                }
+                if (minDist > bestScore) {
+                    bestScore = minDist;
+                    bestShift = shift;
+                }
+            }
+            g.p1x += g.ux * bestShift;
+            g.p1y += g.uy * bestShift;
+            g.p2x += g.ux * bestShift;
+            g.p2y += g.uy * bestShift;
+            g.sCur += bestShift;
+            placed.add(g);
+        }
+    }
+
+    private static boolean segmentsCross(double ax, double ay, double bx, double by,
+                                         double cx, double cy, double dx, double dy) {
+        double d1 = cross(cx - ax, cy - ay, bx - ax, by - ay);
+        double d2 = cross(dx - ax, dy - ay, bx - ax, by - ay);
+        double d3 = cross(ax - cx, ay - cy, dx - cx, dy - cy);
+        double d4 = cross(bx - cx, by - cy, dx - cx, dy - cy);
+        return (d1 * d2 < 0) && (d3 * d4 < 0);
+    }
+
+    private static double cross(double x1, double y1, double x2, double y2) {
+        return x1 * y2 - y1 * x2;
+    }
+
+    private static void setDir(Elem e, double ux, double uy) {
+        if (uy < 0 || (Math.abs(uy) < 1e-12 && ux < 0)) {
+            ux = -ux;
+            uy = -uy;
+        }
+        e.ux = ux;
+        e.uy = uy;
+        e.theta = Math.atan2(uy, ux);
+        if (e.theta < 0) e.theta += Math.PI;
+        if (e.theta >= Math.PI - 1e-12) e.theta = 0.0;
+    }
+
+    /** Muros interiores del marco: {cx, cy, ux, uy, x1, y1, x2, y2}. */
+    private static List<double[]> wallDefinitions(ProjectModel m) {
+        List<double[]> out = new ArrayList<>();
+        boolean box = (m.shape == ProjectModel.ShapeType.RECTANGLE) || m.infillType == ProjectModel.InfillType.CUSTOM_BRUSH;
+        if (box) {
+            double hw = m.innerWidthCm / 2.0;
+            double hh = m.innerHeightCm / 2.0;
+            out.add(new double[]{-hw, 0, 0, 1, -hw, -hh, -hw, hh});
+            out.add(new double[]{hw, 0, 0, 1, hw, -hh, hw, hh});
+            out.add(new double[]{0, -hh, 1, 0, -hw, -hh, hw, -hh});
+            out.add(new double[]{0, hh, 1, 0, -hw, hh, hw, hh});
+        } else {
+            int n = m.shape.sides;
+            double apothem = Math.max(1.0, m.innerWidthCm / 2.0);
+            double startAngle = (n == 6) ? 0.0 : (Math.PI / n);
+            double halfLen = apothem * Math.tan(Math.PI / n);
+            for (int i = 0; i < n; i++) {
+                double al = startAngle + Math.PI / n + i * (2.0 * Math.PI / n);
+                double cx = apothem * Math.cos(al);
+                double cy = apothem * Math.sin(al);
+                double ux = -Math.sin(al);
+                double uy = Math.cos(al);
+                out.add(new double[]{cx, cy, ux, uy,
+                        cx - ux * halfLen, cy - uy * halfLen, cx + ux * halfLen, cy + uy * halfLen});
+            }
+        }
+        return out;
+    }
+
+    private static int find(int[] p, int x) {
+        while (p[x] != x) {
+            p[x] = p[p[x]];
+            x = p[x];
+        }
+        return x;
+    }
+
+    private static void union(int[] p, int a, int b) {
+        int ra = find(p, a);
+        int rb = find(p, b);
+        if (ra != rb) p[rb] = ra;
+    }
+}

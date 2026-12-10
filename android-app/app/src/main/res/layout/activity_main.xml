@@ -616,7 +616,7 @@
             android:layout_height="wrap_content"
             android:orientation="horizontal"
             android:layout_marginTop="10dp"
-            android:layout_marginBottom="8dp">
+            android:layout_marginBottom="20dp">
 
             <Button
                 android:id="@+id/btnPdfWorkshop"
@@ -625,32 +625,21 @@
                 android:layout_weight="1"
                 android:backgroundTint="#3B82F6"
                 android:maxLines="1"
-                android:text="PDF Taller"
+                android:text="Generar PDF Taller"
                 android:textSize="12sp" />
 
             <Button
-                android:id="@+id/btnPdfQuote"
+                android:id="@+id/btnPdfBasic"
                 android:layout_width="0dp"
                 android:layout_height="48dp"
                 android:layout_weight="1"
                 android:layout_marginStart="8dp"
-                android:backgroundTint="#F59E0B"
+                android:backgroundTint="#10B981"
                 android:maxLines="1"
-                android:text="PDF Cotización"
+                android:text="Generar PDF Cliente"
                 android:textColor="#0F172A"
                 android:textSize="12sp" />
         </LinearLayout>
-
-        <Button
-            android:id="@+id/btnPdfBasic"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:layout_marginBottom="20dp"
-            android:backgroundTint="#10B981"
-            android:maxLines="1"
-            android:text="PDF BÁSICO (dibujo y medidas exteriores)"
-            android:textColor="#0F172A"
-            android:textSize="12sp" />
 
     </LinearLayout>
 </ScrollView>
