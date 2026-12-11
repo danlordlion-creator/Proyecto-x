@@ -14,8 +14,9 @@ import java.util.Date;
 import java.util.Locale;
 
 /**
- * Segundo PDF: informacion basica. Dibujo del diseno con sus medidas exteriores totales,
- * membrete de la empresa (logo, nombre, eslogan, telefono). Sin lista de cortes ni precios.
+ * PDF de Cliente. Solo lleva: imagen del proyecto, medidas totales, grosor del material y tipo de
+ * material (mas el membrete de la empresa: logo, nombre, eslogan, telefono).
+ * NO lleva costos, precios, cantidad de piezas, piezas a cortar ni lista de cortes.
  */
 public class BasicPdfExporter {
 
@@ -128,11 +129,11 @@ public class BasicPdfExporter {
         c.drawText(lenText(extH), xDim + 12f, (yTop + yBot) / 2f, dimText);
         c.restore();
 
-        // ---------------- Cuadro de informacion basica ----------------
+        // ---------------- Cuadro de informacion: medidas, tipo y grosor del material ----------------
         float infoTop = 600f;
         c.drawRect(34f, infoTop, 578f, 748f, border);
         bold.setTextSize(12f);
-        c.drawText("MEDIDAS EXTERIORES DEL DISEÑO", 44f, infoTop + 20f, bold);
+        c.drawText("MEDIDAS TOTALES DEL DISEÑO", 44f, infoTop + 20f, bold);
 
         blue.setTextSize(13f);
         c.drawText("Ancho: " + lenText(extW) + "     Alto: " + lenText(extH), 44f, infoTop + 40f, blue);
@@ -142,18 +143,28 @@ public class BasicPdfExporter {
         if (m.shape != ProjectModel.ShapeType.RECTANGLE) {
             double span = m.isOuterMeasure ? m.widthCm : (m.widthCm + 2.0 * m.frameFaceCm);
             c.drawText("Distancia exterior entre lados paralelos: " + lenText(span), 44f, iy, body);
-            iy += 14f;
-        }
-        c.drawText("Figura: " + m.shape.label, 44f, iy, body);
-        iy += 14f;
-        c.drawText(PdfDesignPainter.fit("Marco: " + m.frameProfileName + " (" + m.frameGauge + ")", body, 520f), 44f, iy, body);
-        iy += 14f;
-        int posts = m.innerSegments == null ? 0 : m.innerSegments.size();
-        if (posts > 0) {
-            c.drawText(PdfDesignPainter.fit("Relleno: " + m.infillType.label + " — " + posts + " pieza(s) de "
-                    + m.infillProfileName, body, 520f), 44f, iy, body);
+            iy += 16f;
         } else {
-            c.drawText("Relleno: sin relleno (solo marco)", 44f, iy, body);
+            iy += 4f;
+        }
+
+        // Dos columnas: tipo de material (izquierda) y grosor (derecha). Sin cantidades de piezas.
+        boolean hasInfill = m.innerSegments != null && !m.innerSegments.isEmpty();
+        final float colL = 44f;
+        final float colR = 312f;
+        final float colW = 250f;
+        bold.setTextSize(10.5f);
+        c.drawText("TIPO DE MATERIAL", colL, iy, bold);
+        c.drawText("GROSOR DEL MATERIAL", colR, iy, bold);
+        iy += 15f;
+        c.drawText(PdfDesignPainter.fit("Marco: " + m.frameMaterialDesc, body, colW), colL, iy, body);
+        c.drawText(PdfDesignPainter.fit("Marco: " + m.frameGauge, body, colW), colR, iy, body);
+        iy += 14f;
+        if (hasInfill) {
+            c.drawText(PdfDesignPainter.fit("Relleno: " + m.infillMaterialDesc, body, colW), colL, iy, body);
+            c.drawText(PdfDesignPainter.fit("Relleno: " + m.infillGauge, body, colW), colR, iy, body);
+        } else {
+            c.drawText("Relleno: sin relleno (solo marco)", colL, iy, body);
         }
 
         // ---------------- Pie con datos de la empresa ----------------

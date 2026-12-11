@@ -132,6 +132,8 @@ public class ProjectModel {
 
     public String frameProfileName = "Tubular 2\" x 1\"";
     public String frameGauge = "Cal. 16 (1.52 mm)";
+    /** Tipo de material completo (ej. "Perfil Rectangular (PTR) 2\" x 1\"") para el PDF de cliente. */
+    public String frameMaterialDesc = "Perfil Rectangular (PTR) 2\" x 1\"";
     public double frameSideAIn = 2.0;
     public double frameSideBIn = 1.0;
     public boolean frameEdgeOn = true;
@@ -147,6 +149,7 @@ public class ProjectModel {
     public double centerHubDiameterCm = 0.0;
     public String infillProfileName = "Tubular 1\" x 1\"";
     public String infillGauge = "Cal. 18 (1.21 mm)";
+    public String infillMaterialDesc = "PTR Cuadrado 1\" x 1\"";
     public double infillSideAIn = 1.0;
     public double infillSideBIn = 1.0;
     public boolean infillEdgeOn = true;
@@ -172,6 +175,8 @@ public class ProjectModel {
     public double innerWidthCm;
     public double innerHeightCm;
     public double clearSpacingCm;
+    /** Luz libre del Sentido 2 cuando es una cuadricula (0 si no aplica). */
+    public double clearSpacingSecondCm;
     public double centerToCenterSpacingCm;
     public String cornerAngleSummary;
     public String spacingAdvisory;
@@ -184,4 +189,10 @@ public class ProjectModel {
     public double totalPurchaseCost;
     public double totalExtrasCost;
     public double totalProjectQuote;
+
+    /**
+     * Cotas de luz editadas por el usuario para el PDF de taller.
+     * null = el PDF usa las cotas automaticas (GapDimensions.compute).
+     */
+    public List<GapDimensions.Gap> pdfGaps = null;
 }

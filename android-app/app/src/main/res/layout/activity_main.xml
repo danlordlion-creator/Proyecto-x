@@ -309,11 +309,23 @@
             android:layout_marginTop="10dp" />
 
         <Spinner
-            android:id="@+id/spFrameProfile"
+            android:id="@+id/spFrameMaterial"
             android:layout_width="match_parent"
             android:layout_height="44dp"
             android:background="#1E293B"
             android:layout_marginTop="4dp" />
+        <Spinner
+            android:id="@+id/spFrameProfile"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:background="#1E293B"
+            android:layout_marginTop="6dp" />
+        <Spinner
+            android:id="@+id/spFrameGauge"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:background="#1E293B"
+            android:layout_marginTop="6dp" />
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -327,10 +339,13 @@
                 android:layout_height="44dp"
                 android:layout_weight="1"
                 android:background="#1E293B"
-                android:hint="Calibre"
+                android:hint="Calibre (texto libre)"
                 android:padding="8dp"
-                android:text="Cal. 16"
-                android:textColor="#FFFFFF" />
+                android:text=""
+                android:textColor="#FFFFFF"
+                android:textColorHint="#64748B"
+                android:textSize="12sp"
+                android:visibility="gone" />
 
             <EditText
                 android:id="@+id/etFrameStockLen"
@@ -384,7 +399,19 @@
             android:layout_marginTop="4dp" />
 
         <Spinner
+            android:id="@+id/spInfillMaterial"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:background="#1E293B"
+            android:layout_marginTop="6dp" />
+        <Spinner
             android:id="@+id/spInfillProfile"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:background="#1E293B"
+            android:layout_marginTop="6dp" />
+        <Spinner
+            android:id="@+id/spInfillGauge"
             android:layout_width="match_parent"
             android:layout_height="44dp"
             android:background="#1E293B"
@@ -625,8 +652,10 @@
                 android:layout_weight="1"
                 android:backgroundTint="#3B82F6"
                 android:maxLines="1"
-                android:text="Generar PDF Taller"
-                android:textSize="12sp" />
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:text="Generar PDF de Taller"
+                android:textSize="11sp" />
 
             <Button
                 android:id="@+id/btnPdfBasic"
@@ -636,9 +665,11 @@
                 android:layout_marginStart="8dp"
                 android:backgroundTint="#10B981"
                 android:maxLines="1"
-                android:text="Generar PDF Cliente"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:text="Generar PDF de Cliente"
                 android:textColor="#0F172A"
-                android:textSize="12sp" />
+                android:textSize="11sp" />
         </LinearLayout>
 
     </LinearLayout>

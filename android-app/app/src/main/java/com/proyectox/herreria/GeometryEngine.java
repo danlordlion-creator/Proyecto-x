@@ -15,6 +15,7 @@ public class GeometryEngine {
         m.outerSegments.clear();
         m.innerSegments.clear();
         m.cutList.clear();
+        m.clearSpacingSecondCm = 0.0;
 
         m.frameFaceCm = (m.frameEdgeOn ? m.frameSideBIn : m.frameSideAIn) * INCH_TO_CM;
         m.frameDepthCm = (m.frameEdgeOn ? m.frameSideAIn : m.frameSideBIn) * INCH_TO_CM;
@@ -775,15 +776,27 @@ public class GeometryEngine {
         double barW = m.infillFaceCm;
 
         if (m.infillType == ProjectModel.InfillType.CROSS_HV) {
-            m.innerSegments.add(new ProjectModel.CutPiece("Interior", m.infillProfileName, 1, inW,
-                    "Ext. Izq/Der: 90° tubo (0° tronz.) [Cruz Hor.]", -inW / 2.0, 0, inW / 2.0, 0));
-            m.innerSegments.add(new ProjectModel.CutPiece("Interior", m.infillProfileName, 1, inH,
-                    "Ext. Arr/Abj: 90° tubo (0° tronz.) [Cruz Vert.]", 0, -inH / 2.0, 0, inH / 2.0));
-            m.cutList.add(new ProjectModel.CutPiece("Interior", m.infillProfileName, 1, inW,
-                    "Ext. Izq/Der: 90° tubo (0° tronz.) [Cruz Hor.]", 0, 0, 0, 0));
-            m.cutList.add(new ProjectModel.CutPiece("Interior", m.infillProfileName, 1, inH,
-                    "Ext. Arr/Abj: 90° tubo (0° tronz.) [Cruz Vert.]", 0, 0, 0, 0));
-            m.spacingAdvisory = "Cruz (+): 1 horizontal y 1 vertical al centro con cortes a 90° (0° tronzadora).";
+            // Sentido 1 = verticales. Sentido 2 (si esta activo) = horizontales; si no, hay tantas
+            // horizontales como verticales. Con 1 y 1 queda la cruz de siempre.
+            int nV = count;
+            int nH = m.enableSecondDirection ? Math.max(0, m.secondCount) : count;
+            if (nV == 1 && nH == 1) {
+                m.innerSegments.add(new ProjectModel.CutPiece("Interior", m.infillProfileName, 1, inW,
+                        "Ext. Izq/Der: 90° tubo (0° tronz.) [Cruz Hor.]", -inW / 2.0, 0, inW / 2.0, 0));
+                m.innerSegments.add(new ProjectModel.CutPiece("Interior", m.infillProfileName, 1, inH,
+                        "Ext. Arr/Abj: 90° tubo (0° tronz.) [Cruz Vert.]", 0, -inH / 2.0, 0, inH / 2.0));
+                m.cutList.add(new ProjectModel.CutPiece("Interior", m.infillProfileName, 1, inW,
+                        "Ext. Izq/Der: 90° tubo (0° tronz.) [Cruz Hor.]", 0, 0, 0, 0));
+                m.cutList.add(new ProjectModel.CutPiece("Interior", m.infillProfileName, 1, inH,
+                        "Ext. Arr/Abj: 90° tubo (0° tronz.) [Cruz Vert.]", 0, 0, 0, 0));
+                m.spacingAdvisory = "Cruz (+): 1 horizontal y 1 vertical al centro con cortes a 90° (0° tronzadora).";
+                return;
+            }
+            double gapV = nV > 0 ? addRectBars(m, true, nV, inW, inH, barW,
+                    "Ext. Arr/Abj: 90° tubo (0° tronz.) [Cruz Vert.]") : -1.0;
+            double gapH = nH > 0 ? addRectBars(m, false, nH, inW, inH, barW,
+                    "Ext. Izq/Der: 90° tubo (0° tronz.) [Cruz Hor.]") : -1.0;
+            applyGridSpacing(m, nV, nH, gapV, gapH, barW);
             return;
         }
 
@@ -859,6 +872,12 @@ public class GeometryEngine {
                     "Interior", m.infillProfileName, count, inH,
                     "Arr/Abj: 90° tubo (0° tronz.) [Verticales]", 0, 0, 0, 0
             ));
+            if (m.enableSecondDirection && m.secondCount > 0) {
+                // Sentido 2: barrotes horizontales con su propia luz, repartidos parejo.
+                m.clearSpacingSecondCm = addRectBars(m, false, m.secondCount, inW, inH, barW,
+                        "Izq/Der: 90° tubo (0° tronz.) [Horizontal]");
+                appendSecondAdvisory(m);
+            }
         } else if (m.infillType == ProjectModel.InfillType.HORIZONTAL) {
             double freeTotal = inH - (count * barW);
             double gap = freeTotal / (count + 1);
@@ -879,12 +898,70 @@ public class GeometryEngine {
                     "Interior", m.infillProfileName, count, inW,
                     "Izq/Der: 90° tubo (0° tronz.) [Horizontales]", 0, 0, 0, 0
             ));
+            if (m.enableSecondDirection && m.secondCount > 0) {
+                // Sentido 2: barrotes verticales con su propia luz, repartidos parejo.
+                m.clearSpacingSecondCm = addRectBars(m, true, m.secondCount, inW, inH, barW,
+                        "Arr/Abj: 90° tubo (0° tronz.) [Vertical]");
+                appendSecondAdvisory(m);
+            }
         } else if (m.infillType == ProjectModel.InfillType.DIAGONAL) {
             addDiagonalDirection(m, inW, inH, barW, count, true, "Diag. /");
             if (m.enableSecondDirection && m.secondCount > 0) {
                 addDiagonalDirection(m, inW, inH, barW, m.secondCount, false, "Diag. \\");
             }
         }
+    }
+
+    /**
+     * Barrotes paralelos repartidos con la misma luz libre entre si y contra el marco (misma formula
+     * que Verticales / Horizontales). Devuelve la luz libre. vertical=true: barras verticales.
+     */
+    private static double addRectBars(ProjectModel m, boolean vertical, int count, double inW, double inH,
+                                      double barW, String desc) {
+        double span = vertical ? inW : inH;
+        double len = vertical ? inH : inW;
+        double gap = (span - count * barW) / (count + 1);
+        double start = -span / 2.0;
+        for (int i = 1; i <= count; i++) {
+            double c = start + i * gap + (i - 0.5) * barW;
+            if (vertical) {
+                m.innerSegments.add(new ProjectModel.CutPiece("Interior", m.infillProfileName, 1, len,
+                        desc, c, -inH / 2.0, c, inH / 2.0));
+            } else {
+                m.innerSegments.add(new ProjectModel.CutPiece("Interior", m.infillProfileName, 1, len,
+                        desc, -inW / 2.0, c, inW / 2.0, c));
+            }
+        }
+        m.cutList.add(new ProjectModel.CutPiece("Interior", m.infillProfileName, count, len, desc, 0, 0, 0, 0));
+        return gap;
+    }
+
+    private static void applyGridSpacing(ProjectModel m, int nV, int nH, double gapV, double gapH, double barW) {
+        if (nV > 0 && nH > 0) {
+            m.clearSpacingCm = gapV;
+            m.centerToCenterSpacingCm = gapV + barW;
+            m.clearSpacingSecondCm = gapH;
+            m.spacingAdvisory = String.format(Locale.US,
+                    "Cruz: %d vertical(es) y %d horizontal(es). Luz libre vert.: %s | hor.: %s.",
+                    nV, nH,
+                    LocalizationHelper.formatShortLength(gapV, m.unitSystem),
+                    LocalizationHelper.formatShortLength(gapH, m.unitSystem));
+        } else if (nV > 0) {
+            m.clearSpacingCm = gapV;
+            m.centerToCenterSpacingCm = gapV + barW;
+            updateSpacingAdvisory(m, gapV, gapV * (nV + 1) + nV * barW, barW);
+        } else if (nH > 0) {
+            m.clearSpacingCm = gapH;
+            m.centerToCenterSpacingCm = gapH + barW;
+            updateSpacingAdvisory(m, gapH, gapH * (nH + 1) + nH * barW, barW);
+        } else {
+            m.spacingAdvisory = "Agrega barrotes a la cruz con Sentido 1 / Sentido 2.";
+        }
+    }
+
+    private static void appendSecondAdvisory(ProjectModel m) {
+        m.spacingAdvisory = m.spacingAdvisory + String.format(Locale.US, " | Sentido 2: luz libre %s.",
+                LocalizationHelper.formatShortLength(m.clearSpacingSecondCm, m.unitSystem));
     }
 
     private static void addDiagonalDirection(ProjectModel m, double inW, double inH, double barW,
@@ -986,6 +1063,15 @@ public class GeometryEngine {
         double barW = m.infillFaceCm;
 
         if (m.infillType == ProjectModel.InfillType.CROSS_HV) {
+            int nV = count;
+            int nH = m.enableSecondDirection ? Math.max(0, m.secondCount) : count;
+            if (nV != 1 || nH != 1) {
+                // Cuadricula: Sentido 1 = verticales, Sentido 2 = horizontales (o iguales si no esta activo).
+                double gapV = nV > 0 ? addPolygonBarsAtAngle(m, inVerts, 90.0, nV, barW, cutAngleFromPipe, sawAngle) : -1.0;
+                double gapH = nH > 0 ? addPolygonBarsAtAngle(m, inVerts, 0.0, nH, barW, cutAngleFromPipe, sawAngle) : -1.0;
+                applyGridSpacing(m, nV, nH, gapV, gapH, barW);
+                return;
+            }
             double[] xH = intersectPolygonHorizontal(inVerts, 0.0);
             if (xH != null) {
                 double lenH = xH[1] - xH[0];
@@ -1083,10 +1169,17 @@ public class GeometryEngine {
         addPolygonBarsAtAngle(m, inVerts, rotDeg, count, barW, cutAngleFromPipe, sawAngle);
         if (m.infillType == ProjectModel.InfillType.DIAGONAL && m.enableSecondDirection && m.secondCount > 0) {
             addPolygonBarsAtAngle(m, inVerts, -45.0, m.secondCount, barW, cutAngleFromPipe, sawAngle);
+        } else if ((m.infillType == ProjectModel.InfillType.VERTICAL || m.infillType == ProjectModel.InfillType.HORIZONTAL)
+                && m.enableSecondDirection && m.secondCount > 0) {
+            // Sentido 2: barrotes cruzados (horizontales si el 1 es vertical y al reves).
+            double otherRot = (m.infillType == ProjectModel.InfillType.VERTICAL) ? 0.0 : 90.0;
+            m.clearSpacingSecondCm = addPolygonBarsAtAngle(m, inVerts, otherRot, m.secondCount, barW,
+                    cutAngleFromPipe, sawAngle);
+            appendSecondAdvisory(m);
         }
     }
 
-    private static void addPolygonBarsAtAngle(ProjectModel m, double[][] inVerts, double rotDeg,
+    private static double addPolygonBarsAtAngle(ProjectModel m, double[][] inVerts, double rotDeg,
                                               int count, double barW, double cutAngleFromPipe, double sawAngle) {
         double rad = Math.toRadians(rotDeg);
         double cosR = Math.cos(rad);
@@ -1129,6 +1222,7 @@ public class GeometryEngine {
                 }
             }
         }
+        return Math.max(0.0, stepY - barW);
     }
 
     private static double[][] rotatePoly(double[][] poly, double rad) {

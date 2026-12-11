@@ -2,6 +2,7 @@ package com.proyectox.herreria;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Calcula las cotas de los espacios libres entre postes (y entre un poste y el marco).
@@ -31,11 +32,103 @@ public final class GapDimensions {
         public double sizeCm;
         /** Largo del traslape entre los dos elementos (para elegir la cota representante). */
         public double overlapCm;
+        /** false = luz libre entre caras; true = medida de centro a centro (eje a eje). */
+        public boolean centerToCenter;
+        /** Normal al eje de los postes (unitaria) y sentido de A hacia B. */
+        public double nx, ny, sgn;
+        /** Medio ancho de cada elemento (0 si es el muro del marco). */
+        public double aHalf, bHalf;
+        /** Rango de posicion transversal que ocupa el espacio (entre las dos caras). */
+        public double oLo, oHi;
         // uso interno
         int aId, bId;
         boolean aWall, bWall;
         int bucket;
         double sLo, sHi, sCur;   // rango y posicion actual de la cota a lo largo del eje
+
+        public Gap copy() {
+            Gap g = new Gap();
+            g.p1x = p1x; g.p1y = p1y; g.p2x = p2x; g.p2y = p2y;
+            g.ux = ux; g.uy = uy;
+            g.sizeCm = sizeCm; g.overlapCm = overlapCm;
+            g.centerToCenter = centerToCenter;
+            g.nx = nx; g.ny = ny; g.sgn = sgn;
+            g.aHalf = aHalf; g.bHalf = bHalf;
+            g.oLo = oLo; g.oHi = oHi;
+            g.aId = aId; g.bId = bId; g.aWall = aWall; g.bWall = bWall;
+            g.bucket = bucket; g.sLo = sLo; g.sHi = sHi; g.sCur = sCur;
+            return g;
+        }
+
+        /** Misma cota pero medida como luz libre (false) o de centro a centro (true). */
+        public Gap withKind(boolean center) {
+            Gap g = copy();
+            if (center == centerToCenter) return g;
+            if (center) {
+                g.p1x -= sgn * aHalf * nx;
+                g.p1y -= sgn * aHalf * ny;
+                g.p2x += sgn * bHalf * nx;
+                g.p2y += sgn * bHalf * ny;
+                g.sizeCm = sizeCm + aHalf + bHalf;
+            } else {
+                g.p1x += sgn * aHalf * nx;
+                g.p1y += sgn * aHalf * ny;
+                g.p2x -= sgn * bHalf * nx;
+                g.p2y -= sgn * bHalf * ny;
+                g.sizeCm = sizeCm - aHalf - bHalf;
+            }
+            g.centerToCenter = center;
+            return g;
+        }
+
+        /** Misma cota deslizada a la posicion s (cm medidos a lo largo del eje de los postes). */
+        public Gap placedAt(double s) {
+            Gap g = copy();
+            double lo = sLo + 0.5;
+            double hi = sHi - 0.5;
+            double t = (hi > lo) ? Math.max(lo, Math.min(hi, s)) : (sLo + sHi) / 2.0;
+            double shift = t - sCur;
+            g.p1x += ux * shift;
+            g.p1y += uy * shift;
+            g.p2x += ux * shift;
+            g.p2y += uy * shift;
+            g.sCur = t;
+            return g;
+        }
+
+        /** Texto de la cota: "12.3" (luz) o "12.3 c/c" (centro a centro). */
+        public String label() {
+            return String.format(Locale.US, centerToCenter ? "%.1f c/c" : "%.1f", sizeCm);
+        }
+
+        /** Mismo espacio (los dos elementos) y mismo tipo de cota. */
+        public boolean sameSpace(Gap o) {
+            return o != null && aId == o.aId && bId == o.bId && bucket == o.bucket
+                    && centerToCenter == o.centerToCenter;
+        }
+
+        /** Punto medio de la cota en cm. */
+        public double midX() {
+            return (p1x + p2x) / 2.0;
+        }
+
+        public double midY() {
+            return (p1y + p2y) / 2.0;
+        }
+
+        /** Distancia (cm) de un punto del dibujo al espacio; 0 si cae dentro. */
+        public double distanceToSpace(double x, double y) {
+            double s = x * ux + y * uy;
+            double o = x * nx + y * ny;
+            double ds = Math.max(0.0, Math.max(sLo - s, s - sHi));
+            double dO = Math.max(0.0, Math.max(oLo - o, o - oHi));
+            return Math.hypot(ds, dO);
+        }
+
+        /** Posicion a lo largo del eje de un punto del dibujo. */
+        public double alongAxis(double x, double y) {
+            return x * ux + y * uy;
+        }
     }
 
     private static final class Elem {
@@ -55,9 +148,25 @@ public final class GapDimensions {
     private static final double SIZE_TOL_CM = 0.2;
     private static final double POS_ALONG_OVERLAP = 0.28;
 
-    public static List<Gap> compute(ProjectModel m) {
-        List<Gap> result = new ArrayList<>();
-        if (m == null || m.innerSegments == null || m.innerSegments.isEmpty()) return result;
+    private static final class Collected {
+        final List<Gap> all = new ArrayList<>();
+        int[] lineOf = new int[0];
+    }
+
+    /**
+     * Todos los espacios medibles (uno por cada par de elementos paralelos con espacio libre),
+     * sin agrupar. Sirve para que el editor de cotas deje agregar una cota en cualquier espacio.
+     */
+    public static List<Gap> computeCandidates(ProjectModel m) {
+        Collected c = collect(m);
+        List<Gap> out = new ArrayList<>();
+        if (c == null) return out;
+        for (Gap g : c.all) out.add(g.copy());
+        return out;
+    }
+
+    private static Collected collect(ProjectModel m) {
+        if (m == null || m.innerSegments == null || m.innerSegments.isEmpty()) return null;
 
         double half = Math.max(0.25, m.infillFaceCm / 2.0);
         List<Elem> elems = new ArrayList<>();
@@ -77,7 +186,7 @@ public final class GapDimensions {
             e.piece = p;
             elems.add(e);
         }
-        if (elems.isEmpty()) return result;
+        if (elems.isEmpty()) return null;
 
         List<double[]> wallDefs = wallDefinitions(m);
         List<double[][]> wallEnds = new ArrayList<>();
@@ -211,11 +320,30 @@ public final class GapDimensions {
                     g.sLo = ovLo;
                     g.sHi = ovHi;
                     g.sCur = s;
+                    g.nx = nx;
+                    g.ny = ny;
+                    g.sgn = sgn;
+                    g.aHalf = A.half;
+                    g.bHalf = B.half;
+                    g.oLo = Math.min(oA, oB);
+                    g.oHi = Math.max(oA, oB);
                     all.add(g);
                 }
             }
         }
-        if (all.isEmpty()) return result;
+        Collected out = new Collected();
+        out.all.addAll(all);
+        out.lineOf = lineOf;
+        return out;
+    }
+
+    public static List<Gap> compute(ProjectModel m) {
+        List<Gap> result = new ArrayList<>();
+        Collected col = collect(m);
+        if (col == null || col.all.isEmpty()) return result;
+        List<Gap> all = col.all;
+        int[] lineOf = col.lineOf;
+
 
         // Tramos: espacios del mismo tamano y orientacion que comparten un poste (no un muro).
         int[] parent = new int[all.size()];

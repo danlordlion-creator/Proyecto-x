@@ -29,6 +29,22 @@ public class BlueprintPdfExporter {
     private static final float COL_ANGLES = 330f;
     private static final float COL_RIGHT = 574f;
 
+    /** Recuadro del dibujo en la hoja de taller (lo comparte el editor de cotas para verse igual al PDF). */
+    static final float DRAW_L = 34f;
+    static final float DRAW_T = 88f;
+    static final float DRAW_R = 340f;
+    static final float DRAW_B = 326f;
+
+    /** Margen interior del dibujo: mas grande cuando hay cotas que no caben dentro de los espacios. */
+    static float designPad(ProjectModel m, List<GapDimensions.Gap> gaps) {
+        float pad = 18f;
+        if (gaps != null && !gaps.isEmpty()) {
+            float[] t0 = PdfDesignPainter.transform(m, DRAW_L, DRAW_T, DRAW_R, DRAW_B, 18f);
+            if (PdfDesignPainter.gapsNeedOutside(gaps, t0[0])) pad = 40f;
+        }
+        return pad;
+    }
+
     public static File exportBlueprint(Context context, ProjectModel m, boolean includePrices) throws Exception {
         CompanyProfile company = CompanyProfile.load(context);
         PdfDocument doc = new PdfDocument();
@@ -70,26 +86,33 @@ public class BlueprintPdfExporter {
         // ---------------- Dibujo con numeracion ----------------
         float drawLeft = 34f, drawTop = 88f, drawRight = 340f, drawBottom = 355f;
         c.drawRect(drawLeft, drawTop, drawRight, drawBottom, border);
-        // Cotas de los espacios entre postes (una por tramo de espacios iguales y misma orientacion)
-        List<GapDimensions.Gap> gaps = GapDimensions.compute(m);
-        float designPad = 18f;
-        if (!gaps.isEmpty()) {
-            float[] t0 = PdfDesignPainter.transform(m, drawLeft, drawTop, drawRight, 326f, 18f);
-            if (PdfDesignPainter.gapsNeedOutside(gaps, t0[0])) designPad = 40f;
-        }
+        // Cotas de los espacios entre postes: las que dejo el usuario en el editor, o las automaticas
+        // (una por tramo de espacios iguales y misma orientacion) si no se edito nada.
+        List<GapDimensions.Gap> gaps = (m.pdfGaps != null) ? m.pdfGaps : GapDimensions.compute(m);
+        float designPad = designPad(m, gaps);
         float[] designTf = PdfDesignPainter.drawDesign(c, m, drawLeft, drawTop, drawRight, 326f, designPad, true);
         if (!gaps.isEmpty()) {
             PdfDesignPainter.drawGapDims(c, m, gaps, designTf, drawLeft, drawTop, drawRight, 326f);
+            boolean anyCenter = false;
+            for (GapDimensions.Gap g : gaps) {
+                if (g.centerToCenter) anyCenter = true;
+            }
             Paint legend = new Paint(Paint.ANTI_ALIAS_FLAG);
             legend.setColor(Color.parseColor("#0E7490"));
             legend.setTextSize(6.5f);
-            c.drawText("Cotas entre postes (cm)", 42, 99, legend);
+            c.drawText(anyCenter ? "Cotas entre postes (cm)  ·  c/c = de centro a centro" : "Cotas entre postes (cm)",
+                    42, 99, legend);
         }
 
         c.drawText(String.format(Locale.US, "Dimensión: %.1f x %.1f cm (%s)",
                 m.widthCm, m.heightCm, m.isOuterMeasure ? "Exterior" : "Interior"), 42, 336, dimP);
         if (m.clearSpacingCm > 0) {
-            c.drawText(String.format(Locale.US, "Luz libre entre barrotes: %.1f cm", m.clearSpacingCm), 42, 348, dimP);
+            if (m.clearSpacingSecondCm > 0) {
+                c.drawText(String.format(Locale.US, "Luz libre: %.1f cm (sent. 1) / %.1f cm (sent. 2)",
+                        m.clearSpacingCm, m.clearSpacingSecondCm), 42, 348, dimP);
+            } else {
+                c.drawText(String.format(Locale.US, "Luz libre entre barrotes: %.1f cm", m.clearSpacingCm), 42, 348, dimP);
+            }
         }
 
         // ---------------- Resumen de materiales ----------------
@@ -98,23 +121,26 @@ public class BlueprintPdfExporter {
         float ry = 104f;
         c.drawText("RESUMEN DE MATERIALES", rightLeft + 8, ry, headerP);
         ry += 16f;
-        ry = drawStockSummary(c, m.frameStockResult, rightLeft + 8, ry, headerP, bodyP, dimP, includePrices);
+        ry = drawStockSummary(c, m.frameStockResult, m, rightLeft + 8, ry, headerP, bodyP, dimP, includePrices);
         if (m.infillStockResult != null) {
             ry += 8f;
-            ry = drawStockSummary(c, m.infillStockResult, rightLeft + 8, ry, headerP, bodyP, dimP, includePrices);
+            ry = drawStockSummary(c, m.infillStockResult, m, rightLeft + 8, ry, headerP, bodyP, dimP, includePrices);
         }
 
         if (includePrices) {
-            ry += 10f;
+            ry += 8f;
             c.drawLine(rightLeft + 6, ry, 572, ry, border);
-            ry += 14f;
-            c.drawText(String.format(Locale.US, "Costo Tramos: $%.2f MXN", m.totalPurchaseCost), rightLeft + 8, ry, bodyP);
             ry += 13f;
-            c.drawText(String.format(Locale.US, "Consumibles: $%.2f MXN", m.consumablesCost), rightLeft + 8, ry, bodyP);
-            ry += 13f;
-            c.drawText(String.format(Locale.US, "Mano de Obra: $%.2f MXN", m.laborCost), rightLeft + 8, ry, bodyP);
-            ry += 16f;
-            c.drawText(String.format(Locale.US, "TOTAL SUGERIDO: $%.2f MXN", m.totalProjectQuote), rightLeft + 8, ry, titleP);
+            c.drawText("Costo tramos: " + LocalizationHelper.formatMoney(m.totalPurchaseCost, m), rightLeft + 8, ry, bodyP);
+            ry += 12f;
+            c.drawText("Consumibles: " + LocalizationHelper.formatMoney(m.consumablesCost, m), rightLeft + 8, ry, bodyP);
+            ry += 12f;
+            c.drawText("Mano de obra: " + LocalizationHelper.formatMoney(m.laborCost, m), rightLeft + 8, ry, bodyP);
+            ry += 12f;
+            c.drawText("Pintura: " + LocalizationHelper.formatMoney(m.paintCost, m), rightLeft + 8, ry, bodyP);
+            ry += 15f;
+            c.drawText(PdfDesignPainter.fit("TOTAL SUGERIDO: " + LocalizationHelper.formatMoney(m.totalProjectQuote, m),
+                    titleP, 572f - (rightLeft + 8)), rightLeft + 8, ry, titleP);
         } else {
             ry += 14f;
             c.drawText("MODO HOJA DE TALLER (Sin precios)", rightLeft + 8, ry, dimP);
@@ -294,18 +320,19 @@ public class BlueprintPdfExporter {
         return y + rowH;
     }
 
-    private static float drawStockSummary(Canvas c, ProjectModel.StockResult sr, float x, float y,
+    private static float drawStockSummary(Canvas c, ProjectModel.StockResult sr, ProjectModel m, float x, float y,
                                           Paint headerP, Paint bodyP, Paint dimP, boolean includePrices) {
-        c.drawText(sr.roleTitle + ":", x, y, headerP);
+        final float maxW = 572f - x;
+        c.drawText(PdfDesignPainter.fit(sr.roleTitle + ":", headerP, maxW), x, y, headerP);
         y += 12f;
-        c.drawText(sr.profileDesc, x, y, bodyP);
+        c.drawText(PdfDesignPainter.fit(sr.profileDesc, bodyP, maxW), x, y, bodyP);
         y += 12f;
         c.drawText(String.format(Locale.US, "Comprar: %d tramo(s) de %.2f m", sr.stockBarsNeeded, sr.stockLengthCm / 100.0), x, y, dimP);
         y += 12f;
         c.drawText(String.format(Locale.US, "Sobrante útil: %.1f cm | Merma: %.1f cm", sr.usableScrapCm, sr.wasteScrapCm), x, y, bodyP);
         if (includePrices) {
             y += 12f;
-            c.drawText(String.format(Locale.US, "Costo tramos: $%.2f MXN", sr.purchaseCost), x, y, bodyP);
+            c.drawText("Costo tramos: " + LocalizationHelper.formatMoney(sr.purchaseCost, m), x, y, bodyP);
         }
         y += 10f;
         return y;

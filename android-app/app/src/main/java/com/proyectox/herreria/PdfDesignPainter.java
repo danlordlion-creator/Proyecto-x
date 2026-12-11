@@ -131,7 +131,7 @@ final class PdfDesignPainter {
     }
 
     private static boolean gapFitsInside(GapDimensions.Gap g, float sc, Paint tp) {
-        String txt = String.format(Locale.US, "%.1f", g.sizeCm);
+        String txt = g.label();
         return g.sizeCm * sc >= tp.measureText(txt) + 16f;
     }
 
@@ -177,7 +177,7 @@ final class PdfDesignPainter {
             float y1 = cy - (float) g.p1y * sc;
             float x2 = cx + (float) g.p2x * sc;
             float y2 = cy - (float) g.p2y * sc;
-            String txt = String.format(Locale.US, "%.1f", g.sizeCm);
+            String txt = g.label();
 
             if (gapFitsInside(g, sc, tp)) {
                 dimLine(c, x1, y1, x2, y2, line);

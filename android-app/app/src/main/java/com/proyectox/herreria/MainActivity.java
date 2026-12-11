@@ -28,6 +28,7 @@ import androidx.core.content.FileProvider;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 public class MainActivity extends AppCompatActivity {
@@ -45,7 +46,8 @@ public class MainActivity extends AppCompatActivity {
     private Button btnDeletePost;
 
     private Spinner spLanguage, spUnitSystem, spCurrency;
-    private Spinner spShape, spFrameProfile, spInfillType, spInfillProfile;
+    private Spinner spShape, spFrameMaterial, spFrameProfile, spFrameGauge;
+    private Spinner spInfillType, spInfillMaterial, spInfillProfile, spInfillGauge;
     private EditText etWidthCm, etHeightCm, etFrameGauge, etFrameStockLen, etFrameStockPrice;
     private EditText etInfillPrice, etHubDiameter, etKerfMm, etMinScrapCm, etConsumables, etLaborCost, etPaintCost;
     private CheckBox cbOuterMeasure, cbMitreCut, cbFrameEdgeOn, cbSecondDirection, cbShowCenterHub;
@@ -57,35 +59,127 @@ public class MainActivity extends AppCompatActivity {
     private Bitmap pendingLogo;
     private boolean pendingLogoRemoved;
 
-    private static class ProfileOption {
-        final String name;
-        final double sideAIn;
-        final double sideBIn;
+    /**
+     * Tres listas encadenadas: tipo de material -> medida -> calibre (catalogo en MaterialCatalog).
+     * Al cambiar el tipo se recarga la medida y al cambiar la medida se recarga el calibre
+     * (intentando conservar el mismo calibre si existe en la nueva medida).
+     */
+    private final class MaterialPicker {
+        final Spinner spType;
+        final Spinner spSize;
+        final Spinner spGauge;
+        final EditText etFree;
+        int typeIdx;
+        int sizeIdx;
+        int gaugeIdx;
 
-        ProfileOption(String name, double a, double b) {
-            this.name = name;
-            this.sideAIn = a;
-            this.sideBIn = b;
+        MaterialPicker(Spinner type, Spinner size, Spinner gauge, EditText free,
+                       int typeIndex, int sizeIndex, int gaugeIndex) {
+            spType = type;
+            spSize = size;
+            spGauge = gauge;
+            etFree = free;
+            typeIdx = typeIndex;
+            sizeIdx = sizeIndex;
+            gaugeIdx = gaugeIndex;
+
+            spType.setAdapter(new ArrayAdapter<>(MainActivity.this,
+                    android.R.layout.simple_spinner_dropdown_item, MaterialCatalog.CATEGORIES));
+            spType.setSelection(typeIdx);
+            bindSizes();
+            bindGauges();
+            updateFree();
+
+            spType.setOnItemSelectedListener(new SimpleSelect() {
+                @Override
+                void picked(int pos) {
+                    if (pos == typeIdx) return;
+                    String prev = gauge().label;
+                    typeIdx = pos;
+                    sizeIdx = 0;
+                    bindSizes();
+                    gaugeIdx = MaterialCatalog.matchGauge(size(), prev);
+                    bindGauges();
+                    updateFree();
+                    recalculateAll();
+                }
+            });
+            spSize.setOnItemSelectedListener(new SimpleSelect() {
+                @Override
+                void picked(int pos) {
+                    if (pos == sizeIdx) return;
+                    String prev = gauge().label;
+                    sizeIdx = pos;
+                    gaugeIdx = MaterialCatalog.matchGauge(size(), prev);
+                    bindGauges();
+                    recalculateAll();
+                }
+            });
+            spGauge.setOnItemSelectedListener(new SimpleSelect() {
+                @Override
+                void picked(int pos) {
+                    if (pos == gaugeIdx) return;
+                    gaugeIdx = pos;
+                    recalculateAll();
+                }
+            });
         }
 
-        @Override
-        public String toString() {
-            return name;
+        private void bindSizes() {
+            spSize.setAdapter(new ArrayAdapter<>(MainActivity.this,
+                    android.R.layout.simple_spinner_dropdown_item, category().sizes));
+            spSize.setSelection(sizeIdx);
+        }
+
+        private void bindGauges() {
+            spGauge.setAdapter(new ArrayAdapter<>(MainActivity.this,
+                    android.R.layout.simple_spinner_dropdown_item, size().gauges));
+            spGauge.setSelection(gaugeIdx);
+        }
+
+        private void updateFree() {
+            if (etFree != null) etFree.setVisibility(category().legacy ? View.VISIBLE : View.GONE);
+        }
+
+        MaterialCatalog.Category category() {
+            return MaterialCatalog.CATEGORIES.get(typeIdx);
+        }
+
+        MaterialCatalog.Size size() {
+            List<MaterialCatalog.Size> l = category().sizes;
+            return l.get(Math.max(0, Math.min(sizeIdx, l.size() - 1)));
+        }
+
+        MaterialCatalog.Gauge gauge() {
+            List<MaterialCatalog.Gauge> l = size().gauges;
+            return l.get(Math.max(0, Math.min(gaugeIdx, l.size() - 1)));
+        }
+
+        /** Calibre que se usa: el de la lista (o el texto libre en "Otros perfiles", si se escribio). */
+        String gaugeText() {
+            if (category().legacy && etFree != null) {
+                String t = etFree.getText().toString().trim();
+                if (!t.isEmpty()) return t;
+            }
+            return gauge().label;
         }
     }
 
-    private final ProfileOption[] profileOptions = new ProfileOption[]{
-            new ProfileOption("Tubular 2\" x 1\"", 2.0, 1.0),
-            new ProfileOption("Tubular 2\" x 2\"", 2.0, 2.0),
-            new ProfileOption("Tubular 1 1/2\" x 1 1/2\"", 1.5, 1.5),
-            new ProfileOption("Tubular 1 1/2\" x 3/4\"", 1.5, 0.75),
-            new ProfileOption("Tubular 1\" x 1\"", 1.0, 1.0),
-            new ProfileOption("Tubular 3/4\" x 3/4\"", 0.75, 0.75),
-            new ProfileOption("Tubular 1/2\" x 1/2\"", 0.5, 0.5),
-            new ProfileOption("PTR 2\" x 2\"", 2.0, 2.0),
-            new ProfileOption("PTR 3\" x 1 1/2\"", 3.0, 1.5),
-            new ProfileOption("Solera 1\" x 1/4\"", 1.0, 0.25)
-    };
+    private abstract static class SimpleSelect implements AdapterView.OnItemSelectedListener {
+        abstract void picked(int pos);
+
+        @Override
+        public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+            picked(position);
+        }
+
+        @Override
+        public void onNothingSelected(AdapterView<?> parent) {
+        }
+    }
+
+    private MaterialPicker framePicker;
+    private MaterialPicker infillPicker;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -120,9 +214,13 @@ public class MainActivity extends AppCompatActivity {
         spCurrency = findViewById(R.id.spCurrency);
 
         spShape = findViewById(R.id.spShape);
+        spFrameMaterial = findViewById(R.id.spFrameMaterial);
         spFrameProfile = findViewById(R.id.spFrameProfile);
+        spFrameGauge = findViewById(R.id.spFrameGauge);
         spInfillType = findViewById(R.id.spInfillType);
+        spInfillMaterial = findViewById(R.id.spInfillMaterial);
         spInfillProfile = findViewById(R.id.spInfillProfile);
+        spInfillGauge = findViewById(R.id.spInfillGauge);
 
         etWidthCm = findViewById(R.id.etWidthCm);
         etHeightCm = findViewById(R.id.etHeightCm);
@@ -272,6 +370,7 @@ public class MainActivity extends AppCompatActivity {
         etConsumables.addTextChangedListener(liveWatcher);
         etPaintCost.addTextChangedListener(liveWatcher);
         etHubDiameter.addTextChangedListener(liveWatcher);
+        etFrameGauge.addTextChangedListener(liveWatcher);
     }
 
     private void setupSpinners() {
@@ -294,9 +393,20 @@ public class MainActivity extends AppCompatActivity {
         };
         spInfillType.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, infills));
 
-        spFrameProfile.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, profileOptions));
-        spInfillProfile.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, profileOptions));
-        spInfillProfile.setSelection(4);
+        // Marco: por defecto PTR Rectangular 2" x 1" Cal. 16 (igual que antes). Relleno: PTR Cuadrado 1" x 1" Cal. 18.
+        int fCat = MaterialCatalog.categoryIndex("Perfil Rectangular (PTR)");
+        int fSize = MaterialCatalog.sizeIndex(MaterialCatalog.CATEGORIES.get(fCat), "2\" x 1\"");
+        int fGauge = MaterialCatalog.gaugeIndexStartingWith(
+                MaterialCatalog.CATEGORIES.get(fCat).sizes.get(fSize), "Cal. 16 ");
+        framePicker = new MaterialPicker(spFrameMaterial, spFrameProfile, spFrameGauge, etFrameGauge,
+                fCat, fSize, fGauge);
+
+        int iCat = MaterialCatalog.categoryIndex("PTR Cuadrado");
+        int iSize = MaterialCatalog.sizeIndex(MaterialCatalog.CATEGORIES.get(iCat), "1\" x 1\"");
+        int iGauge = MaterialCatalog.gaugeIndexStartingWith(
+                MaterialCatalog.CATEGORIES.get(iCat).sizes.get(iSize), "Cal. 18 ");
+        infillPicker = new MaterialPicker(spInfillMaterial, spInfillProfile, spInfillGauge, null,
+                iCat, iSize, iGauge);
 
         AdapterView.OnItemSelectedListener recalcListener = new AdapterView.OnItemSelectedListener() {
             @Override
@@ -305,6 +415,14 @@ public class MainActivity extends AppCompatActivity {
                 if (parent == spInfillType && position == 6) {
                     enableBrush(true);
                     return;
+                }
+                if (parent == spInfillType && position == 3 && model.infillType != ProjectModel.InfillType.CROSS_HV) {
+                    // Cruz: arranca con 1 vertical y 1 horizontal (la cruz de siempre); con + / - de
+                    // Sentido 1 y Sentido 2 se agregan o quitan barrotes repartidos parejo.
+                    model.infillCount = 1;
+                    model.secondCount = 1;
+                    tvBarCount.setText("1");
+                    tvSecondCount.setText("1");
                 }
                 recalculateAll();
             }
@@ -315,9 +433,7 @@ public class MainActivity extends AppCompatActivity {
         };
 
         spShape.setOnItemSelectedListener(recalcListener);
-        spFrameProfile.setOnItemSelectedListener(recalcListener);
         spInfillType.setOnItemSelectedListener(recalcListener);
-        spInfillProfile.setOnItemSelectedListener(recalcListener);
     }
 
     private void enableBrush(boolean on) {
@@ -432,7 +548,8 @@ public class MainActivity extends AppCompatActivity {
                 // pegarian o encimarian y el diseno se veria "engordado": se regresa a la cantidad anterior.
                 boolean spacedType = model.infillType == ProjectModel.InfillType.VERTICAL
                         || model.infillType == ProjectModel.InfillType.HORIZONTAL
-                        || model.infillType == ProjectModel.InfillType.DIAGONAL;
+                        || model.infillType == ProjectModel.InfillType.DIAGONAL
+                        || model.infillType == ProjectModel.InfillType.CROSS_HV;
                 if (spacedType && model.infillCount > 1 && model.clearSpacingCm < 1.0) {
                     model.infillCount--;
                     tvBarCount.setText(String.valueOf(model.infillCount));
@@ -458,6 +575,19 @@ public class MainActivity extends AppCompatActivity {
                 tvSecondCount.setText(String.valueOf(model.secondCount));
                 cbSecondDirection.setChecked(true);
                 recalculateAll();
+
+                // Igual que en Sentido 1: si ya no cabe con 1 cm de luz libre, se regresa a la cantidad anterior.
+                boolean gridType = model.infillType == ProjectModel.InfillType.VERTICAL
+                        || model.infillType == ProjectModel.InfillType.HORIZONTAL
+                        || model.infillType == ProjectModel.InfillType.CROSS_HV;
+                if (gridType && model.secondCount > 1 && model.clearSpacingSecondCm > 0.0
+                        && model.clearSpacingSecondCm < 1.0) {
+                    model.secondCount--;
+                    tvSecondCount.setText(String.valueOf(model.secondCount));
+                    recalculateAll();
+                    Toast.makeText(this, "Ya no caben más barrotes en Sentido 2: la luz libre mínima es 1 cm",
+                            Toast.LENGTH_SHORT).show();
+                }
             }
         });
 
@@ -472,7 +602,7 @@ public class MainActivity extends AppCompatActivity {
 
         findViewById(R.id.btnSettings).setOnClickListener(v -> showSettingsDialog());
         findViewById(R.id.btnPdfBasic).setOnClickListener(v -> exportBasicOnly());
-        findViewById(R.id.btnPdfWorkshop).setOnClickListener(v -> exportAndSharePdf(false));
+        findViewById(R.id.btnPdfWorkshop).setOnClickListener(v -> exportAndSharePdf(true));
     }
 
     private void recalculateAll() {
@@ -491,15 +621,19 @@ public class MainActivity extends AppCompatActivity {
         else if (iIdx == 6) model.infillType = ProjectModel.InfillType.CUSTOM_BRUSH;
         else model.infillType = ProjectModel.InfillType.NONE;
 
-        ProfileOption fp = profileOptions[spFrameProfile.getSelectedItemPosition()];
-        model.frameProfileName = fp.name;
+        MaterialCatalog.Size fp = framePicker.size();
+        model.frameProfileName = fp.profileName;
         model.frameSideAIn = fp.sideAIn;
         model.frameSideBIn = fp.sideBIn;
+        model.frameMaterialDesc = fp.pdfDesc;
+        model.frameGauge = framePicker.gaugeText();
 
-        ProfileOption ip = profileOptions[spInfillProfile.getSelectedItemPosition()];
-        model.infillProfileName = ip.name;
+        MaterialCatalog.Size ip = infillPicker.size();
+        model.infillProfileName = ip.profileName;
         model.infillSideAIn = ip.sideAIn;
         model.infillSideBIn = ip.sideBIn;
+        model.infillMaterialDesc = ip.pdfDesc;
+        model.infillGauge = infillPicker.gaugeText();
 
         double rawW = parseDouble(etWidthCm, 100.0);
         double rawH = parseDouble(etHeightCm, 100.0);
@@ -512,7 +646,6 @@ public class MainActivity extends AppCompatActivity {
         model.enableSecondDirection = cbSecondDirection.isChecked();
         model.showCenterHubCircle = cbShowCenterHub.isChecked();
 
-        model.frameGauge = etFrameGauge.getText().toString().trim();
         double rawStockLen = Math.max(0.5, parseDouble(etFrameStockLen, 6.0));
         model.frameStockLenM = (model.unitSystem == ProjectModel.UnitSystem.IMPERIAL)
                 ? (rawStockLen * 30.48) / 100.0 : rawStockLen;
@@ -574,18 +707,31 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    /** PDF de Taller: primero se abre el editor de cotas y, al aceptar, se genera el PDF con esas cotas. */
     private void exportAndSharePdf(boolean includePrices) {
         try {
             recalculateAll();
+            final List<GapDimensions.Gap> auto = GapDimensions.compute(model);
+            CotaEditorDialog.show(this, model, auto, edited -> generateWorkshopPdf(includePrices, edited));
+        } catch (Exception e) {
+            Toast.makeText(this, "Error abriendo el editor de cotas: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void generateWorkshopPdf(boolean includePrices, List<GapDimensions.Gap> editedGaps) {
+        try {
+            model.pdfGaps = editedGaps;
             File plano = BlueprintPdfExporter.exportBlueprint(this, model, includePrices);
             Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", plano);
             Intent intent = new Intent(Intent.ACTION_SEND);
             intent.setType("application/pdf");
             intent.putExtra(Intent.EXTRA_STREAM, uri);
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(Intent.createChooser(intent, "Compartir o Imprimir PDF Taller"));
+            startActivity(Intent.createChooser(intent, "Compartir o Imprimir PDF de Taller"));
         } catch (Exception e) {
             Toast.makeText(this, "Error generando PDF: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        } finally {
+            model.pdfGaps = null;
         }
     }
 
@@ -598,7 +744,7 @@ public class MainActivity extends AppCompatActivity {
             intent.setType("application/pdf");
             intent.putExtra(Intent.EXTRA_STREAM, uri);
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(Intent.createChooser(intent, "Compartir PDF Cliente"));
+            startActivity(Intent.createChooser(intent, "Compartir PDF de Cliente"));
         } catch (Exception e) {
             Toast.makeText(this, "Error generando PDF: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
