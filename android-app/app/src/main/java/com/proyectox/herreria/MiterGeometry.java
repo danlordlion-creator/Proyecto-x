@@ -36,7 +36,8 @@ public final class MiterGeometry {
         if (pcs == null || pcs.isEmpty()) return;
 
         List<Plane> boxLines = boxPlanes(m.innerWidthCm / 2.0, m.innerHeightCm / 2.0);
-        List<Plane> shapeLines = (m.shape == ProjectModel.ShapeType.RECTANGLE)
+        List<Plane> shapeLines = (m.shape == ProjectModel.ShapeType.RECTANGLE
+                || m.shape == ProjectModel.ShapeType.DOOR3)
                 ? boxLines : polygonPlanes(m);
         double h = Math.max(0.25, m.infillFaceCm / 2.0);
 

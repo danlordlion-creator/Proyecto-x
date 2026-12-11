@@ -292,6 +292,12 @@ public class Workshop3DView extends View {
 
         List<Quad3D> outerQuads = new ArrayList<>();
         for (ProjectModel.CutPiece seg : model.outerSegments) {
+            if (model.frameRound) {
+                // Tubo redondo: cilindro sombreado (con el mismo corte a inglete que la pieza).
+                addRoundBar(outerQuads, seg, Math.max(model.frameFaceCm, 0.6) / 2.0, rx, ry, scale, cx, cy,
+                        Color.parseColor("#CBD5E1"));
+                continue;
+            }
             if (seg.contour2D != null && seg.contour2D.length >= 3) {
                 // Contorno real con cortes a inglete: cada pieza empata con la vecina.
                 addPrismFromPoly(outerQuads, seg.contour2D, frameDepth / 2.0, rx, ry, scale, cx, cy,
@@ -316,6 +322,12 @@ public class Workshop3DView extends View {
             boolean isAngled = (Math.abs(ux) > 0.08 && Math.abs(uy) > 0.08);
 
             boolean hasContour = seg.contour2D != null && seg.contour2D.length >= 3;
+            if (model.infillRound) {
+                addRoundBar(isAngled ? angledQuads : primaryPostQuads, seg,
+                        Math.max(model.infillFaceCm, 0.6) / 2.0, rx, ry, scale, cx, cy,
+                        Color.parseColor(isAngled ? "#F59E0B" : "#FBBF24"));
+                continue;
+            }
             if (isAngled) {
                 if (hasContour) {
                     addPrismFromPoly(angledQuads, seg.contour2D, (barDepth * 0.9) / 2.0, rx, ry, scale, cx, cy,
@@ -341,7 +353,8 @@ public class Workshop3DView extends View {
         drawSortedQuads(canvas, primaryPostQuads);
         drawSortedQuads(canvas, outerQuads);
 
-        if (model.shape == ProjectModel.ShapeType.RECTANGLE && model.frameMitreCut) {
+        if ((model.shape == ProjectModel.ShapeType.RECTANGLE || model.shape == ProjectModel.ShapeType.DOOR3)
+                && model.frameMitreCut && !model.frameRound) {
             double hwIn = model.innerWidthCm / 2.0;
             double hhIn = model.innerHeightCm / 2.0;
             double trueFace = (model.frameFaceCm > 0.0) ? model.frameFaceCm : frameFace;
@@ -354,7 +367,9 @@ public class Workshop3DView extends View {
                     {hwIn, hhIn, hwOut, hhOut},
                     {-hwIn, hhIn, -hwOut, hhOut}
             };
-            for (double[] cPt : corners) {
+            for (int ci = 0; ci < corners.length; ci++) {
+                if (model.shape == ProjectModel.ShapeType.DOOR3 && ci < 2) continue; // sin pieza de abajo
+                double[] cPt = corners[ci];
                 float[] a = project3D(cPt[0], cPt[1], hz, rx, ry, scale, cx, cy);
                 float[] b = project3D(cPt[2], cPt[3], hz, rx, ry, scale, cx, cy);
                 canvas.drawLine(a[0], a[1], b[0], b[1], miterLinePaint);
@@ -469,6 +484,103 @@ public class Workshop3DView extends View {
             faceEdgePaint.setColor(q.edgeColor);
             canvas.drawPath(p, faceFillPaint);
             canvas.drawPath(p, faceEdgePaint);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Tubo redondo: cilindro con sombreado (y cortes a inglete segun el contorno de la pieza)
+    // ------------------------------------------------------------------
+
+    private static final int ROUND_FACETS = 18;
+
+    private int shadeColor(int base, double lambert) {
+        double k = 0.34 + 0.66 * lambert;
+        double spec = Math.pow(lambert, 14.0) * 0.30;
+        int r = (int) Math.min(255, Color.red(base) * k + 255 * spec);
+        int g = (int) Math.min(255, Color.green(base) * k + 255 * spec);
+        int b = (int) Math.min(255, Color.blue(base) * k + 255 * spec);
+        return Color.rgb(r, g, b);
+    }
+
+    private void addRoundBar(List<Quad3D> out, ProjectModel.CutPiece seg, double r,
+                             double rx, double ry, float scale, float cx, float cy, int baseColor) {
+        double dx = seg.x2 - seg.x1;
+        double dy = seg.y2 - seg.y1;
+        double len = Math.hypot(dx, dy);
+        if (len < 0.1) return;
+        double ux = dx / len;
+        double uy = dy / len;
+        double nx = -uy;
+        double ny = ux;
+
+        double[][] poly = seg.contour2D;
+        if (poly == null || poly.length < 3) {
+            poly = new double[][]{
+                    {seg.x1 + nx * r, seg.y1 + ny * r}, {seg.x2 + nx * r, seg.y2 + ny * r},
+                    {seg.x2 - nx * r, seg.y2 - ny * r}, {seg.x1 - nx * r, seg.y1 - ny * r}};
+        }
+
+        int k = ROUND_FACETS;
+        double[] v = new double[k];
+        double[] z = new double[k];
+        double[] s0 = new double[k];
+        double[] s1 = new double[k];
+        boolean[] ok = new boolean[k];
+        for (int i = 0; i < k; i++) {
+            double th = 2.0 * Math.PI * i / k;
+            v[i] = Math.max(-r * 0.995, Math.min(r * 0.995, r * Math.cos(th)));
+            z[i] = r * Math.sin(th);
+            double lo = Double.MAX_VALUE;
+            double hi = -Double.MAX_VALUE;
+            int n = poly.length;
+            for (int e = 0; e < n; e++) {
+                double[] a = poly[e];
+                double[] b = poly[(e + 1) % n];
+                double da = (a[0] - seg.x1) * nx + (a[1] - seg.y1) * ny - v[i];
+                double db = (b[0] - seg.x1) * nx + (b[1] - seg.y1) * ny - v[i];
+                if (da * db > 0 || Math.abs(da - db) < 1e-12) continue;
+                double t = da / (da - db);
+                double px = a[0] + t * (b[0] - a[0]);
+                double py = a[1] + t * (b[1] - a[1]);
+                double sPar = (px - seg.x1) * ux + (py - seg.y1) * uy;
+                if (sPar < lo) lo = sPar;
+                if (sPar > hi) hi = sPar;
+            }
+            ok[i] = hi > lo;
+            s0[i] = lo;
+            s1[i] = hi;
+        }
+
+        double lx = -0.35, ly = 0.55, lz = 0.76;
+        double ll = Math.sqrt(lx * lx + ly * ly + lz * lz);
+        lx /= ll;
+        ly /= ll;
+        lz /= ll;
+
+        for (int i = 0; i < k; i++) {
+            int j = (i + 1) % k;
+            if (!ok[i] || !ok[j]) continue;
+            double thm = 2.0 * Math.PI * (i + 0.5) / k;
+            double ca = Math.cos(thm);
+            double sa = Math.sin(thm);
+            double Nx = ca * nx;
+            double Ny = ca * ny;
+            double Nz = sa;
+
+            // Solo las caras que miran al observador (el resto queda oculto).
+            double nx1 = Nx * Math.cos(ry) + Nz * Math.sin(ry);
+            double nz1 = -Nx * Math.sin(ry) + Nz * Math.cos(ry);
+            double nzFinal = Ny * Math.sin(rx) + nz1 * Math.cos(rx);
+            if (nzFinal <= 0.0) continue;
+
+            double lam = Math.max(0.0, Nx * lx + Ny * ly + Nz * lz);
+            int col = shadeColor(baseColor, lam);
+
+            double[] p0 = project3DWithZ(seg.x1 + ux * s0[i] + nx * v[i], seg.y1 + uy * s0[i] + ny * v[i], z[i], rx, ry, scale, cx, cy);
+            double[] p1 = project3DWithZ(seg.x1 + ux * s1[i] + nx * v[i], seg.y1 + uy * s1[i] + ny * v[i], z[i], rx, ry, scale, cx, cy);
+            double[] p2 = project3DWithZ(seg.x1 + ux * s1[j] + nx * v[j], seg.y1 + uy * s1[j] + ny * v[j], z[j], rx, ry, scale, cx, cy);
+            double[] p3 = project3DWithZ(seg.x1 + ux * s0[j] + nx * v[j], seg.y1 + uy * s0[j] + ny * v[j], z[j], rx, ry, scale, cx, cy);
+            out.add(makeQuad(p0, p1, p2, p3, col, col));
         }
     }
 

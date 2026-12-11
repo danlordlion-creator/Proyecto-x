@@ -16,6 +16,7 @@ public class GeometryEngine {
         m.innerSegments.clear();
         m.cutList.clear();
         m.clearSpacingSecondCm = 0.0;
+        m.countsClamped = false;
 
         m.frameFaceCm = (m.frameEdgeOn ? m.frameSideBIn : m.frameSideAIn) * INCH_TO_CM;
         m.frameDepthCm = (m.frameEdgeOn ? m.frameSideAIn : m.frameSideBIn) * INCH_TO_CM;
@@ -34,7 +35,16 @@ public class GeometryEngine {
             }
             m.innerWidthCm = Math.max(1.0, wOut - 2.0 * m.frameFaceCm);
             m.innerHeightCm = Math.max(1.0, hOut - 2.0 * m.frameFaceCm);
-            buildRectangle(m, wOut, hOut);
+            buildRectangle(m, wOut, hOut, false);
+        } else if (m.shape == ProjectModel.ShapeType.DOOR3) {
+            // Puerta: 2 lados + parte superior. Se calcula como un rectangulo al que se le quita la pieza de abajo;
+            // el "alto" capturado es el alto real de la puerta (de piso a la parte alta del travesano).
+            double f = m.frameFaceCm;
+            wOut = m.isOuterMeasure ? Math.max(10.0, m.widthCm) : Math.max(10.0, m.widthCm + 2.0 * f);
+            double hDoor = m.isOuterMeasure ? Math.max(10.0, m.heightCm) : Math.max(10.0, m.heightCm + f);
+            m.innerWidthCm = Math.max(1.0, wOut - 2.0 * f);
+            m.innerHeightCm = Math.max(1.0, hDoor - f);
+            buildRectangle(m, wOut, hDoor + f, true);
         } else {
             int n = m.shape.sides;
             double spanOut = m.isOuterMeasure
@@ -93,6 +103,18 @@ public class GeometryEngine {
         // Cortes reales (ingletes) de cada pieza y numeracion; no cambia largos ni costos.
         MiterGeometry.buildInnerContours(m);
         PieceNumbering.assign(m);
+
+        if (m.shape == ProjectModel.ShapeType.CIRCLE && !m.outerSegments.isEmpty()) {
+            // El aro es una sola pieza curvada: un unico numero "M1" en el dibujo y en la lista.
+            m.outerSegments.get(0).number = 1;
+            m.outerSegments.get(0).label = "M1";
+            for (ProjectModel.CutPiece cp : m.cutList) {
+                if ("Marco".equals(cp.group)) {
+                    cp.number = 1;
+                    cp.label = "M1";
+                }
+            }
+        }
     }
 
     private static void appendCustomStrokes(ProjectModel m, double inW, double inH) {
@@ -687,12 +709,12 @@ public class GeometryEngine {
      * o cabezales completos con laterales entre ellos si va a tope. Asi nunca quedan cuadrados ni encimados.
      */
     private static void addRectFrameSegments(ProjectModel m, double wOut, double hOut, double f,
-                                             double cHw, double cHh) {
+                                             double cHw, double cHh, boolean door) {
         double hwIn = m.innerWidthCm / 2.0;
         double hhIn = m.innerHeightCm / 2.0;
         double hwOut = hwIn + f;
         double hhOut = hhIn + f;
-        boolean square = Math.abs(wOut - hOut) < 0.05;
+        boolean square = !door && Math.abs(wOut - hOut) < 0.05;
 
         String descW;
         String descH;
@@ -709,8 +731,15 @@ public class GeometryEngine {
             cRight = new double[][]{{hwIn, -hhIn}, {hwOut, -hhOut}, {hwOut, hhOut}, {hwIn, hhIn}};
             cTop = new double[][]{{-hwIn, hhIn}, {hwIn, hhIn}, {hwOut, hhOut}, {-hwOut, hhOut}};
             cLeft = new double[][]{{-hwOut, -hhOut}, {-hwIn, -hhIn}, {-hwIn, hhIn}, {-hwOut, hhOut}};
+            if (door) {
+                descW = "Ext. A/B: 45° tubo (45° tronz.) [Superior]";
+                descH = "Ext. Sup: 45° tubo (45° tronz.) | Ext. Inf: 90° tubo (0° tronz.) [Laterales]";
+                lenH = hOut - f;
+                cRight = new double[][]{{hwIn, -hhIn}, {hwOut, -hhIn}, {hwOut, hhOut}, {hwIn, hhIn}};
+                cLeft = new double[][]{{-hwOut, -hhIn}, {-hwIn, -hhIn}, {-hwIn, hhIn}, {-hwOut, hhOut}};
+            }
         } else {
-            descW = "Ext. A/B: 90° tubo (0° tronz.) [Cabezales]";
+            descW = door ? "Ext. A/B: 90° tubo (0° tronz.) [Cabezal]" : "Ext. A/B: 90° tubo (0° tronz.) [Cabezales]";
             descH = "Ext. A/B: 90° tubo (0° tronz.) [Laterales]";
             lenH = Math.max(1.0, hOut - 2.0 * f);
             cBottom = new double[][]{{-hwOut, -hhOut}, {hwOut, -hhOut}, {hwOut, -hhIn}, {-hwOut, -hhIn}};
@@ -727,22 +756,42 @@ public class GeometryEngine {
         sRight.contour2D = cRight;
         sTop.contour2D = cTop;
         sLeft.contour2D = cLeft;
-        m.outerSegments.add(sBottom);
+        if (door) {
+            // Sin pieza de abajo: los laterales bajan hasta el borde inferior del hueco (el piso).
+            sRight.y1 = -hhIn;
+            sLeft.y2 = -hhIn;
+        } else {
+            m.outerSegments.add(sBottom);
+        }
         m.outerSegments.add(sRight);
         m.outerSegments.add(sTop);
         m.outerSegments.add(sLeft);
     }
 
-    private static void buildRectangle(ProjectModel m, double wOut, double hOut) {
+    private static void buildRectangle(ProjectModel m, double wOut, double hOut, boolean door) {
         double hw = wOut / 2.0;
         double hh = hOut / 2.0;
         double f = m.frameFaceCm;
 
         double cHw = hw - f / 2.0;
         double cHh = hh - f / 2.0;
-        addRectFrameSegments(m, wOut, hOut, f, cHw, cHh);
+        addRectFrameSegments(m, wOut, hOut, f, cHw, cHh, door);
 
-        if (m.frameMitreCut) {
+        if (door) {
+            if (m.frameMitreCut) {
+                m.cornerAngleSummary = "Puerta 3 lados | Esquinas superiores: 45° tubo (Tronzadora: 45°) | Base: 90° recto";
+                m.cutList.add(new ProjectModel.CutPiece("Marco", m.frameProfileName, 1, wOut,
+                        "Ext. A/B: 45° tubo (45° tronz.) [Superior]", 0, 0, 0, 0));
+                m.cutList.add(new ProjectModel.CutPiece("Marco", m.frameProfileName, 2, hOut - f,
+                        "Ext. Sup: 45° tubo (45° tronz.) | Ext. Inf: 90° tubo (0° tronz.) [Laterales]", 0, 0, 0, 0));
+            } else {
+                m.cornerAngleSummary = "Puerta 3 lados a tope | Tubo: 90° recto (Tronzadora: 0°)";
+                m.cutList.add(new ProjectModel.CutPiece("Marco", m.frameProfileName, 1, wOut,
+                        "Ext. A/B: 90° tubo (0° tronz.) [Cabezal]", 0, 0, 0, 0));
+                m.cutList.add(new ProjectModel.CutPiece("Marco", m.frameProfileName, 2, Math.max(1.0, hOut - 2.0 * f),
+                        "Ext. A/B: 90° tubo (0° tronz.) [Laterales]", 0, 0, 0, 0));
+            }
+        } else if (m.frameMitreCut) {
             m.cornerAngleSummary = "Marco 90° | Tubo: 45° ambos extremos (Tronzadora: 45°)";
             if (Math.abs(wOut - hOut) < 0.05) {
                 m.cutList.add(new ProjectModel.CutPiece("Marco", m.frameProfileName, 4, wOut,
@@ -774,28 +823,38 @@ public class GeometryEngine {
         double inW = m.innerWidthCm;
         double inH = m.innerHeightCm;
         double barW = m.infillFaceCm;
+        boolean s2On = m.enableSecondDirection && m.secondCount > 0;
 
         if (m.infillType == ProjectModel.InfillType.CROSS_HV) {
-            // Sentido 1 = verticales. Sentido 2 (si esta activo) = horizontales; si no, hay tantas
-            // horizontales como verticales. Con 1 y 1 queda la cruz de siempre.
-            int nV = count;
-            int nH = m.enableSecondDirection ? Math.max(0, m.secondCount) : count;
+            // Sentido 1 = verticales (piezas ENTERAS). Sentido 2 (si esta activo) = horizontales; si no, hay tantas
+            // horizontales como verticales. Las horizontales se cortan en TRAMOS entre las verticales y el marco.
+            int nV;
+            int nH;
+            if (m.enableSecondDirection) {
+                nV = clampCount(m, false, count, inW, barW);
+                nH = clampCount(m, true, Math.max(0, m.secondCount), inH, barW);
+            } else {
+                nV = clampCount(m, false, count, Math.min(inW, inH), barW);
+                nH = nV;
+            }
             if (nV == 1 && nH == 1) {
-                m.innerSegments.add(new ProjectModel.CutPiece("Interior", m.infillProfileName, 1, inW,
-                        "Ext. Izq/Der: 90° tubo (0° tronz.) [Cruz Hor.]", -inW / 2.0, 0, inW / 2.0, 0));
-                m.innerSegments.add(new ProjectModel.CutPiece("Interior", m.infillProfileName, 1, inH,
-                        "Ext. Arr/Abj: 90° tubo (0° tronz.) [Cruz Vert.]", 0, -inH / 2.0, 0, inH / 2.0));
-                m.cutList.add(new ProjectModel.CutPiece("Interior", m.infillProfileName, 1, inW,
-                        "Ext. Izq/Der: 90° tubo (0° tronz.) [Cruz Hor.]", 0, 0, 0, 0));
+                ProjectModel.CutPiece vert = new ProjectModel.CutPiece("Interior", m.infillProfileName, 1, inH,
+                        "Ext. Arr/Abj: 90° tubo (0° tronz.) [Cruz Vert.]", 0, -inH / 2.0, 0, inH / 2.0);
+                m.innerSegments.add(vert);
                 m.cutList.add(new ProjectModel.CutPiece("Interior", m.infillProfileName, 1, inH,
                         "Ext. Arr/Abj: 90° tubo (0° tronz.) [Cruz Vert.]", 0, 0, 0, 0));
-                m.spacingAdvisory = "Cruz (+): 1 horizontal y 1 vertical al centro con cortes a 90° (0° tronzadora).";
+                List<ProjectModel.CutPiece> full = new ArrayList<>();
+                full.add(vert);
+                addSplitPieces(m, -inW / 2.0, 0, inW / 2.0, 0, full, barW / 2.0, 90.0, "Cruz Hor.");
+                m.spacingAdvisory = "Cruz (+): 1 vertical entera y 1 horizontal en 2 tramos, con cortes a 90° (0° tronzadora).";
                 return;
             }
+            int s0 = m.innerSegments.size();
             double gapV = nV > 0 ? addRectBars(m, true, nV, inW, inH, barW,
                     "Ext. Arr/Abj: 90° tubo (0° tronz.) [Cruz Vert.]") : -1.0;
-            double gapH = nH > 0 ? addRectBars(m, false, nH, inW, inH, barW,
-                    "Ext. Izq/Der: 90° tubo (0° tronz.) [Cruz Hor.]") : -1.0;
+            List<ProjectModel.CutPiece> fullV = new ArrayList<>(m.innerSegments.subList(s0, m.innerSegments.size()));
+            double gapH = nH > 0 ? addRectBarsSplit(m, false, nH, inW, inH, barW,
+                    "Cruz Hor.", fullV) : -1.0;
             applyGridSpacing(m, nV, nH, gapV, gapH, barW);
             return;
         }
@@ -806,12 +865,15 @@ public class GeometryEngine {
             double cutEnd = 90.0 - angDeg / 2.0;
             double sawEnd = 90.0 - cutEnd;
             String desc = String.format(Locale.US, "Ext. A/B: %.1f° tubo (%.1f° tronz.) [Diagonal X]", cutEnd, sawEnd);
-            m.innerSegments.add(new ProjectModel.CutPiece("Interior", m.infillProfileName, 1, diag, desc,
-                    -inW / 2.0, -inH / 2.0, inW / 2.0, inH / 2.0));
-            m.innerSegments.add(new ProjectModel.CutPiece("Interior", m.infillProfileName, 1, diag, desc,
-                    -inW / 2.0, inH / 2.0, inW / 2.0, -inH / 2.0));
-            m.cutList.add(new ProjectModel.CutPiece("Interior", m.infillProfileName, 2, diag, desc, 0, 0, 0, 0));
-            m.spacingAdvisory = "Equis (X): 2 diagonales de esquina a esquina interior.";
+            // Una diagonal ENTERA y la otra en 2 tramos que llegan a sus caras.
+            ProjectModel.CutPiece d1 = new ProjectModel.CutPiece("Interior", m.infillProfileName, 1, diag, desc,
+                    -inW / 2.0, -inH / 2.0, inW / 2.0, inH / 2.0);
+            m.innerSegments.add(d1);
+            m.cutList.add(new ProjectModel.CutPiece("Interior", m.infillProfileName, 1, diag, desc, 0, 0, 0, 0));
+            List<ProjectModel.CutPiece> full = new ArrayList<>();
+            full.add(d1);
+            addSplitPieces(m, -inW / 2.0, inH / 2.0, inW / 2.0, -inH / 2.0, full, barW / 2.0, cutEnd, "Diagonal X");
+            m.spacingAdvisory = "Equis (X): 1 diagonal entera y la otra en 2 tramos de esquina interior al centro.";
             return;
         }
 
@@ -850,66 +912,238 @@ public class GeometryEngine {
             return;
         }
 
-        if (count == 0) return;
+        boolean s2Capable = m.infillType == ProjectModel.InfillType.VERTICAL
+                || m.infillType == ProjectModel.InfillType.HORIZONTAL
+                || m.infillType == ProjectModel.InfillType.DIAGONAL;
+        if (count == 0 && !(s2On && s2Capable)) return;
 
         if (m.infillType == ProjectModel.InfillType.VERTICAL) {
-            double freeTotal = inW - (count * barW);
-            double gap = freeTotal / (count + 1);
-            m.clearSpacingCm = gap;
-            m.centerToCenterSpacingCm = gap + barW;
-            updateSpacingAdvisory(m, gap, inW, barW);
+            // Sentido 1 = verticales ENTERAS. Sentido 2 = horizontales en TRAMOS entre las verticales.
+            count = clampCount(m, false, count, inW, barW);
+            List<ProjectModel.CutPiece> full = new ArrayList<>();
+            if (count > 0) {
+                double freeTotal = inW - (count * barW);
+                double gap = freeTotal / (count + 1);
+                m.clearSpacingCm = gap;
+                m.centerToCenterSpacingCm = gap + barW;
+                updateSpacingAdvisory(m, gap, inW, barW);
 
-            double startX = -inW / 2.0;
-            for (int i = 1; i <= count; i++) {
-                double cx = startX + i * gap + (i - 0.5) * barW;
-                m.innerSegments.add(new ProjectModel.CutPiece(
-                        "Interior", m.infillProfileName, 1, inH,
-                        "Arr/Abj: 90° tubo (0° tronz.) [Vertical]",
-                        cx, -inH / 2.0, cx, inH / 2.0
+                int s0 = m.innerSegments.size();
+                double startX = -inW / 2.0;
+                for (int i = 1; i <= count; i++) {
+                    double cx = startX + i * gap + (i - 0.5) * barW;
+                    m.innerSegments.add(new ProjectModel.CutPiece(
+                            "Interior", m.infillProfileName, 1, inH,
+                            "Arr/Abj: 90° tubo (0° tronz.) [Vertical]",
+                            cx, -inH / 2.0, cx, inH / 2.0
+                    ));
+                }
+                m.cutList.add(new ProjectModel.CutPiece(
+                        "Interior", m.infillProfileName, count, inH,
+                        "Arr/Abj: 90° tubo (0° tronz.) [Verticales]", 0, 0, 0, 0
                 ));
+                full.addAll(m.innerSegments.subList(s0, m.innerSegments.size()));
             }
-            m.cutList.add(new ProjectModel.CutPiece(
-                    "Interior", m.infillProfileName, count, inH,
-                    "Arr/Abj: 90° tubo (0° tronz.) [Verticales]", 0, 0, 0, 0
-            ));
-            if (m.enableSecondDirection && m.secondCount > 0) {
-                // Sentido 2: barrotes horizontales con su propia luz, repartidos parejo.
-                m.clearSpacingSecondCm = addRectBars(m, false, m.secondCount, inW, inH, barW,
-                        "Izq/Der: 90° tubo (0° tronz.) [Horizontal]");
-                appendSecondAdvisory(m);
+            if (s2On) {
+                int c2 = clampCount(m, true, m.secondCount, inH, barW);
+                if (c2 > 0) {
+                    m.clearSpacingSecondCm = addRectBarsSplit(m, false, c2, inW, inH, barW, "Horizontal", full);
+                    appendSecondAdvisory(m);
+                }
             }
         } else if (m.infillType == ProjectModel.InfillType.HORIZONTAL) {
-            double freeTotal = inH - (count * barW);
-            double gap = freeTotal / (count + 1);
-            m.clearSpacingCm = gap;
-            m.centerToCenterSpacingCm = gap + barW;
-            updateSpacingAdvisory(m, gap, inH, barW);
+            // Sentido 1 = horizontales ENTERAS. Sentido 2 = verticales en TRAMOS entre las horizontales.
+            count = clampCount(m, false, count, inH, barW);
+            List<ProjectModel.CutPiece> full = new ArrayList<>();
+            if (count > 0) {
+                double freeTotal = inH - (count * barW);
+                double gap = freeTotal / (count + 1);
+                m.clearSpacingCm = gap;
+                m.centerToCenterSpacingCm = gap + barW;
+                updateSpacingAdvisory(m, gap, inH, barW);
 
-            double startY = -inH / 2.0;
-            for (int i = 1; i <= count; i++) {
-                double cy = startY + i * gap + (i - 0.5) * barW;
-                m.innerSegments.add(new ProjectModel.CutPiece(
-                        "Interior", m.infillProfileName, 1, inW,
-                        "Izq/Der: 90° tubo (0° tronz.) [Horizontal]",
-                        -inW / 2.0, cy, inW / 2.0, cy
+                int s0 = m.innerSegments.size();
+                double startY = -inH / 2.0;
+                for (int i = 1; i <= count; i++) {
+                    double cy = startY + i * gap + (i - 0.5) * barW;
+                    m.innerSegments.add(new ProjectModel.CutPiece(
+                            "Interior", m.infillProfileName, 1, inW,
+                            "Izq/Der: 90° tubo (0° tronz.) [Horizontal]",
+                            -inW / 2.0, cy, inW / 2.0, cy
+                    ));
+                }
+                m.cutList.add(new ProjectModel.CutPiece(
+                        "Interior", m.infillProfileName, count, inW,
+                        "Izq/Der: 90° tubo (0° tronz.) [Horizontales]", 0, 0, 0, 0
                 ));
+                full.addAll(m.innerSegments.subList(s0, m.innerSegments.size()));
             }
-            m.cutList.add(new ProjectModel.CutPiece(
-                    "Interior", m.infillProfileName, count, inW,
-                    "Izq/Der: 90° tubo (0° tronz.) [Horizontales]", 0, 0, 0, 0
-            ));
-            if (m.enableSecondDirection && m.secondCount > 0) {
-                // Sentido 2: barrotes verticales con su propia luz, repartidos parejo.
-                m.clearSpacingSecondCm = addRectBars(m, true, m.secondCount, inW, inH, barW,
-                        "Arr/Abj: 90° tubo (0° tronz.) [Vertical]");
-                appendSecondAdvisory(m);
+            if (s2On) {
+                int c2 = clampCount(m, true, m.secondCount, inW, barW);
+                if (c2 > 0) {
+                    m.clearSpacingSecondCm = addRectBarsSplit(m, true, c2, inW, inH, barW, "Vertical", full);
+                    appendSecondAdvisory(m);
+                }
             }
         } else if (m.infillType == ProjectModel.InfillType.DIAGONAL) {
-            addDiagonalDirection(m, inW, inH, barW, count, true, "Diag. /");
-            if (m.enableSecondDirection && m.secondCount > 0) {
-                addDiagonalDirection(m, inW, inH, barW, m.secondCount, false, "Diag. \\");
+            double diagSpan = (inW + inH) / Math.sqrt(2.0);
+            count = clampCountC(m, false, count, diagSpan, barW);
+            int s0 = m.innerSegments.size();
+            if (count > 0) addDiagonalDirection(m, inW, inH, barW, count, true, "Diag. /", null);
+            List<ProjectModel.CutPiece> full = new ArrayList<>(m.innerSegments.subList(s0, m.innerSegments.size()));
+            if (s2On) {
+                int c2 = clampCountC(m, true, m.secondCount, diagSpan, barW);
+                if (c2 > 0) addDiagonalDirection(m, inW, inH, barW, c2, false, "Diag. \\", full);
             }
         }
+    }
+
+    // ------------------------------------------------------------------
+    // Limites de cantidad (que los barrotes no se encimen ni "engorden") y barrotes partidos en tramos
+    // ------------------------------------------------------------------
+
+    /** Cuantos barrotes caben en 'span' repartidos con luz libre >= 1 cm contra caras (luz a ambos lados). */
+    private static int maxFitEdge(double span, double barW) {
+        return Math.max(0, (int) Math.floor((span - MIN_CLEAR_GAP_CM) / (barW + MIN_CLEAR_GAP_CM)));
+    }
+
+    /** Igual, pero cuando el reparto es parejo centro a centro (diagonales y poligonos). */
+    private static int maxFitCenter(double span, double barW) {
+        return Math.max(0, (int) Math.floor((span - barW - MIN_CLEAR_GAP_CM) / (barW + MIN_CLEAR_GAP_CM)));
+    }
+
+    private static int clampCount(ProjectModel m, boolean second, int requested, double span, double barW) {
+        return applyClamp(m, second, requested, maxFitEdge(span, barW));
+    }
+
+    private static int clampCountC(ProjectModel m, boolean second, int requested, double span, double barW) {
+        return applyClamp(m, second, requested, maxFitCenter(span, barW));
+    }
+
+    private static int applyClamp(ProjectModel m, boolean second, int requested, int max) {
+        if (requested <= max) return requested;
+        m.countsClamped = true;
+        if (second) m.secondCount = max;
+        else m.infillCount = max;
+        return max;
+    }
+
+    /** Alto del poligono (en la direccion perpendicular a las barras) al girarlo rotDeg grados. */
+    private static double polyExtent(double[][] verts, double rotDeg) {
+        double rad = Math.toRadians(rotDeg);
+        double cosR = Math.cos(rad);
+        double sinR = Math.sin(rad);
+        double minY = Double.MAX_VALUE;
+        double maxY = -Double.MAX_VALUE;
+        for (double[] v : verts) {
+            double ry = -v[0] * sinR + v[1] * cosR;
+            if (ry < minY) minY = ry;
+            if (ry > maxY) maxY = ry;
+        }
+        return maxY - minY;
+    }
+
+    private static String angTxt(double a) {
+        return (Math.abs(a - Math.rint(a)) < 0.05)
+                ? String.format(Locale.US, "%d", (long) Math.rint(a))
+                : String.format(Locale.US, "%.1f", a);
+    }
+
+    /**
+     * Pone una barra de (x1,y1) a (x2,y2) pero CORTADA en tramos: cada vez que cruza una de las piezas enteras
+     * ('against') se parte en la cara de esa pieza. Asi solo un grupo lleva piezas completas y el otro grupo son
+     * tramos menores entre barrotes / marco. Cada tramo queda como pieza aparte (numeracion y lista de cortes).
+     */
+    private static void addSplitPieces(ProjectModel m, double x1, double y1, double x2, double y2,
+                                       List<ProjectModel.CutPiece> against, double halfBar,
+                                       double frameCutDeg, String tag) {
+        double dx = x2 - x1;
+        double dy = y2 - y1;
+        double len = Math.hypot(dx, dy);
+        if (len < 1.0) return;
+        double ux = dx / len;
+        double uy = dy / len;
+
+        List<double[]> cuts = new ArrayList<>();
+        if (against != null) {
+            for (ProjectModel.CutPiece q : against) {
+                double qdx = q.x2 - q.x1;
+                double qdy = q.y2 - q.y1;
+                double ql = Math.hypot(qdx, qdy);
+                if (ql < 0.1) continue;
+                double qux = qdx / ql;
+                double quy = qdy / ql;
+                double qnx = -quy;
+                double qny = qux;
+                double denom = qnx * ux + qny * uy;
+                if (Math.abs(denom) < 0.05) continue;
+                double tc = (qnx * (q.x1 - x1) + qny * (q.y1 - y1)) / denom;
+                double hx = x1 + ux * tc;
+                double hy = y1 + uy * tc;
+                double sQ = (hx - q.x1) * qux + (hy - q.y1) * quy;
+                if (sQ < -halfBar - 0.5 || sQ > ql + halfBar + 0.5) continue;
+                double w = halfBar / Math.abs(denom);
+                double ang = Math.toDegrees(Math.acos(Math.min(1.0, Math.abs(qux * ux + quy * uy))));
+                cuts.add(new double[]{tc - w, tc + w, ang});
+            }
+        }
+        Collections.sort(cuts, (a, b) -> Double.compare(a[0], b[0]));
+
+        int lid = 100000 + m.innerSegments.size();
+        double cursor = 0.0;
+        double startAng = frameCutDeg;
+        for (double[] c : cuts) {
+            if (c[1] <= cursor) continue;
+            if (c[0] > cursor + 0.5) {
+                emitSplit(m, x1, y1, ux, uy, cursor, c[0], startAng, c[2], tag, lid);
+            }
+            cursor = c[1];
+            startAng = c[2];
+        }
+        if (len - cursor > 0.5) {
+            emitSplit(m, x1, y1, ux, uy, cursor, len, startAng, frameCutDeg, tag, lid);
+        }
+    }
+
+    private static void emitSplit(ProjectModel m, double x1, double y1, double ux, double uy,
+                                  double a, double b, double angA, double angB, String tag, int lid) {
+        double sx = x1 + ux * a;
+        double sy = y1 + uy * a;
+        double ex = x1 + ux * b;
+        double ey = y1 + uy * b;
+        double len = b - a;
+        String desc;
+        if (Math.abs(angA - angB) < 0.05) {
+            desc = String.format(Locale.US, "Ext. A/B: %s° tubo (%s° tronz.) [%s]",
+                    angTxt(angA), angTxt(Math.abs(90.0 - angA)), tag);
+        } else {
+            desc = String.format(Locale.US, "Ext. A: %s° tubo (%s° tronz.) | Ext. B: %s° tubo (%s° tronz.) [%s]",
+                    angTxt(angA), angTxt(Math.abs(90.0 - angA)),
+                    angTxt(angB), angTxt(Math.abs(90.0 - angB)), tag);
+        }
+        ProjectModel.CutPiece piece = new ProjectModel.CutPiece(
+                "Interior", m.infillProfileName, 1, len, desc, sx, sy, ex, ey);
+        piece.lineId = lid;
+        m.innerSegments.add(piece);
+        m.cutList.add(new ProjectModel.CutPiece(
+                "Interior", m.infillProfileName, 1, len, desc, 0, 0, 0, 0));
+    }
+
+    /** Igual que addRectBars (misma luz libre) pero cada barra va en tramos entre las piezas enteras 'against'. */
+    private static double addRectBarsSplit(ProjectModel m, boolean vertical, int count, double inW, double inH,
+                                           double barW, String tag, List<ProjectModel.CutPiece> against) {
+        double span = vertical ? inW : inH;
+        double gap = (span - count * barW) / (count + 1);
+        double start = -span / 2.0;
+        for (int i = 1; i <= count; i++) {
+            double c = start + i * gap + (i - 0.5) * barW;
+            if (vertical) {
+                addSplitPieces(m, c, -inH / 2.0, c, inH / 2.0, against, barW / 2.0, 90.0, tag);
+            } else {
+                addSplitPieces(m, -inW / 2.0, c, inW / 2.0, c, against, barW / 2.0, 90.0, tag);
+            }
+        }
+        return gap;
     }
 
     /**
@@ -965,7 +1199,8 @@ public class GeometryEngine {
     }
 
     private static void addDiagonalDirection(ProjectModel m, double inW, double inH, double barW,
-                                             int count, boolean positiveSlope, String tag) {
+                                             int count, boolean positiveSlope, String tag,
+                                             List<ProjectModel.CutPiece> against) {
         double diagSpan = (inW + inH) / Math.sqrt(2.0);
         double step = diagSpan / (count + 1);
         m.clearSpacingCm = Math.max(0.0, step - barW);
@@ -983,7 +1218,10 @@ public class GeometryEngine {
                     : clipLineXMinusYEqualsC(c, -inW / 2.0, inW / 2.0, -inH / 2.0, inH / 2.0);
             if (seg != null) {
                 double len = Math.hypot(seg[2] - seg[0], seg[3] - seg[1]);
-                if (len > 1.0) {
+                if (len > 1.0 && against != null) {
+                    // Sentido 2: la diagonal va en tramos entre las diagonales enteras del Sentido 1.
+                    addSplitPieces(m, seg[0], seg[1], seg[2], seg[3], against, barW / 2.0, 45.0, tag);
+                } else if (len > 1.0) {
                     String desc = "Ext. A/B: 45° tubo (45° tronz.) [" + tag + "]";
                     m.innerSegments.add(new ProjectModel.CutPiece(
                             "Interior", m.infillProfileName, 1, len, desc, seg[0], seg[1], seg[2], seg[3]
@@ -1008,10 +1246,20 @@ public class GeometryEngine {
         double interiorAngle = (n - 2) * 180.0 / n;
         double cutAngleFromPipe = interiorAngle / 2.0;
         double sawAngle = 90.0 - cutAngleFromPipe;
+        final boolean circle = (m.shape == ProjectModel.ShapeType.CIRCLE);
 
         m.cornerAngleSummary = String.format(Locale.US,
                 "Esquina %.1f° | Tubo: %.1f° (Tronzadora: %.1f°)",
                 interiorAngle, cutAngleFromPipe, sawAngle);
+        if (circle) {
+            // Aro: una sola pieza curvada. Los barrotes llegan al aro con corte recto (ajustar a la curva).
+            cutAngleFromPipe = 90.0;
+            sawAngle = 0.0;
+            m.cornerAngleSummary = String.format(Locale.US,
+                    "Marco circular | Ø ext. %s | Ø eje del tubo %s",
+                    LocalizationHelper.formatShortLength(spanOut, m.unitSystem),
+                    LocalizationHelper.formatShortLength(Math.max(1.0, spanOut - f), m.unitSystem));
+        }
 
         double startAngle = (n == 6) ? 0.0 : (Math.PI / n);
         double[][] verts = new double[n][2];
@@ -1022,11 +1270,12 @@ public class GeometryEngine {
         }
         double apothemInFrame = Math.max(2.0, apothemOut - f);
         double radiusInFrame = apothemInFrame / Math.cos(Math.PI / n);
-        String polyDesc = String.format(Locale.US, "Ext. A/B: %.1f° tubo (%.1f° tronz.)", cutAngleFromPipe, sawAngle);
+        String polyDesc = circle ? "Aro curvado (rolar)"
+                : String.format(Locale.US, "Ext. A/B: %.1f° tubo (%.1f° tronz.)", cutAngleFromPipe, sawAngle);
         for (int i = 0; i < n; i++) {
             int next = (i + 1) % n;
             ProjectModel.CutPiece seg = new ProjectModel.CutPiece(
-                    "Marco", m.frameProfileName, 1, sideOut, polyDesc,
+                    "Marco", m.frameProfileName, 1, circle ? 0.0 : sideOut, polyDesc,
                     verts[i][0], verts[i][1], verts[next][0], verts[next][1]
             );
             double a0 = startAngle + i * (2.0 * Math.PI / n);
@@ -1040,11 +1289,22 @@ public class GeometryEngine {
             m.outerSegments.add(seg);
         }
 
-        m.cutList.add(new ProjectModel.CutPiece(
-                "Marco", m.frameProfileName, n, sideOut,
-                String.format(Locale.US, "Ext. A/B: %.1f° tubo (%.1f° tronz.)", cutAngleFromPipe, sawAngle),
-                0, 0, 0, 0
-        ));
+        if (circle) {
+            // Largo del aro medido por el eje del tubo: pi x (Ø exterior - ancho del tubo).
+            double ringLen = Math.PI * Math.max(1.0, spanOut - f);
+            m.cutList.add(new ProjectModel.CutPiece(
+                    "Marco", m.frameProfileName, 1, ringLen,
+                    String.format(Locale.US, "Aro curvado (rolar) Ø ext. %s | Corte recto 90° y soldar a tope",
+                            LocalizationHelper.formatShortLength(spanOut, m.unitSystem)),
+                    0, 0, 0, 0
+            ));
+        } else {
+            m.cutList.add(new ProjectModel.CutPiece(
+                    "Marco", m.frameProfileName, n, sideOut,
+                    String.format(Locale.US, "Ext. A/B: %.1f° tubo (%.1f° tronz.)", cutAngleFromPipe, sawAngle),
+                    0, 0, 0, 0
+            ));
+        }
 
         if (m.infillType == ProjectModel.InfillType.CUSTOM_BRUSH || m.infillType == ProjectModel.InfillType.NONE) {
             return;
@@ -1063,33 +1323,43 @@ public class GeometryEngine {
         double barW = m.infillFaceCm;
 
         if (m.infillType == ProjectModel.InfillType.CROSS_HV) {
-            int nV = count;
-            int nH = m.enableSecondDirection ? Math.max(0, m.secondCount) : count;
+            int nV;
+            int nH;
+            double extV = polyExtent(inVerts, 90.0);
+            double extH = polyExtent(inVerts, 0.0);
+            if (m.enableSecondDirection) {
+                nV = clampCountC(m, false, count, extV, barW);
+                nH = clampCountC(m, true, Math.max(0, m.secondCount), extH, barW);
+            } else {
+                nV = clampCountC(m, false, count, Math.min(extV, extH), barW);
+                nH = nV;
+            }
             if (nV != 1 || nH != 1) {
-                // Cuadricula: Sentido 1 = verticales, Sentido 2 = horizontales (o iguales si no esta activo).
-                double gapV = nV > 0 ? addPolygonBarsAtAngle(m, inVerts, 90.0, nV, barW, cutAngleFromPipe, sawAngle) : -1.0;
-                double gapH = nH > 0 ? addPolygonBarsAtAngle(m, inVerts, 0.0, nH, barW, cutAngleFromPipe, sawAngle) : -1.0;
+                // Cuadricula: Sentido 1 = verticales ENTERAS, Sentido 2 = horizontales en TRAMOS.
+                int s0 = m.innerSegments.size();
+                double gapV = nV > 0 ? addPolygonBarsAtAngle(m, inVerts, 90.0, nV, barW, cutAngleFromPipe, sawAngle, null) : -1.0;
+                List<ProjectModel.CutPiece> fullV = new ArrayList<>(m.innerSegments.subList(s0, m.innerSegments.size()));
+                double gapH = nH > 0 ? addPolygonBarsAtAngle(m, inVerts, 0.0, nH, barW, cutAngleFromPipe, sawAngle, fullV) : -1.0;
                 applyGridSpacing(m, nV, nH, gapV, gapH, barW);
                 return;
             }
-            double[] xH = intersectPolygonHorizontal(inVerts, 0.0);
-            if (xH != null) {
-                double lenH = xH[1] - xH[0];
-                m.innerSegments.add(new ProjectModel.CutPiece("Interior", m.infillProfileName, 1, lenH,
-                        "Ext. Izq/Der: 90° tubo (0° tronz.) [Cruz Hor.]", xH[0], 0, xH[1], 0));
-                m.cutList.add(new ProjectModel.CutPiece("Interior", m.infillProfileName, 1, lenH,
-                        "Ext. Izq/Der: 90° tubo (0° tronz.) [Cruz Hor.]", 0, 0, 0, 0));
-            }
             double[][] vPoly = rotatePoly(inVerts, Math.toRadians(90.0));
             double[] yV = intersectPolygonHorizontal(vPoly, 0.0);
+            List<ProjectModel.CutPiece> fullV = new ArrayList<>();
             if (yV != null) {
                 double lenV = yV[1] - yV[0];
-                m.innerSegments.add(new ProjectModel.CutPiece("Interior", m.infillProfileName, 1, lenV,
-                        "Ext. Arr/Abj: 90° tubo (0° tronz.) [Cruz Vert.]", 0, yV[0], 0, yV[1]));
+                ProjectModel.CutPiece vert = new ProjectModel.CutPiece("Interior", m.infillProfileName, 1, lenV,
+                        "Ext. Arr/Abj: 90° tubo (0° tronz.) [Cruz Vert.]", 0, yV[0], 0, yV[1]);
+                m.innerSegments.add(vert);
+                fullV.add(vert);
                 m.cutList.add(new ProjectModel.CutPiece("Interior", m.infillProfileName, 1, lenV,
                         "Ext. Arr/Abj: 90° tubo (0° tronz.) [Cruz Vert.]", 0, 0, 0, 0));
             }
-            m.spacingAdvisory = "Cruz (+): barras horizontal y vertical al centro con corte 90° (0° tronzadora).";
+            double[] xH = intersectPolygonHorizontal(inVerts, 0.0);
+            if (xH != null) {
+                addSplitPieces(m, xH[0], 0, xH[1], 0, fullV, barW / 2.0, 90.0, "Cruz Hor.");
+            }
+            m.spacingAdvisory = "Cruz (+): 1 vertical entera y 1 horizontal en 2 tramos, con cortes a 90° (0° tronzadora).";
             return;
         }
 
@@ -1150,37 +1420,55 @@ public class GeometryEngine {
             return;
         }
 
-        if (count == 0) {
+        boolean s2On = m.enableSecondDirection && m.secondCount > 0;
+        boolean s2Capable = m.infillType == ProjectModel.InfillType.VERTICAL
+                || m.infillType == ProjectModel.InfillType.HORIZONTAL
+                || m.infillType == ProjectModel.InfillType.DIAGONAL;
+        if (count == 0 && !(s2On && s2Capable)) {
             m.spacingAdvisory = "Agrega barrotes para calcular separación.";
             return;
         }
 
         double rotDeg = 0.0;
-        if (m.infillType == ProjectModel.InfillType.VERTICAL) rotDeg = 90.0;
-        else if (m.infillType == ProjectModel.InfillType.DIAGONAL) rotDeg = 45.0;
+        double otherRot = 90.0;
+        if (m.infillType == ProjectModel.InfillType.VERTICAL) {
+            rotDeg = 90.0;
+            otherRot = 0.0;
+        } else if (m.infillType == ProjectModel.InfillType.DIAGONAL) {
+            rotDeg = 45.0;
+            otherRot = -45.0;
+        }
 
-        double span = apothemIn * 2.0;
-        double freeTotal = span - (count * barW);
-        double gap = freeTotal / (count + 1);
-        m.clearSpacingCm = gap;
-        m.centerToCenterSpacingCm = gap + barW;
-        updateSpacingAdvisory(m, gap, span, barW);
+        // Sentido 1 = piezas ENTERAS; Sentido 2 = tramos entre las piezas del Sentido 1.
+        count = clampCountC(m, false, count, polyExtent(inVerts, rotDeg), barW);
+        List<ProjectModel.CutPiece> full = new ArrayList<>();
+        if (count > 0) {
+            double span = apothemIn * 2.0;
+            double freeTotal = span - (count * barW);
+            double gap = freeTotal / (count + 1);
+            m.clearSpacingCm = gap;
+            m.centerToCenterSpacingCm = gap + barW;
+            updateSpacingAdvisory(m, gap, span, barW);
 
-        addPolygonBarsAtAngle(m, inVerts, rotDeg, count, barW, cutAngleFromPipe, sawAngle);
-        if (m.infillType == ProjectModel.InfillType.DIAGONAL && m.enableSecondDirection && m.secondCount > 0) {
-            addPolygonBarsAtAngle(m, inVerts, -45.0, m.secondCount, barW, cutAngleFromPipe, sawAngle);
-        } else if ((m.infillType == ProjectModel.InfillType.VERTICAL || m.infillType == ProjectModel.InfillType.HORIZONTAL)
-                && m.enableSecondDirection && m.secondCount > 0) {
-            // Sentido 2: barrotes cruzados (horizontales si el 1 es vertical y al reves).
-            double otherRot = (m.infillType == ProjectModel.InfillType.VERTICAL) ? 0.0 : 90.0;
-            m.clearSpacingSecondCm = addPolygonBarsAtAngle(m, inVerts, otherRot, m.secondCount, barW,
-                    cutAngleFromPipe, sawAngle);
-            appendSecondAdvisory(m);
+            int s0 = m.innerSegments.size();
+            addPolygonBarsAtAngle(m, inVerts, rotDeg, count, barW, cutAngleFromPipe, sawAngle, null);
+            full.addAll(m.innerSegments.subList(s0, m.innerSegments.size()));
+        }
+        if (s2On && s2Capable) {
+            int c2 = clampCountC(m, true, m.secondCount, polyExtent(inVerts, otherRot), barW);
+            if (c2 > 0) {
+                double g2 = addPolygonBarsAtAngle(m, inVerts, otherRot, c2, barW, cutAngleFromPipe, sawAngle, full);
+                if (m.infillType != ProjectModel.InfillType.DIAGONAL) {
+                    m.clearSpacingSecondCm = g2;
+                    appendSecondAdvisory(m);
+                }
+            }
         }
     }
 
     private static double addPolygonBarsAtAngle(ProjectModel m, double[][] inVerts, double rotDeg,
-                                              int count, double barW, double cutAngleFromPipe, double sawAngle) {
+                                              int count, double barW, double cutAngleFromPipe, double sawAngle,
+                                              List<ProjectModel.CutPiece> against) {
         double rad = Math.toRadians(rotDeg);
         double cosR = Math.cos(rad);
         double sinR = Math.sin(rad);
@@ -1209,6 +1497,11 @@ public class GeometryEngine {
                     double x2 = xRange[1] * cosR - yLine * sinR;
                     double y2 = xRange[1] * sinR + yLine * cosR;
 
+                    if (against != null) {
+                        double frameCut = (Math.abs(Math.abs(rotDeg) - 45.0) < 0.1) ? 45.0 : cutAngleFromPipe;
+                        addSplitPieces(m, x1, y1, x2, y2, against, barW / 2.0, frameCut, "Tramo");
+                        continue;
+                    }
                     String angleTag = (Math.abs(Math.abs(rotDeg) - 45.0) < 0.1)
                             ? "Ext. A/B: 45° tubo (45° tronz.) [Diagonal]"
                             : String.format(Locale.US, "Ext. A/B: %.1f° tubo (%.1f° tronz.)", cutAngleFromPipe, sawAngle);

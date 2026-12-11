@@ -377,7 +377,9 @@ public class MainActivity extends AppCompatActivity {
         String[] shapes = new String[]{
                 ProjectModel.ShapeType.RECTANGLE.label,
                 ProjectModel.ShapeType.HEXAGON.label,
-                ProjectModel.ShapeType.OCTAGON.label
+                ProjectModel.ShapeType.OCTAGON.label,
+                ProjectModel.ShapeType.DOOR3.label,
+                ProjectModel.ShapeType.CIRCLE.label
         };
         spShape.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, shapes));
 
@@ -609,7 +611,9 @@ public class MainActivity extends AppCompatActivity {
         int sIdx = spShape.getSelectedItemPosition();
         if (sIdx == 0) model.shape = ProjectModel.ShapeType.RECTANGLE;
         else if (sIdx == 1) model.shape = ProjectModel.ShapeType.HEXAGON;
-        else model.shape = ProjectModel.ShapeType.OCTAGON;
+        else if (sIdx == 2) model.shape = ProjectModel.ShapeType.OCTAGON;
+        else if (sIdx == 3) model.shape = ProjectModel.ShapeType.DOOR3;
+        else model.shape = ProjectModel.ShapeType.CIRCLE;
 
         int iIdx = spInfillType.getSelectedItemPosition();
         if (iIdx == 0) model.infillType = ProjectModel.InfillType.VERTICAL;
@@ -626,6 +630,7 @@ public class MainActivity extends AppCompatActivity {
         model.frameSideAIn = fp.sideAIn;
         model.frameSideBIn = fp.sideBIn;
         model.frameMaterialDesc = fp.pdfDesc;
+        model.frameRound = fp.round;
         model.frameGauge = framePicker.gaugeText();
 
         MaterialCatalog.Size ip = infillPicker.size();
@@ -633,6 +638,7 @@ public class MainActivity extends AppCompatActivity {
         model.infillSideAIn = ip.sideAIn;
         model.infillSideBIn = ip.sideBIn;
         model.infillMaterialDesc = ip.pdfDesc;
+        model.infillRound = ip.round;
         model.infillGauge = infillPicker.gaugeText();
 
         double rawW = parseDouble(etWidthCm, 100.0);
@@ -662,6 +668,13 @@ public class MainActivity extends AppCompatActivity {
         model.paintCost = Math.max(0.0, parseDouble(etPaintCost, 0.0));
 
         GeometryEngine.calculate(model);
+        if (model.countsClamped) {
+            // Ya no cabian mas barrotes con 1 cm de luz libre: el motor dejo la cantidad maxima que si cabe.
+            tvBarCount.setText(String.valueOf(model.infillCount));
+            tvSecondCount.setText(String.valueOf(model.secondCount));
+            Toast.makeText(this, "Se ajustó la cantidad: ya no caben más barrotes (luz libre mínima 1 cm)",
+                    Toast.LENGTH_SHORT).show();
+        }
         syncStrokeControls();
         workshop3DView.setModel(model);
 

@@ -119,9 +119,16 @@ public final class PieceNumbering {
             else newInterior += c.members.size();
         }
         // Si algo no cuadra, no se toca la lista original (mas vale lista vieja que lista incorrecta).
-        if (origMarco != newMarco || origInterior != newInterior) return;
+        // El aro (marco circular) es una sola pieza curvada: su fila de la lista se conserva tal cual.
+        boolean ring = (m.shape == ProjectModel.ShapeType.CIRCLE);
+        if ((!ring && origMarco != newMarco) || origInterior != newInterior) return;
 
         List<ProjectModel.CutPiece> grouped = new ArrayList<>();
+        if (ring) {
+            for (ProjectModel.CutPiece cp : m.cutList) {
+                if ("Marco".equals(cp.group)) grouped.add(cp);
+            }
+        }
         for (Cls c : classes) {
             ProjectModel.CutPiece first = c.members.get(0);
             String desc = cleanDesc(first.cutAngles);

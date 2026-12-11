@@ -266,6 +266,13 @@ public final class GapDimensions {
             for (int i = 0; i < n; i++) {
                 for (int j = i + 1; j < n; j++) {
                     if (members.get(i).wall || members.get(j).wall) continue;
+                    // Tramos de una misma barra partida (cuadriculas) cuentan como una sola barra.
+                    ProjectModel.CutPiece pi = members.get(i).piece;
+                    ProjectModel.CutPiece pj = members.get(j).piece;
+                    if (pi != null && pj != null && pi.lineId >= 0 && pi.lineId == pj.lineId) {
+                        union(lineOf, members.get(i).id, members.get(j).id);
+                        continue;
+                    }
                     if (Math.abs(off[i] - off[j]) < 0.3 && lo[j] <= hi[i] + 1.5 && lo[i] <= hi[j] + 1.5) {
                         union(lineOf, members.get(i).id, members.get(j).id);
                     }
@@ -450,13 +457,15 @@ public final class GapDimensions {
     /** Muros interiores del marco: {cx, cy, ux, uy, x1, y1, x2, y2}. */
     private static List<double[]> wallDefinitions(ProjectModel m) {
         List<double[]> out = new ArrayList<>();
-        boolean box = (m.shape == ProjectModel.ShapeType.RECTANGLE) || m.infillType == ProjectModel.InfillType.CUSTOM_BRUSH;
+        boolean door = (m.shape == ProjectModel.ShapeType.DOOR3) && m.infillType != ProjectModel.InfillType.CUSTOM_BRUSH;
+        boolean box = (m.shape == ProjectModel.ShapeType.RECTANGLE) || (m.shape == ProjectModel.ShapeType.DOOR3)
+                || m.infillType == ProjectModel.InfillType.CUSTOM_BRUSH;
         if (box) {
             double hw = m.innerWidthCm / 2.0;
             double hh = m.innerHeightCm / 2.0;
             out.add(new double[]{-hw, 0, 0, 1, -hw, -hh, -hw, hh});
             out.add(new double[]{hw, 0, 0, 1, hw, -hh, hw, hh});
-            out.add(new double[]{0, -hh, 1, 0, -hw, -hh, hw, -hh});
+            if (!door) out.add(new double[]{0, -hh, 1, 0, -hw, -hh, hw, -hh}); // la puerta no tiene pieza abajo
             out.add(new double[]{0, hh, 1, 0, -hw, hh, hw, hh});
         } else {
             int n = m.shape.sides;

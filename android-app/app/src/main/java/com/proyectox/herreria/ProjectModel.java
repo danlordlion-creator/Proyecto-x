@@ -8,7 +8,11 @@ public class ProjectModel {
     public enum ShapeType {
         RECTANGLE("Cuadrado / Rectángulo", 4),
         HEXAGON("Hexágono Regular (6 lados)", 6),
-        OCTAGON("Octágono Regular (8 lados)", 8);
+        OCTAGON("Octágono Regular (8 lados)", 8),
+        /** Plantilla de puerta: 2 lados + parte superior (abierta abajo). */
+        DOOR3("Plantilla 3 lados (puerta: 2 lados y parte superior)", 4),
+        /** Marco circular (aro). Se calcula como un poligono de muchos lados para el relleno. */
+        CIRCLE("Marco circular (aro)", 64);
 
         public final String label;
         public final int sides;
@@ -72,6 +76,8 @@ public class ProjectModel {
         public int quantity;
         public double lengthCm;
         public String cutAngles;
+        /** Tramos que vienen de una misma barra partida comparten este numero (-1 = pieza entera). */
+        public int lineId = -1;
         public double x1, y1, x2, y2;
         public double widthCm = 2.54;
         public double depthCm = 2.54;
@@ -138,6 +144,8 @@ public class ProjectModel {
     public double frameSideBIn = 1.0;
     public boolean frameEdgeOn = true;
     public boolean frameMitreCut = true;
+    /** true si el material elegido es tubo redondo (se dibuja como cilindro en 3D). */
+    public boolean frameRound = false;
     public double frameStockLenM = 6.0;
     public double frameStockPrice = 380.0;
 
@@ -153,6 +161,7 @@ public class ProjectModel {
     public double infillSideAIn = 1.0;
     public double infillSideBIn = 1.0;
     public boolean infillEdgeOn = true;
+    public boolean infillRound = false;
     public double infillStockLenM = 6.0;
     public double infillStockPrice = 240.0;
 
@@ -177,6 +186,8 @@ public class ProjectModel {
     public double clearSpacingCm;
     /** Luz libre del Sentido 2 cuando es una cuadricula (0 si no aplica). */
     public double clearSpacingSecondCm;
+    /** El motor recorto Sentido 1 / Sentido 2 porque ya no cabian mas barrotes con la luz minima. */
+    public boolean countsClamped = false;
     public double centerToCenterSpacingCm;
     public String cornerAngleSummary;
     public String spacingAdvisory;
