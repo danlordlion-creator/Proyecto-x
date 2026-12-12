@@ -24,6 +24,10 @@ public class GeometryEngine {
         m.infillFaceCm = (m.infillEdgeOn ? m.infillSideBIn : m.infillSideAIn) * INCH_TO_CM;
         m.infillDepthCm = (m.infillEdgeOn ? m.infillSideAIn : m.infillSideBIn) * INCH_TO_CM;
 
+        // Material alterno (pincel intercalado y plantillas A / B)
+        m.altFaceCm = (m.altEdgeOn ? m.altSideBIn : m.altSideAIn) * INCH_TO_CM;
+        m.altDepthCm = (m.altEdgeOn ? m.altSideAIn : m.altSideBIn) * INCH_TO_CM;
+
         double wOut, hOut;
         if (m.shape == ProjectModel.ShapeType.RECTANGLE) {
             if (m.isOuterMeasure) {
@@ -75,9 +79,13 @@ public class GeometryEngine {
         );
 
         List<Double> infillCuts = new ArrayList<>();
+        List<Double> altCuts = new ArrayList<>();
         for (ProjectModel.CutPiece cp : m.cutList) {
             if ("Interior".equals(cp.group)) {
-                for (int i = 0; i < cp.quantity; i++) infillCuts.add(cp.lengthCm);
+                for (int i = 0; i < cp.quantity; i++) {
+                    if (cp.alt) altCuts.add(cp.lengthCm);
+                    else infillCuts.add(cp.lengthCm);
+                }
             }
         }
         if (!infillCuts.isEmpty()) {
@@ -95,8 +103,24 @@ public class GeometryEngine {
             m.infillStockResult = null;
         }
 
+        if (!altCuts.isEmpty()) {
+            m.altStockResult = optimizeStock(
+                    m,
+                    "Material alterno (intercalado)",
+                    m.altProfileName + " (" + m.altGauge + ")",
+                    altCuts,
+                    m.infillStockLenM * 100.0,
+                    m.altStockPrice,
+                    m.kerfMm / 10.0,
+                    m.minUsableScrapCm
+            );
+        } else {
+            m.altStockResult = null;
+        }
+
         m.totalPurchaseCost = m.frameStockResult.purchaseCost +
-                (m.infillStockResult != null ? m.infillStockResult.purchaseCost : 0.0);
+                (m.infillStockResult != null ? m.infillStockResult.purchaseCost : 0.0) +
+                (m.altStockResult != null ? m.altStockResult.purchaseCost : 0.0);
         m.totalExtrasCost = m.consumablesCost + m.laborCost + m.paintCost;
         m.totalProjectQuote = m.totalPurchaseCost + m.totalExtrasCost;
 
@@ -115,6 +139,116 @@ public class GeometryEngine {
                 }
             }
         }
+    }
+
+    // ------------------------------------------------------------------
+    // Material alterno: piezas por material, plantillas A / B y alternancia desde el centro
+    // ------------------------------------------------------------------
+
+    private static ProjectModel.CutPiece newInterior(ProjectModel m, boolean alt, double len, String desc,
+                                                     double x1, double y1, double x2, double y2) {
+        ProjectModel.CutPiece p = new ProjectModel.CutPiece("Interior",
+                alt ? m.altProfileName : m.infillProfileName, 1, len, desc, x1, y1, x2, y2);
+        p.alt = alt;
+        return p;
+    }
+
+    private static void addListRow(ProjectModel m, boolean alt, int qty, double len, String desc) {
+        if (qty <= 0) return;
+        ProjectModel.CutPiece r = new ProjectModel.CutPiece("Interior",
+                alt ? m.altProfileName : m.infillProfileName, qty, len, desc, 0, 0, 0, 0);
+        r.alt = alt;
+        m.cutList.add(r);
+    }
+
+    /** Filas de la lista de cortes para barras iguales en largo: una fila por material. */
+    private static void addListRows(ProjectModel m, boolean[] alt, double len, String desc) {
+        int nAlt = 0;
+        for (boolean b : alt) if (b) nAlt++;
+        addListRow(m, false, alt.length - nAlt, len, desc);
+        addListRow(m, true, nAlt, len, desc);
+    }
+
+    /** Plantilla A (1): el centro es el redondo. Plantilla B (2): el centro es el cuadrado. */
+    private static boolean templateCenterIsAlt(ProjectModel m) {
+        if (m.infillRound != m.altRound) {
+            boolean wantRound = (m.altTemplate == 1);
+            return m.altRound == wantRound;
+        }
+        return m.altTemplate == 2;
+    }
+
+    /**
+     * Alternancia desde el centro: la pieza central es del material 'centerAlt' y cada paso hacia
+     * afuera cambia de material (con 3: S-R-S, con 5: R-S-R-S-R, ...). true = material alterno.
+     */
+    private static boolean[] alternation(int n, boolean centerAlt) {
+        boolean[] r = new boolean[Math.max(0, n)];
+        if (n <= 0) return r;
+        if (n % 2 == 1) {
+            int c = (n - 1) / 2;
+            for (int i = 0; i < n; i++) {
+                int k = Math.abs(i - c);
+                r[i] = (k % 2 == 0) ? centerAlt : !centerAlt;
+            }
+        } else {
+            for (int i = 0; i < n; i++) r[i] = (i % 2 == 0) ? centerAlt : !centerAlt;
+        }
+        return r;
+    }
+
+    /** Material de cada barra de una direccion segun la plantilla A / B (todo normal si no hay plantilla). */
+    private static boolean[] templatePlan(ProjectModel m, int n) {
+        if (m.altTemplate == 0) return new boolean[Math.max(0, n)];
+        return alternation(n, templateCenterIsAlt(m));
+    }
+
+    private static double[] widthsOf(ProjectModel m, boolean[] alt) {
+        double[] w = new double[alt.length];
+        for (int i = 0; i < alt.length; i++) w[i] = alt[i] ? m.altFaceCm : m.infillFaceCm;
+        return w;
+    }
+
+    private static boolean anyAlt(boolean[] alt) {
+        for (boolean b : alt) if (b) return true;
+        return false;
+    }
+
+    private static double sum(double[] v) {
+        double t = 0.0;
+        for (double x : v) t += x;
+        return t;
+    }
+
+    /** Ancho de barra para calcular cuantas caben: el mayor de los dos materiales si hay plantilla. */
+    private static double fitWidth(ProjectModel m, double barW) {
+        return (m.altTemplate != 0) ? Math.max(barW, m.altFaceCm) : barW;
+    }
+
+    /**
+     * Centros (desde el inicio del tramo) de barras de distinto ancho con la MISMA luz libre entre piezas
+     * y contra los bordes: luz = (tramo - suma de anchos) / (n + 1). out[0] = luz.
+     */
+    private static double[] uniformCenters(double start, double span, double[] w, double[] gapOut) {
+        int n = w.length;
+        boolean equal = true;
+        for (int i = 1; i < n; i++) if (w[i] != w[0]) equal = false;
+        double[] c = new double[n];
+        if (equal && n > 0) {
+            // Mismo ancho en todas: misma formula de siempre (resultado identico al de antes).
+            double gap = (span - n * w[0]) / (n + 1);
+            gapOut[0] = gap;
+            for (int i = 1; i <= n; i++) c[i - 1] = start + i * gap + (i - 0.5) * w[0];
+            return c;
+        }
+        double gap = (span - sum(w)) / (n + 1);
+        gapOut[0] = gap;
+        double acc = 0.0;
+        for (int i = 0; i < n; i++) {
+            c[i] = start + gap * (i + 1) + acc + w[i] / 2.0;
+            acc += w[i];
+        }
+        return c;
     }
 
     private static void appendCustomStrokes(ProjectModel m, double inW, double inH) {
@@ -171,7 +305,7 @@ public class GeometryEngine {
             baseWalls.add(new double[]{hw, hh, -hw, hh});
             baseWalls.add(new double[]{-hw, hh, -hw, -hh});
             for (ProjectModel.CutPiece w : frozenWalls) {
-                baseWalls.add(new double[]{w.x1, w.y1, w.x2, w.y2, barW * 0.5});
+                baseWalls.add(new double[]{w.x1, w.y1, w.x2, w.y2, m.faceOf(w) * 0.5});
             }
 
             double[] seedPt = findSeedInOpenSpace(rawMidX, rawMidY, hw, hh, baseWalls, effHalfBar);
@@ -184,20 +318,31 @@ public class GeometryEngine {
             double maxSpanProj = spanBounds[1];
             double rawClearSpan = Math.max(0.0, maxSpanProj - minSpanProj);
 
-            int maxByClear = Math.max(1, (int) Math.floor((rawClearSpan - minGap) / (barW + minGap)));
+            // Pincel intercalado: se cuenta con el ancho del material mas grueso de los dos.
+            double stripW = stroke.altMaterial ? Math.max(barW, m.altFaceCm) : barW;
+            int maxByClear = Math.max(1, (int) Math.floor((rawClearSpan - minGap) / (stripW + minGap)));
             maxByClear = Math.min(40, maxByClear);
+            if (stroke.altMaterial && maxByClear % 2 == 0) maxByClear = Math.max(1, maxByClear - 1);
             if (idx == m.activeStrokeIndex || (m.activeStrokeIndex < 0 && idx == m.customStrokes.size() - 1)) {
                 activeMaxCopies = maxByClear;
             }
 
             int requestedCopies = Math.max(1, stroke.copies);
             int allowedCopies = Math.max(1, Math.min(Math.min(40, requestedCopies), maxByClear));
+            if (stroke.altMaterial && allowedCopies % 2 == 0) allowedCopies = Math.max(1, allowedCopies - 1);
 
-            double totalClearForCopies = Math.max(0.0, rawClearSpan - (allowedCopies * barW));
-            double uniformGap = (allowedCopies == 1)
-                    ? Math.max(0.0, (rawClearSpan - barW) * 0.5)
-                    : totalClearForCopies / (allowedCopies + 1.0);
-            double pitch = uniformGap + barW;
+            // Material de cada poste del grupo: normal, o alternado desde el centro (pincel intercalado).
+            boolean[] altOf = stroke.altMaterial ? alternation(allowedCopies, false) : new boolean[allowedCopies];
+            double[] widthOf = widthsOf(m, altOf);
+            double[] prefixW = new double[allowedCopies + 1];
+            for (int k = 0; k < allowedCopies; k++) prefixW[k + 1] = prefixW[k] + widthOf[k];
+
+            double totalClearForCopies = Math.max(0.0, rawClearSpan - prefixW[allowedCopies]);
+            double uniformGap = totalClearForCopies / (allowedCopies + 1.0);
+
+            boolean shortGroup = stroke.postMode != 0;
+            double wantShort = Math.max(3.0, stroke.shortLenCm > 0.0 ? stroke.shortLenCm
+                    : Math.max(5.0, Math.min(inW, inH) / 3.0));
 
             String modeLabel = isStraight ? "Recta" : "Diagonal";
             List<ProjectModel.CutPiece> strokeGenerated = new ArrayList<>();
@@ -207,27 +352,63 @@ public class GeometryEngine {
             for (int c = 1; c <= allowedCopies; c++) {
                 if (stroke.skippedIndices.contains(c)) continue;
 
+                boolean pieceAlt = altOf[c - 1];
+                double pieceW = widthOf[c - 1];
+                double pieceHalf = pieceW / 2.0;
+                double pieceEffHalf = pieceHalf + kerfCm * 0.5;
+
                 double targetProj = (allowedCopies == 1)
                         ? ((minSpanProj + maxSpanProj) * 0.5)
-                        : (minSpanProj + uniformGap + halfBar + (c - 1) * pitch);
+                        : (minSpanProj + uniformGap * c + prefixW[c - 1] + pieceHalf);
 
-                double[] anchor = cell.findBestAnchorAtProj(targetProj, ux, uy, nx, ny, localWalls, effHalfBar);
+                double[] anchor = cell.findBestAnchorAtProj(targetProj, ux, uy, nx, ny, localWalls, pieceEffHalf);
                 if (anchor == null) continue;
 
                 double anchorX = anchor[0];
                 double anchorY = anchor[1];
 
+                // Postes cortos: se centran donde se dibujo el trazo (si ese punto esta libre).
+                boolean shortPost = shortGroup && (stroke.postMode == 1 || (c % 2 == 0));
+                if (shortPost) {
+                    double shift = (ux * sMidX + uy * sMidY) - (ux * anchorX + uy * anchorY);
+                    double tx = anchorX + ux * shift;
+                    double ty = anchorY + uy * shift;
+                    double probeS = Math.max(0.15, Math.min(pieceEffHalf * 0.45, 0.45));
+                    if (Math.abs(tx) <= hw && Math.abs(ty) <= hh && !hitsWallSegments(tx, ty, localWalls, probeS)) {
+                        anchorX = tx;
+                        anchorY = ty;
+                    }
+                }
+
                 double maxRay = Math.hypot(inW, inH) * 2.0;
-                double[] leftRay = trimRayAgainstWalls(anchorX - nx * effHalfBar, anchorY - ny * effHalfBar, ux, uy, maxRay, localWalls);
+                double[] leftRay = trimRayAgainstWalls(anchorX - nx * pieceEffHalf, anchorY - ny * pieceEffHalf, ux, uy, maxRay, localWalls);
                 double[] centerRay = trimRayAgainstWalls(anchorX, anchorY, ux, uy, maxRay, localWalls);
-                double[] rightRay = trimRayAgainstWalls(anchorX + nx * effHalfBar, anchorY + ny * effHalfBar, ux, uy, maxRay, localWalls);
+                double[] rightRay = trimRayAgainstWalls(anchorX + nx * pieceEffHalf, anchorY + ny * pieceEffHalf, ux, uy, maxRay, localWalls);
 
                 double posT = Math.min(leftRay[0], Math.min(centerRay[0], rightRay[0]));
                 double negT = Math.min(leftRay[1], Math.min(centerRay[1], rightRay[1]));
                 double wallAnglePosDeg = centerRay[2];
                 double wallAngleNegDeg = centerRay[3];
 
-                if (posT + negT < Math.max(barW * 0.5, 1.0)) continue;
+                if (posT + negT < Math.max(pieceW * 0.5, 1.0)) continue;
+
+                if (shortPost) {
+                    // Largo pedido, repartido a los dos lados del centro; si un lado se topa, se compensa con el otro.
+                    double e = Math.min(posT, wantShort / 2.0);
+                    double sN = Math.min(negT, wantShort / 2.0);
+                    double rem = wantShort - (e + sN);
+                    if (rem > 0.0) {
+                        double add = Math.min(rem, posT - e);
+                        e += add;
+                        rem -= add;
+                        sN += Math.min(rem, negT - sN);
+                    }
+                    // El extremo que no llega a una pared es corte recto de 90 grados.
+                    if (e < posT - 1e-6) wallAnglePosDeg = 90.0;
+                    if (sN < negT - 1e-6) wallAngleNegDeg = 90.0;
+                    posT = e;
+                    negT = sN;
+                }
 
                 double[] clipped = clipSegmentToBox(
                         anchorX - ux * negT, anchorY - uy * negT,
@@ -240,19 +421,19 @@ public class GeometryEngine {
                 double centerLen = Math.hypot(ex - sx, ey - sy);
                 if (centerLen < 0.8) continue;
 
-                double tipExtraA = (wallAngleNegDeg < 89.0) ? (halfBar / Math.tan(Math.toRadians(wallAngleNegDeg))) : 0.0;
-                double tipExtraB = (wallAnglePosDeg < 89.0) ? (halfBar / Math.tan(Math.toRadians(wallAnglePosDeg))) : 0.0;
+                double tipExtraA = (wallAngleNegDeg < 89.0) ? (pieceHalf / Math.tan(Math.toRadians(wallAngleNegDeg))) : 0.0;
+                double tipExtraB = (wallAnglePosDeg < 89.0) ? (pieceHalf / Math.tan(Math.toRadians(wallAnglePosDeg))) : 0.0;
                 double realCutLen = centerLen + Math.max(0.0, tipExtraA) + Math.max(0.0, tipExtraB);
 
                 String pieceDesc = String.format(Locale.US,
                         "Ext. A: %.1f deg tubo (%.1f deg tronz.) | Ext. B: %.1f deg tubo (%.1f deg tronz.) [%s #%d]",
                         wallAngleNegDeg, Math.abs(90.0 - wallAngleNegDeg),
                         wallAnglePosDeg, Math.abs(90.0 - wallAnglePosDeg),
-                        modeLabel, idx + 1);
+                        shortPost ? (modeLabel + " corta") : modeLabel, idx + 1);
 
-                ProjectModel.CutPiece piece = addPiece(m, idx, c, realCutLen, pieceDesc, sx, sy, ex, ey);
+                ProjectModel.CutPiece piece = addPiece(m, idx, c, realCutLen, pieceDesc, sx, sy, ex, ey, pieceAlt);
                 strokeGenerated.add(piece);
-                localWalls.add(new double[]{sx, sy, ex, ey, barW * 0.5});
+                localWalls.add(new double[]{sx, sy, ex, ey, pieceHalf});
                 totalPiecesAdded++;
                 placedInStroke++;
             }
@@ -660,17 +841,13 @@ public class GeometryEngine {
     }
 
     private static ProjectModel.CutPiece addPiece(ProjectModel m, int strokeIdx, int memberIdx, double len, String desc,
-                                                double x1, double y1, double x2, double y2) {
-        ProjectModel.CutPiece piece = new ProjectModel.CutPiece(
-                "Interior", m.infillProfileName, 1, len, desc, x1, y1, x2, y2
-        );
+                                                double x1, double y1, double x2, double y2, boolean alt) {
+        ProjectModel.CutPiece piece = newInterior(m, alt, len, desc, x1, y1, x2, y2);
         piece.sourceStrokeIndex = strokeIdx;
         piece.generatedMemberIndex = memberIdx;
         m.innerSegments.add(piece);
 
-        ProjectModel.CutPiece listPiece = new ProjectModel.CutPiece(
-                "Interior", m.infillProfileName, 1, len, desc, x1, y1, x2, y2
-        );
+        ProjectModel.CutPiece listPiece = newInterior(m, alt, len, desc, x1, y1, x2, y2);
         listPiece.sourceStrokeIndex = strokeIdx;
         listPiece.generatedMemberIndex = memberIdx;
         m.cutList.add(listPiece);
@@ -831,10 +1008,10 @@ public class GeometryEngine {
             int nV;
             int nH;
             if (m.enableSecondDirection) {
-                nV = clampCount(m, false, count, inW, barW);
-                nH = clampCount(m, true, Math.max(0, m.secondCount), inH, barW);
+                nV = clampCount(m, false, count, inW, fitWidth(m, barW));
+                nH = clampCount(m, true, Math.max(0, m.secondCount), inH, fitWidth(m, barW));
             } else {
-                nV = clampCount(m, false, count, Math.min(inW, inH), barW);
+                nV = clampCount(m, false, count, Math.min(inW, inH), fitWidth(m, barW));
                 nH = nV;
             }
             if (nV == 1 && nH == 1) {
@@ -919,33 +1096,31 @@ public class GeometryEngine {
 
         if (m.infillType == ProjectModel.InfillType.VERTICAL) {
             // Sentido 1 = verticales ENTERAS. Sentido 2 = horizontales en TRAMOS entre las verticales.
-            count = clampCount(m, false, count, inW, barW);
+            count = clampCount(m, false, count, inW, fitWidth(m, barW));
             List<ProjectModel.CutPiece> full = new ArrayList<>();
             if (count > 0) {
-                double freeTotal = inW - (count * barW);
-                double gap = freeTotal / (count + 1);
+                boolean[] altV = templatePlan(m, count);
+                double[] wV = widthsOf(m, altV);
+                double[] gapBox = new double[1];
+                double[] centersV = uniformCenters(-inW / 2.0, inW, wV, gapBox);
+                double gap = gapBox[0];
                 m.clearSpacingCm = gap;
                 m.centerToCenterSpacingCm = gap + barW;
                 updateSpacingAdvisory(m, gap, inW, barW);
 
                 int s0 = m.innerSegments.size();
-                double startX = -inW / 2.0;
-                for (int i = 1; i <= count; i++) {
-                    double cx = startX + i * gap + (i - 0.5) * barW;
-                    m.innerSegments.add(new ProjectModel.CutPiece(
-                            "Interior", m.infillProfileName, 1, inH,
+                for (int i = 0; i < count; i++) {
+                    double cx = centersV[i];
+                    m.innerSegments.add(newInterior(m, altV[i], inH,
                             "Arr/Abj: 90° tubo (0° tronz.) [Vertical]",
                             cx, -inH / 2.0, cx, inH / 2.0
                     ));
                 }
-                m.cutList.add(new ProjectModel.CutPiece(
-                        "Interior", m.infillProfileName, count, inH,
-                        "Arr/Abj: 90° tubo (0° tronz.) [Verticales]", 0, 0, 0, 0
-                ));
+                addListRows(m, altV, inH, "Arr/Abj: 90° tubo (0° tronz.) [Verticales]");
                 full.addAll(m.innerSegments.subList(s0, m.innerSegments.size()));
             }
             if (s2On) {
-                int c2 = clampCount(m, true, m.secondCount, inH, barW);
+                int c2 = clampCount(m, true, m.secondCount, inH, fitWidth(m, barW));
                 if (c2 > 0) {
                     m.clearSpacingSecondCm = addRectBarsSplit(m, false, c2, inW, inH, barW, "Horizontal", full);
                     appendSecondAdvisory(m);
@@ -953,33 +1128,31 @@ public class GeometryEngine {
             }
         } else if (m.infillType == ProjectModel.InfillType.HORIZONTAL) {
             // Sentido 1 = horizontales ENTERAS. Sentido 2 = verticales en TRAMOS entre las horizontales.
-            count = clampCount(m, false, count, inH, barW);
+            count = clampCount(m, false, count, inH, fitWidth(m, barW));
             List<ProjectModel.CutPiece> full = new ArrayList<>();
             if (count > 0) {
-                double freeTotal = inH - (count * barW);
-                double gap = freeTotal / (count + 1);
+                boolean[] altH = templatePlan(m, count);
+                double[] wH = widthsOf(m, altH);
+                double[] gapBox = new double[1];
+                double[] centersH = uniformCenters(-inH / 2.0, inH, wH, gapBox);
+                double gap = gapBox[0];
                 m.clearSpacingCm = gap;
                 m.centerToCenterSpacingCm = gap + barW;
                 updateSpacingAdvisory(m, gap, inH, barW);
 
                 int s0 = m.innerSegments.size();
-                double startY = -inH / 2.0;
-                for (int i = 1; i <= count; i++) {
-                    double cy = startY + i * gap + (i - 0.5) * barW;
-                    m.innerSegments.add(new ProjectModel.CutPiece(
-                            "Interior", m.infillProfileName, 1, inW,
+                for (int i = 0; i < count; i++) {
+                    double cy = centersH[i];
+                    m.innerSegments.add(newInterior(m, altH[i], inW,
                             "Izq/Der: 90° tubo (0° tronz.) [Horizontal]",
                             -inW / 2.0, cy, inW / 2.0, cy
                     ));
                 }
-                m.cutList.add(new ProjectModel.CutPiece(
-                        "Interior", m.infillProfileName, count, inW,
-                        "Izq/Der: 90° tubo (0° tronz.) [Horizontales]", 0, 0, 0, 0
-                ));
+                addListRows(m, altH, inW, "Izq/Der: 90° tubo (0° tronz.) [Horizontales]");
                 full.addAll(m.innerSegments.subList(s0, m.innerSegments.size()));
             }
             if (s2On) {
-                int c2 = clampCount(m, true, m.secondCount, inW, barW);
+                int c2 = clampCount(m, true, m.secondCount, inW, fitWidth(m, barW));
                 if (c2 > 0) {
                     m.clearSpacingSecondCm = addRectBarsSplit(m, true, c2, inW, inH, barW, "Vertical", full);
                     appendSecondAdvisory(m);
@@ -987,12 +1160,12 @@ public class GeometryEngine {
             }
         } else if (m.infillType == ProjectModel.InfillType.DIAGONAL) {
             double diagSpan = (inW + inH) / Math.sqrt(2.0);
-            count = clampCountC(m, false, count, diagSpan, barW);
+            count = clampCountC(m, false, count, diagSpan, fitWidth(m, barW));
             int s0 = m.innerSegments.size();
             if (count > 0) addDiagonalDirection(m, inW, inH, barW, count, true, "Diag. /", null);
             List<ProjectModel.CutPiece> full = new ArrayList<>(m.innerSegments.subList(s0, m.innerSegments.size()));
             if (s2On) {
-                int c2 = clampCountC(m, true, m.secondCount, diagSpan, barW);
+                int c2 = clampCountC(m, true, m.secondCount, diagSpan, fitWidth(m, barW));
                 if (c2 > 0) addDiagonalDirection(m, inW, inH, barW, c2, false, "Diag. \\", full);
             }
         }
@@ -1057,6 +1230,12 @@ public class GeometryEngine {
     private static void addSplitPieces(ProjectModel m, double x1, double y1, double x2, double y2,
                                        List<ProjectModel.CutPiece> against, double halfBar,
                                        double frameCutDeg, String tag) {
+        addSplitPieces(m, x1, y1, x2, y2, against, halfBar, frameCutDeg, tag, false);
+    }
+
+    private static void addSplitPieces(ProjectModel m, double x1, double y1, double x2, double y2,
+                                       List<ProjectModel.CutPiece> against, double halfBar,
+                                       double frameCutDeg, String tag, boolean alt) {
         double dx = x2 - x1;
         double dy = y2 - y1;
         double len = Math.hypot(dx, dy);
@@ -1081,8 +1260,9 @@ public class GeometryEngine {
                 double hx = x1 + ux * tc;
                 double hy = y1 + uy * tc;
                 double sQ = (hx - q.x1) * qux + (hy - q.y1) * quy;
-                if (sQ < -halfBar - 0.5 || sQ > ql + halfBar + 0.5) continue;
-                double w = halfBar / Math.abs(denom);
+                double hq = (m.faceOf(q) > 0.0) ? m.faceOf(q) / 2.0 : halfBar;
+                if (sQ < -hq - 0.5 || sQ > ql + hq + 0.5) continue;
+                double w = hq / Math.abs(denom);
                 double ang = Math.toDegrees(Math.acos(Math.min(1.0, Math.abs(qux * ux + quy * uy))));
                 cuts.add(new double[]{tc - w, tc + w, ang});
             }
@@ -1095,18 +1275,18 @@ public class GeometryEngine {
         for (double[] c : cuts) {
             if (c[1] <= cursor) continue;
             if (c[0] > cursor + 0.5) {
-                emitSplit(m, x1, y1, ux, uy, cursor, c[0], startAng, c[2], tag, lid);
+                emitSplit(m, x1, y1, ux, uy, cursor, c[0], startAng, c[2], tag, lid, alt);
             }
             cursor = c[1];
             startAng = c[2];
         }
         if (len - cursor > 0.5) {
-            emitSplit(m, x1, y1, ux, uy, cursor, len, startAng, frameCutDeg, tag, lid);
+            emitSplit(m, x1, y1, ux, uy, cursor, len, startAng, frameCutDeg, tag, lid, alt);
         }
     }
 
     private static void emitSplit(ProjectModel m, double x1, double y1, double ux, double uy,
-                                  double a, double b, double angA, double angB, String tag, int lid) {
+                                  double a, double b, double angA, double angB, String tag, int lid, boolean alt) {
         double sx = x1 + ux * a;
         double sy = y1 + uy * a;
         double ex = x1 + ux * b;
@@ -1121,29 +1301,28 @@ public class GeometryEngine {
                     angTxt(angA), angTxt(Math.abs(90.0 - angA)),
                     angTxt(angB), angTxt(Math.abs(90.0 - angB)), tag);
         }
-        ProjectModel.CutPiece piece = new ProjectModel.CutPiece(
-                "Interior", m.infillProfileName, 1, len, desc, sx, sy, ex, ey);
+        ProjectModel.CutPiece piece = newInterior(m, alt, len, desc, sx, sy, ex, ey);
         piece.lineId = lid;
         m.innerSegments.add(piece);
-        m.cutList.add(new ProjectModel.CutPiece(
-                "Interior", m.infillProfileName, 1, len, desc, 0, 0, 0, 0));
+        addListRow(m, alt, 1, len, desc);
     }
 
     /** Igual que addRectBars (misma luz libre) pero cada barra va en tramos entre las piezas enteras 'against'. */
     private static double addRectBarsSplit(ProjectModel m, boolean vertical, int count, double inW, double inH,
                                            double barW, String tag, List<ProjectModel.CutPiece> against) {
         double span = vertical ? inW : inH;
-        double gap = (span - count * barW) / (count + 1);
-        double start = -span / 2.0;
-        for (int i = 1; i <= count; i++) {
-            double c = start + i * gap + (i - 0.5) * barW;
+        boolean[] altS = templatePlan(m, count);
+        double[] gapBox = new double[1];
+        double[] centersS = uniformCenters(-span / 2.0, span, widthsOf(m, altS), gapBox);
+        for (int i = 0; i < count; i++) {
+            double c = centersS[i];
             if (vertical) {
-                addSplitPieces(m, c, -inH / 2.0, c, inH / 2.0, against, barW / 2.0, 90.0, tag);
+                addSplitPieces(m, c, -inH / 2.0, c, inH / 2.0, against, barW / 2.0, 90.0, tag, altS[i]);
             } else {
-                addSplitPieces(m, -inW / 2.0, c, inW / 2.0, c, against, barW / 2.0, 90.0, tag);
+                addSplitPieces(m, -inW / 2.0, c, inW / 2.0, c, against, barW / 2.0, 90.0, tag, altS[i]);
             }
         }
-        return gap;
+        return gapBox[0];
     }
 
     /**
@@ -1154,20 +1333,19 @@ public class GeometryEngine {
                                       double barW, String desc) {
         double span = vertical ? inW : inH;
         double len = vertical ? inH : inW;
-        double gap = (span - count * barW) / (count + 1);
-        double start = -span / 2.0;
-        for (int i = 1; i <= count; i++) {
-            double c = start + i * gap + (i - 0.5) * barW;
+        boolean[] altB = templatePlan(m, count);
+        double[] gapBox = new double[1];
+        double[] centersB = uniformCenters(-span / 2.0, span, widthsOf(m, altB), gapBox);
+        for (int i = 0; i < count; i++) {
+            double c = centersB[i];
             if (vertical) {
-                m.innerSegments.add(new ProjectModel.CutPiece("Interior", m.infillProfileName, 1, len,
-                        desc, c, -inH / 2.0, c, inH / 2.0));
+                m.innerSegments.add(newInterior(m, altB[i], len, desc, c, -inH / 2.0, c, inH / 2.0));
             } else {
-                m.innerSegments.add(new ProjectModel.CutPiece("Interior", m.infillProfileName, 1, len,
-                        desc, -inW / 2.0, c, inW / 2.0, c));
+                m.innerSegments.add(newInterior(m, altB[i], len, desc, -inW / 2.0, c, inW / 2.0, c));
             }
         }
-        m.cutList.add(new ProjectModel.CutPiece("Interior", m.infillProfileName, count, len, desc, 0, 0, 0, 0));
-        return gap;
+        addListRows(m, altB, len, desc);
+        return gapBox[0];
     }
 
     private static void applyGridSpacing(ProjectModel m, int nV, int nH, double gapV, double gapH, double barW) {
@@ -1203,8 +1381,19 @@ public class GeometryEngine {
                                              List<ProjectModel.CutPiece> against) {
         double diagSpan = (inW + inH) / Math.sqrt(2.0);
         double step = diagSpan / (count + 1);
-        m.clearSpacingCm = Math.max(0.0, step - barW);
-        m.centerToCenterSpacingCm = step;
+        boolean[] altD = templatePlan(m, count);
+        boolean mixed = anyAlt(altD);
+        double[] centersD = null;
+        if (mixed) {
+            // Plantilla A / B: luz libre pareja entre piezas de distinto ancho.
+            double[] gapBox = new double[1];
+            centersD = uniformCenters(0.0, diagSpan, widthsOf(m, altD), gapBox);
+            m.clearSpacingCm = Math.max(0.0, gapBox[0]);
+            m.centerToCenterSpacingCm = m.clearSpacingCm + barW;
+        } else {
+            m.clearSpacingCm = Math.max(0.0, step - barW);
+            m.centerToCenterSpacingCm = step;
+        }
         updateSpacingAdvisory(m, m.clearSpacingCm, diagSpan, barW);
 
         double cMin = positiveSlope ? ((-inW / 2.0) + (-inH / 2.0)) : ((-inW / 2.0) - (inH / 2.0));
@@ -1212,7 +1401,8 @@ public class GeometryEngine {
         double cStep = (cMax - cMin) / (count + 1);
 
         for (int i = 1; i <= count; i++) {
-            double c = cMin + i * cStep;
+            double c = mixed ? (cMin + centersD[i - 1] * Math.sqrt(2.0)) : (cMin + i * cStep);
+            boolean altPiece = altD[i - 1];
             double[] seg = positiveSlope
                     ? clipLineXPlusYEqualsC(c, -inW / 2.0, inW / 2.0, -inH / 2.0, inH / 2.0)
                     : clipLineXMinusYEqualsC(c, -inW / 2.0, inW / 2.0, -inH / 2.0, inH / 2.0);
@@ -1220,15 +1410,11 @@ public class GeometryEngine {
                 double len = Math.hypot(seg[2] - seg[0], seg[3] - seg[1]);
                 if (len > 1.0 && against != null) {
                     // Sentido 2: la diagonal va en tramos entre las diagonales enteras del Sentido 1.
-                    addSplitPieces(m, seg[0], seg[1], seg[2], seg[3], against, barW / 2.0, 45.0, tag);
+                    addSplitPieces(m, seg[0], seg[1], seg[2], seg[3], against, barW / 2.0, 45.0, tag, altPiece);
                 } else if (len > 1.0) {
                     String desc = "Ext. A/B: 45° tubo (45° tronz.) [" + tag + "]";
-                    m.innerSegments.add(new ProjectModel.CutPiece(
-                            "Interior", m.infillProfileName, 1, len, desc, seg[0], seg[1], seg[2], seg[3]
-                    ));
-                    m.cutList.add(new ProjectModel.CutPiece(
-                            "Interior", m.infillProfileName, 1, len, desc, 0, 0, 0, 0
-                    ));
+                    m.innerSegments.add(newInterior(m, altPiece, len, desc, seg[0], seg[1], seg[2], seg[3]));
+                    addListRow(m, altPiece, 1, len, desc);
                 }
             }
         }
@@ -1328,10 +1514,10 @@ public class GeometryEngine {
             double extV = polyExtent(inVerts, 90.0);
             double extH = polyExtent(inVerts, 0.0);
             if (m.enableSecondDirection) {
-                nV = clampCountC(m, false, count, extV, barW);
-                nH = clampCountC(m, true, Math.max(0, m.secondCount), extH, barW);
+                nV = clampCountC(m, false, count, extV, fitWidth(m, barW));
+                nH = clampCountC(m, true, Math.max(0, m.secondCount), extH, fitWidth(m, barW));
             } else {
-                nV = clampCountC(m, false, count, Math.min(extV, extH), barW);
+                nV = clampCountC(m, false, count, Math.min(extV, extH), fitWidth(m, barW));
                 nH = nV;
             }
             if (nV != 1 || nH != 1) {
@@ -1440,11 +1626,11 @@ public class GeometryEngine {
         }
 
         // Sentido 1 = piezas ENTERAS; Sentido 2 = tramos entre las piezas del Sentido 1.
-        count = clampCountC(m, false, count, polyExtent(inVerts, rotDeg), barW);
+        count = clampCountC(m, false, count, polyExtent(inVerts, rotDeg), fitWidth(m, barW));
         List<ProjectModel.CutPiece> full = new ArrayList<>();
         if (count > 0) {
             double span = apothemIn * 2.0;
-            double freeTotal = span - (count * barW);
+            double freeTotal = span - sum(widthsOf(m, templatePlan(m, count)));
             double gap = freeTotal / (count + 1);
             m.clearSpacingCm = gap;
             m.centerToCenterSpacingCm = gap + barW;
@@ -1455,7 +1641,7 @@ public class GeometryEngine {
             full.addAll(m.innerSegments.subList(s0, m.innerSegments.size()));
         }
         if (s2On && s2Capable) {
-            int c2 = clampCountC(m, true, m.secondCount, polyExtent(inVerts, otherRot), barW);
+            int c2 = clampCountC(m, true, m.secondCount, polyExtent(inVerts, otherRot), fitWidth(m, barW));
             if (c2 > 0) {
                 double g2 = addPolygonBarsAtAngle(m, inVerts, otherRot, c2, barW, cutAngleFromPipe, sawAngle, full);
                 if (m.infillType != ProjectModel.InfillType.DIAGONAL) {
@@ -1486,8 +1672,19 @@ public class GeometryEngine {
         }
 
         double stepY = (maxY - minY) / (count + 1);
+        boolean[] altP = templatePlan(m, count);
+        boolean mixedP = anyAlt(altP);
+        double[] centersP = null;
+        double mixedGap = 0.0;
+        if (mixedP) {
+            // Plantilla A / B: luz libre pareja entre piezas de distinto ancho.
+            double[] gapBox = new double[1];
+            centersP = uniformCenters(0.0, maxY - minY, widthsOf(m, altP), gapBox);
+            mixedGap = gapBox[0];
+        }
         for (int i = 1; i <= count; i++) {
-            double yLine = minY + i * stepY;
+            double yLine = mixedP ? (minY + centersP[i - 1]) : (minY + i * stepY);
+            boolean altPiece = altP[i - 1];
             double[] xRange = intersectPolygonHorizontal(rotVerts, yLine);
             if (xRange != null) {
                 double len = xRange[1] - xRange[0];
@@ -1499,23 +1696,19 @@ public class GeometryEngine {
 
                     if (against != null) {
                         double frameCut = (Math.abs(Math.abs(rotDeg) - 45.0) < 0.1) ? 45.0 : cutAngleFromPipe;
-                        addSplitPieces(m, x1, y1, x2, y2, against, barW / 2.0, frameCut, "Tramo");
+                        addSplitPieces(m, x1, y1, x2, y2, against, barW / 2.0, frameCut, "Tramo", altPiece);
                         continue;
                     }
                     String angleTag = (Math.abs(Math.abs(rotDeg) - 45.0) < 0.1)
                             ? "Ext. A/B: 45° tubo (45° tronz.) [Diagonal]"
                             : String.format(Locale.US, "Ext. A/B: %.1f° tubo (%.1f° tronz.)", cutAngleFromPipe, sawAngle);
 
-                    m.innerSegments.add(new ProjectModel.CutPiece(
-                            "Interior", m.infillProfileName, 1, len, angleTag, x1, y1, x2, y2
-                    ));
-                    m.cutList.add(new ProjectModel.CutPiece(
-                            "Interior", m.infillProfileName, 1, len, angleTag, 0, 0, 0, 0
-                    ));
+                    m.innerSegments.add(newInterior(m, altPiece, len, angleTag, x1, y1, x2, y2));
+                    addListRow(m, altPiece, 1, len, angleTag);
                 }
             }
         }
-        return Math.max(0.0, stepY - barW);
+        return mixedP ? Math.max(0.0, mixedGap) : Math.max(0.0, stepY - barW);
     }
 
     private static double[][] rotatePoly(double[][] poly, double rad) {

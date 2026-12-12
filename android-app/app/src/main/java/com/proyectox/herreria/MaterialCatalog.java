@@ -301,6 +301,27 @@ public final class MaterialCatalog {
         return 0;
     }
 
+    /**
+     * Material "contrario" para el intercalado: a un perfil cuadrado / rectangular le corresponde un tubo
+     * redondo mecanico de diametro parecido al ancho de su cara, y a un tubo redondo un PTR cuadrado de
+     * lado parecido. Devuelve {indice de categoria, indice de medida}.
+     */
+    public static int[] complementOf(Size s) {
+        int cat = s.round ? categoryIndex("PTR Cuadrado") : categoryIndex("Tubo Redondo Mecánico");
+        double face = s.round ? s.sideAIn : s.sideBIn;
+        Category c = CATEGORIES.get(cat);
+        int best = 0;
+        double bestD = Double.MAX_VALUE;
+        for (int i = 0; i < c.sizes.size(); i++) {
+            double d = Math.abs(c.sizes.get(i).sideAIn - face);
+            if (d < bestD - 1e-9) {
+                bestD = d;
+                best = i;
+            }
+        }
+        return new int[]{cat, best};
+    }
+
     /** Busca en la nueva lista el mismo calibre que estaba elegido (ej. "Cal. 16"); si no existe, el primero. */
     public static int matchGauge(Size s, String previousLabel) {
         if (previousLabel == null) return 0;

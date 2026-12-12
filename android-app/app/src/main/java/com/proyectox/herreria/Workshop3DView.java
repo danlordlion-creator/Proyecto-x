@@ -203,7 +203,10 @@ public class Workshop3DView extends View {
             if (event.getAction() == MotionEvent.ACTION_DOWN) {
                 getParent().requestDisallowInterceptTouchEvent(true);
                 currentStroke = new ProjectModel.CustomStroke();
-                currentStroke.copies = 1;
+                currentStroke.postMode = model.brushPostMode;
+                currentStroke.altMaterial = model.brushAltOn;
+                // Pincel intercalado: arranca con el poste elegido y uno del otro material a cada lado.
+                currentStroke.copies = model.brushAltOn ? 3 : 1;
                 currentStroke.angleOffsetDeg = 0.0;
                 currentStroke.pointsCm.add(pt);
                 model.customStrokes.add(currentStroke);
@@ -219,6 +222,11 @@ public class Workshop3DView extends View {
                 if (currentStroke != null && currentStroke.pointsCm.size() < 2) {
                     model.customStrokes.remove(currentStroke);
                     model.activeStrokeIndex = model.customStrokes.size() - 1;
+                } else if (currentStroke != null && currentStroke.postMode != 0) {
+                    // Poste corto: el largo del trazo dibujado define su tamano inicial.
+                    double[] a0 = currentStroke.pointsCm.get(0);
+                    double[] a1 = currentStroke.pointsCm.get(currentStroke.pointsCm.size() - 1);
+                    currentStroke.shortLenCm = Math.max(5.0, Math.round(Math.hypot(a1[0] - a0[0], a1[1] - a0[1])));
                 }
                 currentStroke = null;
                 if (onStrokeFinished != null) {
@@ -322,29 +330,35 @@ public class Workshop3DView extends View {
             boolean isAngled = (Math.abs(ux) > 0.08 && Math.abs(uy) > 0.08);
 
             boolean hasContour = seg.contour2D != null && seg.contour2D.length >= 3;
-            if (model.infillRound) {
+            // Cada poste usa su propio material (normal o alterno): forma, grosor y color.
+            boolean pRound = model.roundOf(seg);
+            double pFace = seg.alt ? Math.max(model.altFaceCm, 2.4) : barFace;
+            double pDepth = seg.alt ? Math.max(model.altDepthCm, 5.0) : barDepth;
+            int cMain = Color.parseColor(seg.alt ? "#34D399" : (isAngled ? "#F59E0B" : "#FBBF24"));
+            int cSide = Color.parseColor(seg.alt ? "#047857" : "#B45309");
+            int cEdge = Color.parseColor(seg.alt ? "#022C22" : "#451A03");
+            if (pRound) {
                 addRoundBar(isAngled ? angledQuads : primaryPostQuads, seg,
-                        Math.max(model.infillFaceCm, 0.6) / 2.0, rx, ry, scale, cx, cy,
-                        Color.parseColor(isAngled ? "#F59E0B" : "#FBBF24"));
+                        Math.max(model.faceOf(seg), 0.6) / 2.0, rx, ry, scale, cx, cy, cMain);
                 continue;
             }
             if (isAngled) {
                 if (hasContour) {
-                    addPrismFromPoly(angledQuads, seg.contour2D, (barDepth * 0.9) / 2.0, rx, ry, scale, cx, cy,
-                            Color.parseColor("#F59E0B"), Color.parseColor("#B45309"), Color.parseColor("#451A03"));
+                    addPrismFromPoly(angledQuads, seg.contour2D, (pDepth * 0.9) / 2.0, rx, ry, scale, cx, cy,
+                            cMain, cSide, cEdge);
                 } else {
                     addExtendedBarQuads(angledQuads, seg.x1, seg.y1, seg.x2, seg.y2,
-                            barFace, barDepth * 0.9, 0.0, rx, ry, scale, cx, cy,
-                            Color.parseColor("#F59E0B"), Color.parseColor("#B45309"), Color.parseColor("#451A03"));
+                            pFace, pDepth * 0.9, 0.0, rx, ry, scale, cx, cy,
+                            cMain, cSide, cEdge);
                 }
             } else {
                 if (hasContour) {
-                    addPrismFromPoly(primaryPostQuads, seg.contour2D, barDepth / 2.0, rx, ry, scale, cx, cy,
-                            Color.parseColor("#FBBF24"), Color.parseColor("#B45309"), Color.parseColor("#451A03"));
+                    addPrismFromPoly(primaryPostQuads, seg.contour2D, pDepth / 2.0, rx, ry, scale, cx, cy,
+                            cMain, cSide, cEdge);
                 } else {
                     addExtendedBarQuads(primaryPostQuads, seg.x1, seg.y1, seg.x2, seg.y2,
-                            barFace, barDepth, 0.0, rx, ry, scale, cx, cy,
-                            Color.parseColor("#FBBF24"), Color.parseColor("#B45309"), Color.parseColor("#451A03"));
+                            pFace, pDepth, 0.0, rx, ry, scale, cx, cy,
+                            cMain, cSide, cEdge);
                 }
             }
         }

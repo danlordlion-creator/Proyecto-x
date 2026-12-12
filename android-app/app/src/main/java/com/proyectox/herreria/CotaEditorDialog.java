@@ -108,9 +108,11 @@ final class CotaEditorDialog {
             if (view.mode == MODE_DELETE) {
                 what = "Toca el número rojo de la cota que quieras quitar.";
             } else if (view.mode == MODE_ADD_CLEAR) {
-                what = "Toca el espacio entre dos postes para agregar su cota de LUZ (entre caras).";
+                what = "Toca el espacio entre dos postes para agregar su cota de LUZ (entre caras). "
+                        + "Toca el marco (arriba/abajo = ancho, lados = alto) para la cota EXTERIOR.";
             } else {
-                what = "Toca el espacio entre dos postes para agregar su cota de CENTRO A CENTRO.";
+                what = "Toca el espacio entre dos postes para agregar su cota de CENTRO A CENTRO. "
+                        + "Toca el marco (arriba/abajo = ancho, lados = alto) para la cota EXTERIOR.";
             }
             hint.setText(String.format(Locale.US, "Cotas: %d  ·  %s", view.gaps.size(), what));
             view.invalidate();
@@ -248,6 +250,68 @@ final class CotaEditorDialog {
             invalidate();
         }
 
+        /** Punto medio de una cota en pt del PDF (la exterior se mide en su linea, afuera del marco). */
+        private float[] midPt(GapDimensions.Gap g) {
+            if (g.exterior) {
+                float[] dl = PdfDesignPainter.exteriorLine(g, tf);
+                return new float[]{(dl[0] + dl[2]) / 2f, (dl[1] + dl[3]) / 2f};
+            }
+            return new float[]{tf[1] + (float) g.midX() * tf[0], tf[2] - (float) g.midY() * tf[0]};
+        }
+
+        /** Distancia de un punto a un poligono (0 si cae dentro), en cm. */
+        private double distToPoly(double[][] poly, double x, double y) {
+            boolean inside = false;
+            double best = Double.MAX_VALUE;
+            for (int i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+                double xi = poly[i][0], yi = poly[i][1], xj = poly[j][0], yj = poly[j][1];
+                if (((yi > y) != (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi)) inside = !inside;
+                double dx = xj - xi, dy = yj - yi;
+                double l2 = dx * dx + dy * dy;
+                double t = l2 < 1e-9 ? 0.0 : Math.max(0.0, Math.min(1.0, ((x - xi) * dx + (y - yi) * dy) / l2));
+                best = Math.min(best, Math.hypot(x - (xi + t * dx), y - (yi + t * dy)));
+            }
+            return inside ? 0.0 : best;
+        }
+
+        /**
+         * Lado del marco que se toco: 0 = arriba, 1 = abajo, 2 = izquierda, 3 = derecha; -1 si no se toco el marco.
+         * Arriba / abajo dan la cota de ancho exterior; los lados, la de alto (largo).
+         */
+        private int frameSideAt(double cmX, double cmY, double tolCm) {
+            boolean hit = false;
+            if (model.outerSegments != null) {
+                for (ProjectModel.CutPiece seg : model.outerSegments) {
+                    if (seg.contour2D == null || seg.contour2D.length < 3) continue;
+                    if (distToPoly(seg.contour2D, cmX, cmY) <= tolCm) {
+                        hit = true;
+                        break;
+                    }
+                }
+            }
+            if (!hit) return -1;
+            double[] bb = PdfDesignPainter.outerBounds(model);
+            double mx = (bb[0] + bb[2]) / 2.0;
+            double my = (bb[1] + bb[3]) / 2.0;
+            double hw = Math.max(1e-6, (bb[2] - bb[0]) / 2.0);
+            double hh = Math.max(1e-6, (bb[3] - bb[1]) / 2.0);
+            double nxv = (cmX - mx) / hw;
+            double nyv = (cmY - my) / hh;
+            if (Math.abs(nyv) > Math.abs(nxv)) return nyv > 0 ? 0 : 1;
+            return nxv < 0 ? 2 : 3;
+        }
+
+        private void addExterior(int side) {
+            double[] bb = PdfDesignPainter.outerBounds(model);
+            GapDimensions.Gap fresh = GapDimensions.Gap.exteriorGap(bb[0], bb[1], bb[2], bb[3], side);
+            pushHistory();
+            for (int i = gaps.size() - 1; i >= 0; i--) {
+                if (gaps.get(i).sameSpace(fresh)) gaps.remove(i);
+            }
+            gaps.add(fresh);
+            changed();
+        }
+
         @Override
         protected void onDraw(Canvas c) {
             super.onDraw(c);
@@ -280,8 +344,9 @@ final class CotaEditorDialog {
             badgeText.setTextSize(6.6f);
             for (int i = 0; i < gaps.size(); i++) {
                 GapDimensions.Gap g = gaps.get(i);
-                float bx = tf[1] + (float) g.midX() * tf[0];
-                float by = tf[2] - (float) g.midY() * tf[0];
+                float[] mid = midPt(g);
+                float bx = mid[0];
+                float by = mid[1];
                 c.drawCircle(bx, by, r, badge);
                 c.drawText(String.valueOf(i + 1), bx, by + 2.3f, badgeText);
             }
@@ -321,7 +386,8 @@ final class CotaEditorDialog {
                 double bestD = Double.MAX_VALUE;
                 for (int i = 0; i < gaps.size(); i++) {
                     GapDimensions.Gap g = gaps.get(i);
-                    double d = Math.hypot(cmX - g.midX(), cmY - g.midY()) * sc * viewK; // en px de pantalla
+                    float[] mp = midPt(g);
+                    double d = Math.hypot(px - mp[0], py - mp[1]) * viewK; // en px de pantalla
                     if (d < bestD) {
                         bestD = d;
                         best = i;
@@ -338,11 +404,6 @@ final class CotaEditorDialog {
                 return;
             }
 
-            if (candidates.isEmpty()) {
-                Toast.makeText(getContext(), "Este diseño no tiene espacios entre postes para acotar",
-                        Toast.LENGTH_SHORT).show();
-                return;
-            }
             GapDimensions.Gap bestC = null;
             double bestDist = Double.MAX_VALUE;
             double bestArea = Double.MAX_VALUE;
@@ -354,6 +415,19 @@ final class CotaEditorDialog {
                     bestArea = area;
                     bestC = cand;
                 }
+            }
+            // Tocar el marco (y no el interior de un espacio) agrega la cota de medida exterior.
+            if (bestC == null || bestDist > 1e-9) {
+                int side = frameSideAt(cmX, cmY, 10f * density / (sc * viewK));
+                if (side >= 0) {
+                    addExterior(side);
+                    return;
+                }
+            }
+            if (candidates.isEmpty()) {
+                Toast.makeText(getContext(), "Este diseño no tiene espacios entre postes para acotar",
+                        Toast.LENGTH_SHORT).show();
+                return;
             }
             if (bestC == null || bestDist * sc * viewK > 30f * density) {
                 Toast.makeText(getContext(), "Toca dentro de un espacio entre dos postes",

@@ -56,6 +56,12 @@ public class ProjectModel {
         public int copies = 1;
         public double angleOffsetDeg = 0.0;
         public final List<Integer> skippedIndices = new ArrayList<>();
+        /** 0 = poste largo (de siempre), 1 = poste corto, 2 = cortos intercalados con largos. */
+        public int postMode = 0;
+        /** Largo (cm) de los postes cortos de este grupo. 0 = todavia sin definir (se toma del trazo). */
+        public double shortLenCm = 0.0;
+        /** Pincel intercalado: el grupo alterna el material elegido con el material alterno. */
+        public boolean altMaterial = false;
     }
 
     public static class EndCapGeometry {
@@ -96,6 +102,8 @@ public class ProjectModel {
         public String label = "";
         /** Firma geometrica (largo + tipo de corte en cada extremo) usada para agrupar. */
         public String sigKey = "";
+        /** true = la pieza (grupo Interior) es del material alterno (intercalado redondo / cuadrado). */
+        public boolean alt = false;
 
         public CutPiece(String group, String profileName, int quantity, double lengthCm, String cutAngles,
                         double x1, double y1, double x2, double y2) {
@@ -165,6 +173,25 @@ public class ProjectModel {
     public double infillStockLenM = 6.0;
     public double infillStockPrice = 240.0;
 
+    /** Intercalado de barrotes: 0 = no, 1 = Plantilla A (centro redondo), 2 = Plantilla B (centro cuadrado). */
+    public int altTemplate = 0;
+    /** Material alterno (segundo material del pincel intercalado y de las plantillas A / B). */
+    public String altProfileName = "Tubo Red. Mec. 1\"";
+    public String altGauge = "Cal. 18 (1.21 mm)";
+    public String altMaterialDesc = "Tubo Redondo Mecánico 1\"";
+    public double altSideAIn = 1.0;
+    public double altSideBIn = 1.0;
+    public boolean altEdgeOn = true;
+    public boolean altRound = true;
+    public double altStockPrice = 240.0;
+    public double altFaceCm = 2.54;
+    public double altDepthCm = 2.54;
+
+    /** Modo de dibujo del pincel para los trazos NUEVOS: 0 = largo, 1 = corto, 2 = cortos intercalados con largos. */
+    public int brushPostMode = 0;
+    /** Pincel intercalado activo para los trazos NUEVOS. */
+    public boolean brushAltOn = false;
+
     public final List<CustomStroke> customStrokes = new ArrayList<>();
     public int activeStrokeIndex = -1;
     public double brushTiltAdjustDeg = 0.0;
@@ -197,9 +224,24 @@ public class ProjectModel {
     public List<CutPiece> cutList = new ArrayList<>();
     public StockResult frameStockResult;
     public StockResult infillStockResult;
+    /** Tramos del material alterno (null si no hay piezas del material alterno). */
+    public StockResult altStockResult;
     public double totalPurchaseCost;
     public double totalExtrasCost;
     public double totalProjectQuote;
+
+    /** Ancho de cara (cm) de una pieza interior: del material normal o del alterno. */
+    public double faceOf(CutPiece p) {
+        return (p != null && p.alt) ? altFaceCm : infillFaceCm;
+    }
+
+    public double depthOf(CutPiece p) {
+        return (p != null && p.alt) ? altDepthCm : infillDepthCm;
+    }
+
+    public boolean roundOf(CutPiece p) {
+        return (p != null && p.alt) ? altRound : infillRound;
+    }
 
     /**
      * Cotas de luz editadas por el usuario para el PDF de taller.

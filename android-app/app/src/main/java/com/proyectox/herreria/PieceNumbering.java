@@ -27,14 +27,16 @@ public final class PieceNumbering {
     private static final class Cls {
         final String group;
         final String sig;
+        final boolean alt;
         double minLen;
         double maxLen;
         final List<ProjectModel.CutPiece> members = new ArrayList<>();
         int number;
 
-        Cls(String group, String sig, double len) {
+        Cls(String group, String sig, double len, boolean alt) {
             this.group = group;
             this.sig = sig;
+            this.alt = alt;
             this.minLen = len;
             this.maxLen = len;
         }
@@ -67,13 +69,14 @@ public final class PieceNumbering {
             for (ProjectModel.CutPiece p : items) {
                 Cls found = null;
                 for (Cls c : groupClasses) {
-                    if (c.sig.equals(p.sigKey) && Math.abs(p.lengthCm - c.minLen) <= LEN_TOL_CM) {
+                    // Piezas de otro material (intercalado redondo / cuadrado) nunca comparten numero.
+                    if (c.alt == p.alt && c.sig.equals(p.sigKey) && Math.abs(p.lengthCm - c.minLen) <= LEN_TOL_CM) {
                         found = c;
                         break;
                     }
                 }
                 if (found == null) {
-                    found = new Cls(group, p.sigKey, p.lengthCm);
+                    found = new Cls(group, p.sigKey, p.lengthCm, p.alt);
                     groupClasses.add(found);
                 }
                 found.members.add(p);
@@ -87,7 +90,10 @@ public final class PieceNumbering {
                     int ca = MiterGeometry.complexity(a.sig);
                     int cb = MiterGeometry.complexity(b.sig);
                     if (ca != cb) return ca < cb ? -1 : 1;
-                    return a.sig.compareTo(b.sig);
+                    int cs = a.sig.compareTo(b.sig);
+                    if (cs != 0) return cs;
+                    if (a.alt != b.alt) return a.alt ? 1 : -1;
+                    return 0;
                 }
             });
             int n = 1;
@@ -141,6 +147,7 @@ public final class PieceNumbering {
             row.number = c.number;
             row.label = first.label;
             row.sigKey = c.sig;
+            row.alt = c.alt;
             grouped.add(row);
         }
         m.cutList.clear();

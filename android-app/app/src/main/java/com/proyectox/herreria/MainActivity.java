@@ -44,6 +44,13 @@ public class MainActivity extends AppCompatActivity {
     private TextView tvResultsReport;
     private Button btnToggleBrush;
     private Button btnDeletePost;
+    private Button btnPostMode, btnBrushAlt, btnShortMinus, btnShortPlus;
+    private TextView tvShortLen;
+    private LinearLayout llAltBlock;
+    private Spinner spAltTemplate, spAltMaterial, spAltProfile, spAltGauge;
+    private EditText etAltPrice;
+    /** true cuando la persona ya eligio a mano el material alterno (si no, se propone el tipo contrario). */
+    private boolean altCustom = false;
 
     private Spinner spLanguage, spUnitSystem, spCurrency;
     private Spinner spShape, spFrameMaterial, spFrameProfile, spFrameGauge;
@@ -72,6 +79,20 @@ public class MainActivity extends AppCompatActivity {
         int typeIdx;
         int sizeIdx;
         int gaugeIdx;
+        /** Se avisa cuando la persona cambia una lista (no cuando se cambia por codigo). */
+        Runnable onUserPick;
+
+        /** Cambia la seleccion por codigo, sin disparar el recalculo de las listas. */
+        void set(int type, int size, int gaugeFrom) {
+            String prev = gauge().label;
+            typeIdx = type;
+            sizeIdx = size;
+            spType.setSelection(typeIdx);
+            bindSizes();
+            gaugeIdx = MaterialCatalog.matchGauge(size(), prev);
+            bindGauges();
+            updateFree();
+        }
 
         MaterialPicker(Spinner type, Spinner size, Spinner gauge, EditText free,
                        int typeIndex, int sizeIndex, int gaugeIndex) {
@@ -101,6 +122,7 @@ public class MainActivity extends AppCompatActivity {
                     gaugeIdx = MaterialCatalog.matchGauge(size(), prev);
                     bindGauges();
                     updateFree();
+                    if (onUserPick != null) onUserPick.run();
                     recalculateAll();
                 }
             });
@@ -112,6 +134,7 @@ public class MainActivity extends AppCompatActivity {
                     sizeIdx = pos;
                     gaugeIdx = MaterialCatalog.matchGauge(size(), prev);
                     bindGauges();
+                    if (onUserPick != null) onUserPick.run();
                     recalculateAll();
                 }
             });
@@ -120,6 +143,7 @@ public class MainActivity extends AppCompatActivity {
                 void picked(int pos) {
                     if (pos == gaugeIdx) return;
                     gaugeIdx = pos;
+                    if (onUserPick != null) onUserPick.run();
                     recalculateAll();
                 }
             });
@@ -180,6 +204,7 @@ public class MainActivity extends AppCompatActivity {
 
     private MaterialPicker framePicker;
     private MaterialPicker infillPicker;
+    private MaterialPicker altPicker;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -208,6 +233,17 @@ public class MainActivity extends AppCompatActivity {
         tvResultsReport = findViewById(R.id.tvResultsReport);
         btnToggleBrush = findViewById(R.id.btnToggleBrush);
         btnDeletePost = findViewById(R.id.btnDeletePost);
+        btnPostMode = findViewById(R.id.btnPostMode);
+        btnBrushAlt = findViewById(R.id.btnBrushAlt);
+        btnShortMinus = findViewById(R.id.btnShortMinus);
+        btnShortPlus = findViewById(R.id.btnShortPlus);
+        tvShortLen = findViewById(R.id.tvShortLen);
+        llAltBlock = findViewById(R.id.llAltBlock);
+        spAltTemplate = findViewById(R.id.spAltTemplate);
+        spAltMaterial = findViewById(R.id.spAltMaterial);
+        spAltProfile = findViewById(R.id.spAltProfile);
+        spAltGauge = findViewById(R.id.spAltGauge);
+        etAltPrice = findViewById(R.id.etAltPrice);
 
         spLanguage = findViewById(R.id.spLanguage);
         spUnitSystem = findViewById(R.id.spUnitSystem);
@@ -270,6 +306,26 @@ public class MainActivity extends AppCompatActivity {
         }
         btnToggleBrush.setText(workshop3DView.isBrushMode() ? "Pincel: ON" : "Pincel: OFF");
         btnDeletePost.setText(workshop3DView.isDeletePostMode() ? "Borrando: ON" : "Borrar Poste");
+
+        btnPostMode.setText(model.brushPostMode == 0 ? "Poste: Largo"
+                : (model.brushPostMode == 1 ? "Poste: Corto" : "Poste: Corto interc."));
+        btnBrushAlt.setText(model.brushAltOn ? "Interc. material: ON" : "Interc. material: OFF");
+        boolean shortActive = s != null && s.postMode != 0;
+        tvShortLen.setText(shortActive
+                ? LocalizationHelper.formatShortLength(shortLenOf(s), model.unitSystem) : "—");
+        btnShortMinus.setAlpha(shortActive ? 1f : 0.4f);
+        btnShortPlus.setAlpha(shortActive ? 1f : 0.4f);
+    }
+
+    /** Largo actual (cm) de los postes cortos de un grupo (igual que el que usa el motor si aun no se define). */
+    private double shortLenOf(ProjectModel.CustomStroke s) {
+        if (s.shortLenCm > 0.0) return s.shortLenCm;
+        return Math.max(5.0, Math.min(model.innerWidthCm, model.innerHeightCm) / 3.0);
+    }
+
+    /** Paso del control de tamano de postes cortos: 5 cm (o 2 pulgadas en imperial). */
+    private double shortStepCm() {
+        return model.unitSystem == ProjectModel.UnitSystem.IMPERIAL ? 5.08 : 5.0;
     }
 
     private void setupLocaleAndUnitsSpinners() {
@@ -369,6 +425,7 @@ public class MainActivity extends AppCompatActivity {
         etLaborCost.addTextChangedListener(liveWatcher);
         etConsumables.addTextChangedListener(liveWatcher);
         etPaintCost.addTextChangedListener(liveWatcher);
+        etAltPrice.addTextChangedListener(liveWatcher);
         etHubDiameter.addTextChangedListener(liveWatcher);
         etFrameGauge.addTextChangedListener(liveWatcher);
     }
@@ -409,6 +466,48 @@ public class MainActivity extends AppCompatActivity {
                 MaterialCatalog.CATEGORIES.get(iCat).sizes.get(iSize), "Cal. 18 ");
         infillPicker = new MaterialPicker(spInfillMaterial, spInfillProfile, spInfillGauge, null,
                 iCat, iSize, iGauge);
+
+        // Material alterno (segundo material del pincel intercalado y de las plantillas A / B).
+        // Por defecto se propone el tipo contrario al material de relleno (cuadrado <-> redondo).
+        int[] altDef = MaterialCatalog.complementOf(infillPicker.size());
+        int altSize = altDef[1];
+        int altGauge = MaterialCatalog.matchGauge(MaterialCatalog.CATEGORIES.get(altDef[0]).sizes.get(altSize),
+                infillPicker.gauge().label);
+        altPicker = new MaterialPicker(spAltMaterial, spAltProfile, spAltGauge, null, altDef[0], altSize, altGauge);
+        altPicker.onUserPick = () -> altCustom = true;
+
+        spAltTemplate.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, new String[]{
+                "Sin intercalar",
+                "Plantilla A: redondo al centro, cuadrado a cada lado",
+                "Plantilla B: cuadrado al centro, redondo a cada lado"}));
+        spAltTemplate.setOnItemSelectedListener(new SimpleSelect() {
+            @Override
+            void picked(int pos) {
+                if (syncingInputs) return;
+                int prev = model.altTemplate;
+                if (pos == prev) return;
+                if (pos != 0 && prev == 0) {
+                    // Arranca con el material del centro y uno distinto a cada lado (3 piezas); luego sube de 2 en 2.
+                    model.infillCount = 3;
+                    tvBarCount.setText("3");
+                    if (model.enableSecondDirection) {
+                        model.secondCount = 3;
+                        tvSecondCount.setText("3");
+                    }
+                    boolean ok = model.infillType == ProjectModel.InfillType.VERTICAL
+                            || model.infillType == ProjectModel.InfillType.HORIZONTAL
+                            || model.infillType == ProjectModel.InfillType.DIAGONAL
+                            || model.infillType == ProjectModel.InfillType.CROSS_HV;
+                    if (!ok) {
+                        Toast.makeText(MainActivity.this,
+                                "El intercalado aplica a barrotes Verticales, Horizontales, Diagonales y Cruz",
+                                Toast.LENGTH_LONG).show();
+                    }
+                }
+                model.altTemplate = pos;
+                recalculateAll();
+            }
+        });
 
         AdapterView.OnItemSelectedListener recalcListener = new AdapterView.OnItemSelectedListener() {
             @Override
@@ -489,8 +588,10 @@ public class MainActivity extends AppCompatActivity {
 
         findViewById(R.id.btnStrokeMinus).setOnClickListener(v -> {
             ProjectModel.CustomStroke s = activeStroke();
+            // Pincel intercalado: la cantidad sube y baja de 2 en 2 (centro + uno distinto a cada lado).
+            int step = (s != null && s.altMaterial) ? 2 : 1;
             if (s != null && s.copies > 1) {
-                s.copies--;
+                s.copies = Math.max(1, s.copies - step);
                 s.skippedIndices.clear();
                 recalculateAll();
             }
@@ -499,9 +600,10 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.btnStrokePlus).setOnClickListener(v -> {
             ProjectModel.CustomStroke s = activeStroke();
             if (s != null) {
+                int step = s.altMaterial ? 2 : 1;
                 int cap = Math.max(1, Math.min(40, model.maxAllowedCopiesForActiveStroke));
-                if (s.copies < cap) {
-                    s.copies++;
+                if (s.copies + step <= cap) {
+                    s.copies += step;
                     s.skippedIndices.clear();
                     recalculateAll();
                 } else {
@@ -533,16 +635,20 @@ public class MainActivity extends AppCompatActivity {
         });
 
         findViewById(R.id.btnMinusBar).setOnClickListener(v -> {
-            if (model.infillCount > 0) {
-                model.infillCount--;
+            // Con plantilla A / B (intercalado) las cantidades suben y bajan de 2 en 2 (minimo 1).
+            int step = model.altTemplate != 0 ? 2 : 1;
+            int min = model.altTemplate != 0 ? 1 : 0;
+            if (model.infillCount > min) {
+                model.infillCount = Math.max(min, model.infillCount - step);
                 tvBarCount.setText(String.valueOf(model.infillCount));
                 recalculateAll();
             }
         });
 
         findViewById(R.id.btnPlusBar).setOnClickListener(v -> {
+            int step = model.altTemplate != 0 ? 2 : 1;
             if (model.infillCount < 40) {
-                model.infillCount++;
+                model.infillCount += step;
                 tvBarCount.setText(String.valueOf(model.infillCount));
                 recalculateAll();
 
@@ -553,7 +659,7 @@ public class MainActivity extends AppCompatActivity {
                         || model.infillType == ProjectModel.InfillType.DIAGONAL
                         || model.infillType == ProjectModel.InfillType.CROSS_HV;
                 if (spacedType && model.infillCount > 1 && model.clearSpacingCm < 1.0) {
-                    model.infillCount--;
+                    model.infillCount = Math.max(1, model.infillCount - step);
                     tvBarCount.setText(String.valueOf(model.infillCount));
                     recalculateAll();
                     Toast.makeText(this, "Ya no caben más barrotes: la luz libre mínima es 1 cm",
@@ -563,8 +669,10 @@ public class MainActivity extends AppCompatActivity {
         });
 
         findViewById(R.id.btnMinusSecond).setOnClickListener(v -> {
-            if (model.secondCount > 0) {
-                model.secondCount--;
+            int step = model.altTemplate != 0 ? 2 : 1;
+            int min = model.altTemplate != 0 ? 1 : 0;
+            if (model.secondCount > min) {
+                model.secondCount = Math.max(min, model.secondCount - step);
                 tvSecondCount.setText(String.valueOf(model.secondCount));
                 cbSecondDirection.setChecked(true);
                 recalculateAll();
@@ -572,8 +680,9 @@ public class MainActivity extends AppCompatActivity {
         });
 
         findViewById(R.id.btnPlusSecond).setOnClickListener(v -> {
+            int step = model.altTemplate != 0 ? 2 : 1;
             if (model.secondCount < 40) {
-                model.secondCount++;
+                model.secondCount += step;
                 tvSecondCount.setText(String.valueOf(model.secondCount));
                 cbSecondDirection.setChecked(true);
                 recalculateAll();
@@ -584,7 +693,7 @@ public class MainActivity extends AppCompatActivity {
                         || model.infillType == ProjectModel.InfillType.CROSS_HV;
                 if (gridType && model.secondCount > 1 && model.clearSpacingSecondCm > 0.0
                         && model.clearSpacingSecondCm < 1.0) {
-                    model.secondCount--;
+                    model.secondCount = Math.max(1, model.secondCount - step);
                     tvSecondCount.setText(String.valueOf(model.secondCount));
                     recalculateAll();
                     Toast.makeText(this, "Ya no caben más barrotes en Sentido 2: la luz libre mínima es 1 cm",
@@ -592,6 +701,33 @@ public class MainActivity extends AppCompatActivity {
                 }
             }
         });
+
+        btnPostMode.setOnClickListener(v -> {
+            model.brushPostMode = (model.brushPostMode + 1) % 3;
+            if (!workshop3DView.isBrushMode()) enableBrush(true);
+            else recalculateAll();
+            String msg = model.brushPostMode == 0
+                    ? "Postes largos (de pared a pared). Dibuja un trazo para definir orientación y distribución."
+                    : (model.brushPostMode == 1
+                    ? "Postes cortos: dibuja uno para definir orientación y distribución; el tamaño se ajusta con - / +."
+                    : "Cortos intercalados con largos: dibuja uno; el tamaño de los cortos se ajusta con - / +.");
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+        });
+
+        btnBrushAlt.setOnClickListener(v -> {
+            model.brushAltOn = !model.brushAltOn;
+            if (!workshop3DView.isBrushMode()) enableBrush(true);
+            else recalculateAll();
+            if (model.brushAltOn) {
+                Toast.makeText(this,
+                        "Pincel intercalado: a cada lado del poste se dibuja el material alterno. "
+                                + "Su medida y calibre se eligen en el bloque 3 (Material alterno); por defecto es el tipo contrario.",
+                        Toast.LENGTH_LONG).show();
+            }
+        });
+
+        btnShortMinus.setOnClickListener(v -> changeShortLen(-1));
+        btnShortPlus.setOnClickListener(v -> changeShortLen(1));
 
         cbOuterMeasure.setOnCheckedChangeListener((b, c) -> recalculateAll());
         cbMitreCut.setOnCheckedChangeListener((b, c) -> recalculateAll());
@@ -605,6 +741,28 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.btnSettings).setOnClickListener(v -> showSettingsDialog());
         findViewById(R.id.btnPdfBasic).setOnClickListener(v -> exportBasicOnly());
         findViewById(R.id.btnPdfWorkshop).setOnClickListener(v -> exportAndSharePdf(true));
+    }
+
+    /** Aumenta (+1) o disminuye (-1) el tamano de los postes cortos del grupo activo. */
+    private void changeShortLen(int dir) {
+        ProjectModel.CustomStroke s = activeStroke();
+        if (s == null || s.postMode == 0) {
+            Toast.makeText(this, "Dibuja o elige un grupo de postes cortos para cambiar su tamaño",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        double max = Math.max(10.0, Math.hypot(model.innerWidthCm, model.innerHeightCm));
+        s.shortLenCm = Math.max(3.0, Math.min(max, shortLenOf(s) + dir * shortStepCm()));
+        recalculateAll();
+    }
+
+    /** Si hay que usar el material alterno (pincel intercalado, plantilla o grupos ya dibujados con el). */
+    private boolean altInUse() {
+        if (model.brushAltOn || model.altTemplate != 0) return true;
+        for (ProjectModel.CustomStroke st : model.customStrokes) {
+            if (st.altMaterial) return true;
+        }
+        return false;
     }
 
     private void recalculateAll() {
@@ -640,6 +798,24 @@ public class MainActivity extends AppCompatActivity {
         model.infillMaterialDesc = ip.pdfDesc;
         model.infillRound = ip.round;
         model.infillGauge = infillPicker.gaugeText();
+
+        // Material alterno: mientras la persona no lo elija a mano, es el tipo contrario al de relleno.
+        if (!altCustom) {
+            int[] want = MaterialCatalog.complementOf(infillPicker.size());
+            if (altPicker.typeIdx != want[0] || altPicker.sizeIdx != want[1]) {
+                altPicker.set(want[0], want[1], 0);
+            }
+        }
+        MaterialCatalog.Size ap = altPicker.size();
+        model.altProfileName = ap.profileName;
+        model.altSideAIn = ap.sideAIn;
+        model.altSideBIn = ap.sideBIn;
+        model.altMaterialDesc = ap.pdfDesc;
+        model.altRound = ap.round;
+        model.altGauge = altPicker.gaugeText();
+        model.altStockPrice = Math.max(0.0, parseDouble(etAltPrice, 240.0));
+        model.altTemplate = spAltTemplate.getSelectedItemPosition();
+        llAltBlock.setVisibility(altInUse() ? View.VISIBLE : View.GONE);
 
         double rawW = parseDouble(etWidthCm, 100.0);
         double rawH = parseDouble(etHeightCm, 100.0);
@@ -697,6 +873,10 @@ public class MainActivity extends AppCompatActivity {
         if (model.infillStockResult != null) {
             sb.append("\n");
             appendStockText(sb, model.infillStockResult);
+        }
+        if (model.altStockResult != null) {
+            sb.append("\n");
+            appendStockText(sb, model.altStockResult);
         }
 
         sb.append("\n=== RESUMEN DE COSTOS ===\n");

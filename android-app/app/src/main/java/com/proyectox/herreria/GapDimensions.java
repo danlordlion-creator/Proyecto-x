@@ -40,6 +40,10 @@ public final class GapDimensions {
         public double aHalf, bHalf;
         /** Rango de posicion transversal que ocupa el espacio (entre las dos caras). */
         public double oLo, oHi;
+        /** true = cota de medida EXTERIOR del marco (ancho si extSide es 0/1, alto si es 2/3). */
+        public boolean exterior;
+        /** Lado donde se dibuja la cota exterior: 0 = arriba, 1 = abajo, 2 = izquierda, 3 = derecha. */
+        public int extSide;
         // uso interno
         int aId, bId;
         boolean aWall, bWall;
@@ -57,11 +61,48 @@ public final class GapDimensions {
             g.oLo = oLo; g.oHi = oHi;
             g.aId = aId; g.bId = bId; g.aWall = aWall; g.bWall = bWall;
             g.bucket = bucket; g.sLo = sLo; g.sHi = sHi; g.sCur = sCur;
+            g.exterior = exterior; g.extSide = extSide;
+            return g;
+        }
+
+        /**
+         * Cota de medida exterior del marco. Los puntos p1 / p2 son las esquinas exteriores del lado tocado:
+         * arriba / abajo = ancho total, izquierda / derecha = alto (largo) total.
+         */
+        public static Gap exteriorGap(double minX, double minY, double maxX, double maxY, int side) {
+            Gap g = new Gap();
+            g.exterior = true;
+            g.extSide = side;
+            g.centerToCenter = false;
+            switch (side) {
+                case 0:
+                    g.p1x = minX; g.p1y = maxY; g.p2x = maxX; g.p2y = maxY;
+                    g.ux = 1; g.uy = 0; g.nx = 0; g.ny = 1;
+                    break;
+                case 1:
+                    g.p1x = minX; g.p1y = minY; g.p2x = maxX; g.p2y = minY;
+                    g.ux = 1; g.uy = 0; g.nx = 0; g.ny = -1;
+                    break;
+                case 2:
+                    g.p1x = minX; g.p1y = minY; g.p2x = minX; g.p2y = maxY;
+                    g.ux = 0; g.uy = 1; g.nx = -1; g.ny = 0;
+                    break;
+                default:
+                    g.p1x = maxX; g.p1y = minY; g.p2x = maxX; g.p2y = maxY;
+                    g.ux = 0; g.uy = 1; g.nx = 1; g.ny = 0;
+                    break;
+            }
+            g.sizeCm = Math.hypot(g.p2x - g.p1x, g.p2y - g.p1y);
+            g.sgn = 1.0;
+            g.aId = -1000 - side;
+            g.bId = -1000;
+            g.bucket = -1;
             return g;
         }
 
         /** Misma cota pero medida como luz libre (false) o de centro a centro (true). */
         public Gap withKind(boolean center) {
+            if (exterior) return copy();
             Gap g = copy();
             if (center == centerToCenter) return g;
             if (center) {
@@ -83,6 +124,7 @@ public final class GapDimensions {
 
         /** Misma cota deslizada a la posicion s (cm medidos a lo largo del eje de los postes). */
         public Gap placedAt(double s) {
+            if (exterior) return copy();
             Gap g = copy();
             double lo = sLo + 0.5;
             double hi = sHi - 0.5;
@@ -103,6 +145,9 @@ public final class GapDimensions {
 
         /** Mismo espacio (los dos elementos) y mismo tipo de cota. */
         public boolean sameSpace(Gap o) {
+            if (o != null && (exterior || o.exterior)) {
+                return exterior == o.exterior && extSide == o.extSide;
+            }
             return o != null && aId == o.aId && bId == o.bId && bucket == o.bucket
                     && centerToCenter == o.centerToCenter;
         }
@@ -168,7 +213,6 @@ public final class GapDimensions {
     private static Collected collect(ProjectModel m) {
         if (m == null || m.innerSegments == null || m.innerSegments.isEmpty()) return null;
 
-        double half = Math.max(0.25, m.infillFaceCm / 2.0);
         List<Elem> elems = new ArrayList<>();
         int id = 0;
         for (ProjectModel.CutPiece p : m.innerSegments) {
@@ -182,7 +226,7 @@ public final class GapDimensions {
             e.cx = (p.x1 + p.x2) / 2.0;
             e.cy = (p.y1 + p.y2) / 2.0;
             setDir(e, dx / len, dy / len);
-            e.half = half;
+            e.half = Math.max(0.25, m.faceOf(p) / 2.0);
             e.piece = p;
             elems.add(e);
         }

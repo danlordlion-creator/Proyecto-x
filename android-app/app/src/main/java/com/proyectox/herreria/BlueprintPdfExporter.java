@@ -104,6 +104,21 @@ public class BlueprintPdfExporter {
                     42, 99, legend);
         }
 
+        boolean anyAltPiece = false;
+        for (ProjectModel.CutPiece ip : m.innerSegments) {
+            if (ip.alt) {
+                anyAltPiece = true;
+                break;
+            }
+        }
+        if (anyAltPiece) {
+            Paint altLegend = new Paint(Paint.ANTI_ALIAS_FLAG);
+            altLegend.setColor(Color.parseColor("#047857"));
+            altLegend.setTextSize(6.5f);
+            altLegend.setTextAlign(Paint.Align.RIGHT);
+            c.drawText("Verde = material alterno", drawRight - 6f, 99, altLegend);
+        }
+
         c.drawText(String.format(Locale.US, "Dimensión: %.1f x %.1f cm (%s)",
                 m.widthCm, m.heightCm, m.isOuterMeasure ? "Exterior" : "Interior"), 42, 336, dimP);
         if (m.clearSpacingCm > 0) {
@@ -127,7 +142,32 @@ public class BlueprintPdfExporter {
             ry = drawStockSummary(c, m.infillStockResult, m, rightLeft + 8, ry, headerP, bodyP, dimP, includePrices);
         }
 
-        if (includePrices) {
+        boolean hasAlt = m.altStockResult != null;
+        if (hasAlt) {
+            // Material alterno (intercalado): resumen compacto para que todo quepa en el recuadro.
+            ry += 4f;
+            ry = drawAltStockSummary(c, m.altStockResult, m, rightLeft + 8, ry, bodyP, dimP, includePrices);
+        }
+
+        if (includePrices && hasAlt) {
+            ry += 6f;
+            c.drawLine(rightLeft + 6, ry, 572, ry, border);
+            Paint small = new Paint(bodyP);
+            small.setTextSize(7.8f);
+            float wMax = 572f - (rightLeft + 8);
+            ry += 11f;
+            c.drawText(PdfDesignPainter.fitShrink("Tramos: " + LocalizationHelper.formatMoney(m.totalPurchaseCost, m)
+                    + "  |  Consumibles: " + LocalizationHelper.formatMoney(m.consumablesCost, m), small, wMax, 5.5f),
+                    rightLeft + 8, ry, small);
+            ry += 10f;
+            small.setTextSize(7.8f);
+            c.drawText(PdfDesignPainter.fitShrink("Mano de obra: " + LocalizationHelper.formatMoney(m.laborCost, m)
+                    + "  |  Pintura: " + LocalizationHelper.formatMoney(m.paintCost, m), small, wMax, 5.5f),
+                    rightLeft + 8, ry, small);
+            ry += 13f;
+            c.drawText(PdfDesignPainter.fit("TOTAL SUGERIDO: " + LocalizationHelper.formatMoney(m.totalProjectQuote, m),
+                    titleP, 572f - (rightLeft + 8)), rightLeft + 8, ry, titleP);
+        } else if (includePrices) {
             ry += 8f;
             c.drawLine(rightLeft + 6, ry, 572, ry, border);
             ry += 13f;
@@ -318,6 +358,24 @@ public class BlueprintPdfExporter {
         float sepY = y + rowH - 9.5f;
         c.drawLine(34f, sepY, 578f, sepY, thin);
         return y + rowH;
+    }
+
+    private static float drawAltStockSummary(Canvas c, ProjectModel.StockResult sr, ProjectModel m, float x, float y,
+                                             Paint bodyP, Paint dimP, boolean includePrices) {
+        final float maxW = 572f - x;
+        Paint small = new Paint(bodyP);
+        small.setTextSize(7.8f);
+        Paint smallBold = new Paint(dimP);
+        smallBold.setTextSize(7.8f);
+        c.drawText(PdfDesignPainter.fitShrink(sr.roleTitle + ": " + sr.profileDesc, small, maxW, 5.5f), x, y, small);
+        y += 10f;
+        String buy = String.format(Locale.US, "Comprar: %d tramo(s) de %.2f m", sr.stockBarsNeeded, sr.stockLengthCm / 100.0);
+        if (includePrices) buy += "  |  " + LocalizationHelper.formatMoney(sr.purchaseCost, m);
+        c.drawText(PdfDesignPainter.fitShrink(buy, smallBold, maxW, 5.5f), x, y, smallBold);
+        y += 10f;
+        c.drawText(PdfDesignPainter.fitShrink(String.format(Locale.US, "Sobrante útil: %.1f cm | Merma: %.1f cm",
+                sr.usableScrapCm, sr.wasteScrapCm), small, maxW, 5.5f), x, y, small);
+        return y + 10f;
     }
 
     private static float drawStockSummary(Canvas c, ProjectModel.StockResult sr, ProjectModel m, float x, float y,

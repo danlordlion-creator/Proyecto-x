@@ -74,6 +74,14 @@ final class PdfDesignPainter {
         postFill.setColor(Color.parseColor("#FBBF24"));
         postFill.setStyle(Paint.Style.FILL);
 
+        // Material alterno (intercalado redondo / cuadrado): otro color para distinguirlo.
+        Paint altFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        altFill.setColor(Color.parseColor("#6EE7B7"));
+        altFill.setStyle(Paint.Style.FILL);
+        Paint altAngledFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        altAngledFill.setColor(Color.parseColor("#34D399"));
+        altAngledFill.setStyle(Paint.Style.FILL);
+
         Paint infillStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
         infillStroke.setColor(Color.parseColor("#92400E"));
         infillStroke.setStyle(Paint.Style.STROKE);
@@ -82,14 +90,14 @@ final class PdfDesignPainter {
 
         for (ProjectModel.CutPiece seg : m.innerSegments) {
             if (!isAngled(seg)) continue;
-            Path p = polygonPath(seg, m.infillFaceCm, sc, cx, cy);
-            c.drawPath(p, angledFill);
+            Path p = polygonPath(seg, m.faceOf(seg), sc, cx, cy);
+            c.drawPath(p, seg.alt ? altAngledFill : angledFill);
             c.drawPath(p, infillStroke);
         }
         for (ProjectModel.CutPiece seg : m.innerSegments) {
             if (isAngled(seg) || Math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1) < 0.1) continue;
-            Path p = polygonPath(seg, m.infillFaceCm, sc, cx, cy);
-            c.drawPath(p, postFill);
+            Path p = polygonPath(seg, m.faceOf(seg), sc, cx, cy);
+            c.drawPath(p, seg.alt ? altFill : postFill);
             c.drawPath(p, infillStroke);
         }
         for (ProjectModel.CutPiece seg : m.outerSegments) {
@@ -130,7 +138,21 @@ final class PdfDesignPainter {
         return t;
     }
 
+    /** Distancia (pt) de la linea de una cota exterior al borde del marco. */
+    private static final float EXT_OFFSET = 26f;
+
+    /** Linea de la cota exterior en pt: {x1, y1, x2, y2}. */
+    static float[] exteriorLine(GapDimensions.Gap g, float[] tf) {
+        float sc = tf[0];
+        float x1 = tf[1] + (float) g.p1x * sc + (float) g.nx * EXT_OFFSET;
+        float y1 = tf[2] - (float) g.p1y * sc - (float) g.ny * EXT_OFFSET;
+        float x2 = tf[1] + (float) g.p2x * sc + (float) g.nx * EXT_OFFSET;
+        float y2 = tf[2] - (float) g.p2y * sc - (float) g.ny * EXT_OFFSET;
+        return new float[]{x1, y1, x2, y2};
+    }
+
     private static boolean gapFitsInside(GapDimensions.Gap g, float sc, Paint tp) {
+        if (g.exterior) return false;
         String txt = g.label();
         return g.sizeCm * sc >= tp.measureText(txt) + 16f;
     }
@@ -178,6 +200,27 @@ final class PdfDesignPainter {
             float x2 = cx + (float) g.p2x * sc;
             float y2 = cy - (float) g.p2y * sc;
             String txt = g.label();
+
+            if (g.exterior) {
+                // Medida exterior: lineas de extension desde las esquinas del marco y cota afuera.
+                float[] dl = exteriorLine(g, tf);
+                float ox = (float) g.nx;
+                float oy = -(float) g.ny;
+                c.drawLine(x1 + ox * 2f, y1 + oy * 2f, dl[0] + ox * 2.5f, dl[1] + oy * 2.5f, ext);
+                c.drawLine(x2 + ox * 2f, y2 + oy * 2f, dl[2] + ox * 2.5f, dl[3] + oy * 2.5f, ext);
+                dimLine(c, dl[0], dl[1], dl[2], dl[3], line);
+                float mx = (dl[0] + dl[2]) / 2f;
+                float my = (dl[1] + dl[3]) / 2f;
+                if (g.extSide <= 1) {
+                    drawHaloText(c, txt, mx + ox * 0f, my + oy * 8f, tp, halo);
+                } else {
+                    c.save();
+                    c.rotate(-90f, mx + ox * 8f, my);
+                    drawHaloText(c, txt, mx + ox * 8f, my, tp, halo);
+                    c.restore();
+                }
+                continue;
+            }
 
             if (gapFitsInside(g, sc, tp)) {
                 dimLine(c, x1, y1, x2, y2, line);

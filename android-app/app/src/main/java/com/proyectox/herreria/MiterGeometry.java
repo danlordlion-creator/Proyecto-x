@@ -39,11 +39,11 @@ public final class MiterGeometry {
         List<Plane> shapeLines = (m.shape == ProjectModel.ShapeType.RECTANGLE
                 || m.shape == ProjectModel.ShapeType.DOOR3)
                 ? boxLines : polygonPlanes(m);
-        double h = Math.max(0.25, m.infillFaceCm / 2.0);
 
         for (ProjectModel.CutPiece p : pcs) {
             List<Plane> frameLines = (p.sourceStrokeIndex >= 0) ? boxLines : shapeLines;
-            p.contour2D = buildOne(p, h, frameLines, pcs);
+            double h = Math.max(0.25, m.faceOf(p) / 2.0);
+            p.contour2D = buildOne(m, p, h, frameLines, pcs);
         }
     }
 
@@ -68,7 +68,7 @@ public final class MiterGeometry {
         return out;
     }
 
-    private static double[][] buildOne(ProjectModel.CutPiece p, double h, List<Plane> frameLines,
+    private static double[][] buildOne(ProjectModel m, ProjectModel.CutPiece p, double h, List<Plane> frameLines,
                                        List<ProjectModel.CutPiece> all) {
         double dx = p.x2 - p.x1;
         double dy = p.y2 - p.y1;
@@ -144,7 +144,7 @@ public final class MiterGeometry {
                 double quy = qdy / qlen;
                 double qnx = -quy;
                 double qny = qux;
-                double hq = h;
+                double hq = Math.max(0.25, m.faceOf(q) / 2.0);
                 double sv = (ex - q.x1) * qnx + (ey - q.y1) * qny;
                 double sgn = (sv >= 0) ? 1.0 : -1.0;
                 double fnx = -sgn * qnx;
