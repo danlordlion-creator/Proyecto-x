@@ -41,10 +41,29 @@ public final class MiterGeometry {
                 ? boxLines : polygonPlanes(m);
 
         for (ProjectModel.CutPiece p : pcs) {
+            if (p.solera) {
+                p.contour2D = soleraContour(p);
+                continue;
+            }
             List<Plane> frameLines = (p.sourceStrokeIndex >= 0) ? boxLines : shapeLines;
             double h = Math.max(0.25, m.faceOf(p) / 2.0);
             p.contour2D = buildOne(m, p, h, frameLines, pcs);
         }
+    }
+
+    /** Solera: rectangulo exacto (cortes rectos en los dos extremos). */
+    private static double[][] soleraContour(ProjectModel.CutPiece p) {
+        double dx = p.x2 - p.x1;
+        double dy = p.y2 - p.y1;
+        double len = Math.hypot(dx, dy);
+        if (len < 0.1) return null;
+        double ux = dx / len;
+        double uy = dy / len;
+        double h = Math.max(0.15, p.widthCm / 2.0);
+        double nx = -uy * h;
+        double ny = ux * h;
+        return new double[][]{{p.x1 + nx, p.y1 + ny}, {p.x2 + nx, p.y2 + ny},
+                {p.x2 - nx, p.y2 - ny}, {p.x1 - nx, p.y1 - ny}};
     }
 
     private static List<Plane> boxPlanes(double hw, double hh) {
@@ -91,7 +110,7 @@ public final class MiterGeometry {
             // 1) Extremos que coinciden en un mismo punto (rayos al centro): inglete a la bisectriz.
             boolean joined = false;
             for (ProjectModel.CutPiece q : all) {
-                if (q == p) continue;
+                if (q == p || q.solera) continue;
                 for (int qe = 0; qe < 2; qe++) {
                     double qx = (qe == 0) ? q.x1 : q.x2;
                     double qy = (qe == 0) ? q.y1 : q.y2;
@@ -135,7 +154,7 @@ public final class MiterGeometry {
             double bestErr = Double.MAX_VALUE;
             double bestExt = 0.0;
             for (ProjectModel.CutPiece q : all) {
-                if (q == p) continue;
+                if (q == p || q.solera) continue;
                 double qdx = q.x2 - q.x1;
                 double qdy = q.y2 - q.y1;
                 double qlen = Math.hypot(qdx, qdy);

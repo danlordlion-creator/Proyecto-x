@@ -142,11 +142,15 @@ public class BlueprintPdfExporter {
             ry = drawStockSummary(c, m.infillStockResult, m, rightLeft + 8, ry, headerP, bodyP, dimP, includePrices);
         }
 
-        boolean hasAlt = m.altStockResult != null;
-        if (hasAlt) {
+        boolean hasAlt = m.altStockResult != null || m.soleraStockResult != null;
+        if (m.altStockResult != null) {
             // Material alterno (intercalado): resumen compacto para que todo quepa en el recuadro.
             ry += 4f;
             ry = drawAltStockSummary(c, m.altStockResult, m, rightLeft + 8, ry, bodyP, dimP, includePrices);
+        }
+        if (m.soleraStockResult != null) {
+            ry += 4f;
+            ry = drawAltStockSummary(c, m.soleraStockResult, m, rightLeft + 8, ry, bodyP, dimP, includePrices);
         }
 
         if (includePrices && hasAlt) {

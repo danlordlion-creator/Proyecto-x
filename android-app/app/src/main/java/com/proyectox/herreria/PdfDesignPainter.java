@@ -89,21 +89,42 @@ final class PdfDesignPainter {
         infillStroke.setStrokeWidth(0.9f);
 
         for (ProjectModel.CutPiece seg : m.innerSegments) {
-            if (!isAngled(seg)) continue;
+            if (seg.solera || !isAngled(seg)) continue;
             Path p = polygonPath(seg, m.faceOf(seg), sc, cx, cy);
             c.drawPath(p, seg.alt ? altAngledFill : angledFill);
             c.drawPath(p, infillStroke);
         }
         for (ProjectModel.CutPiece seg : m.innerSegments) {
-            if (isAngled(seg) || Math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1) < 0.1) continue;
+            if (seg.solera || isAngled(seg) || Math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1) < 0.1) continue;
             Path p = polygonPath(seg, m.faceOf(seg), sc, cx, cy);
             c.drawPath(p, seg.alt ? altFill : postFill);
             c.drawPath(p, infillStroke);
         }
-        for (ProjectModel.CutPiece seg : m.outerSegments) {
-            Path p = polygonPath(seg, m.frameFaceCm, sc, cx, cy);
-            c.drawPath(p, frameFill);
-            c.drawPath(p, frameStroke);
+        Paint soleraFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        soleraFill.setColor(Color.parseColor("#94A3B8"));
+        soleraFill.setStyle(Paint.Style.FILL);
+        for (ProjectModel.CutPiece seg : m.innerSegments) {
+            if (!seg.solera || Math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1) < 0.1) continue;
+            Path p = polygonPath(seg, m.faceOf(seg), sc, cx, cy);
+            c.drawPath(p, soleraFill);
+            c.drawPath(p, infillStroke);
+        }
+        if (m.shape == ProjectModel.ShapeType.CIRCLE) {
+            // Marco circular: una sola curva continua (aro), no un poligono de muchos lados.
+            float rIn = (float) (Math.max(1.0, m.innerWidthCm / 2.0) * sc);
+            float rOut = (float) ((Math.max(1.0, m.innerWidthCm / 2.0) + (m.frameFaceCm > 0.0 ? m.frameFaceCm : 2.54)) * sc);
+            Path ring = new Path();
+            ring.setFillType(Path.FillType.EVEN_ODD);
+            ring.addCircle(cx, cy, rOut, Path.Direction.CW);
+            ring.addCircle(cx, cy, rIn, Path.Direction.CCW);
+            c.drawPath(ring, frameFill);
+            c.drawPath(ring, frameStroke);
+        } else {
+            for (ProjectModel.CutPiece seg : m.outerSegments) {
+                Path p = polygonPath(seg, m.frameFaceCm, sc, cx, cy);
+                c.drawPath(p, frameFill);
+                c.drawPath(p, frameStroke);
+            }
         }
 
         if (labels) drawLabels(c, m, sc, cx, cy);

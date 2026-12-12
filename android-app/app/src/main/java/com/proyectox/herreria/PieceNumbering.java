@@ -28,15 +28,17 @@ public final class PieceNumbering {
         final String group;
         final String sig;
         final boolean alt;
+        final boolean solera;
         double minLen;
         double maxLen;
         final List<ProjectModel.CutPiece> members = new ArrayList<>();
         int number;
 
-        Cls(String group, String sig, double len, boolean alt) {
+        Cls(String group, String sig, double len, boolean alt, boolean solera) {
             this.group = group;
             this.sig = sig;
             this.alt = alt;
+            this.solera = solera;
             this.minLen = len;
             this.maxLen = len;
         }
@@ -70,13 +72,13 @@ public final class PieceNumbering {
                 Cls found = null;
                 for (Cls c : groupClasses) {
                     // Piezas de otro material (intercalado redondo / cuadrado) nunca comparten numero.
-                    if (c.alt == p.alt && c.sig.equals(p.sigKey) && Math.abs(p.lengthCm - c.minLen) <= LEN_TOL_CM) {
+                    if (c.alt == p.alt && c.solera == p.solera && c.sig.equals(p.sigKey) && Math.abs(p.lengthCm - c.minLen) <= LEN_TOL_CM) {
                         found = c;
                         break;
                     }
                 }
                 if (found == null) {
-                    found = new Cls(group, p.sigKey, p.lengthCm, p.alt);
+                    found = new Cls(group, p.sigKey, p.lengthCm, p.alt, p.solera);
                     groupClasses.add(found);
                 }
                 found.members.add(p);
@@ -93,6 +95,7 @@ public final class PieceNumbering {
                     int cs = a.sig.compareTo(b.sig);
                     if (cs != 0) return cs;
                     if (a.alt != b.alt) return a.alt ? 1 : -1;
+                    if (a.solera != b.solera) return a.solera ? 1 : -1;
                     return 0;
                 }
             });
@@ -148,6 +151,7 @@ public final class PieceNumbering {
             row.label = first.label;
             row.sigKey = c.sig;
             row.alt = c.alt;
+            row.solera = c.solera;
             grouped.add(row);
         }
         m.cutList.clear();
