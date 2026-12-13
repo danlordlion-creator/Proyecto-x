@@ -47,10 +47,15 @@ public class MainActivity extends AppCompatActivity {
     private Button btnPostMode, btnBrushAlt, btnShortMinus, btnShortPlus;
     private TextView tvShortLen;
     private LinearLayout llAltBlock;
+    private Button btnSoleraTool, btnSoleraDistMinus, btnSoleraDistPlus;
+    private TextView tvSoleraDist;
+    private LinearLayout llSoleraDist;
     private Spinner spAltTemplate, spAltMaterial, spAltProfile, spAltGauge;
     private EditText etAltPrice;
     /** true cuando la persona ya eligio a mano el material alterno (si no, se propone el tipo contrario). */
     private boolean altCustom = false;
+    /** Se pidio la herramienta Solera: el bloque de Material alterno (donde se eligen las soleras) se mantiene visible. */
+    private boolean soleraBlockWanted = false;
 
     private Spinner spLanguage, spUnitSystem, spCurrency;
     private Spinner spShape, spFrameMaterial, spFrameProfile, spFrameGauge;
@@ -78,6 +83,7 @@ public class MainActivity extends AppCompatActivity {
         final Spinner spSize;
         final Spinner spGauge;
         final EditText etFree;
+        final List<MaterialCatalog.Category> cats;
         int typeIdx;
         int sizeIdx;
         int gaugeIdx;
@@ -98,6 +104,12 @@ public class MainActivity extends AppCompatActivity {
 
         MaterialPicker(Spinner type, Spinner size, Spinner gauge, EditText free,
                        int typeIndex, int sizeIndex, int gaugeIndex) {
+            this(type, size, gauge, free, typeIndex, sizeIndex, gaugeIndex, MaterialCatalog.CATEGORIES);
+        }
+
+        MaterialPicker(Spinner type, Spinner size, Spinner gauge, EditText free,
+                       int typeIndex, int sizeIndex, int gaugeIndex, List<MaterialCatalog.Category> categories) {
+            cats = categories;
             spType = type;
             spSize = size;
             spGauge = gauge;
@@ -107,7 +119,7 @@ public class MainActivity extends AppCompatActivity {
             gaugeIdx = gaugeIndex;
 
             spType.setAdapter(new ArrayAdapter<>(MainActivity.this,
-                    android.R.layout.simple_spinner_dropdown_item, MaterialCatalog.CATEGORIES));
+                    android.R.layout.simple_spinner_dropdown_item, cats));
             spType.setSelection(typeIdx);
             bindSizes();
             bindGauges();
@@ -168,7 +180,7 @@ public class MainActivity extends AppCompatActivity {
         }
 
         MaterialCatalog.Category category() {
-            return MaterialCatalog.CATEGORIES.get(typeIdx);
+            return cats.get(typeIdx);
         }
 
         MaterialCatalog.Size size() {
@@ -241,6 +253,11 @@ public class MainActivity extends AppCompatActivity {
         btnShortPlus = findViewById(R.id.btnShortPlus);
         tvShortLen = findViewById(R.id.tvShortLen);
         llAltBlock = findViewById(R.id.llAltBlock);
+        btnSoleraTool = findViewById(R.id.btnSoleraTool);
+        btnSoleraDistMinus = findViewById(R.id.btnSoleraDistMinus);
+        btnSoleraDistPlus = findViewById(R.id.btnSoleraDistPlus);
+        tvSoleraDist = findViewById(R.id.tvSoleraDist);
+        llSoleraDist = findViewById(R.id.llSoleraDist);
         spAltTemplate = findViewById(R.id.spAltTemplate);
         spAltMaterial = findViewById(R.id.spAltMaterial);
         spAltProfile = findViewById(R.id.spAltProfile);
@@ -312,6 +329,13 @@ public class MainActivity extends AppCompatActivity {
         btnPostMode.setText(model.brushPostMode == 0 ? "Poste: Largo"
                 : (model.brushPostMode == 1 ? "Poste: Corto" : "Poste: Corto interc."));
         btnBrushAlt.setText(model.brushAltOn ? "Interc. material: ON" : "Interc. material: OFF");
+        btnSoleraTool.setText(workshop3DView.isSoleraMode() ? "Solera: ON" : "Solera: OFF");
+        ProjectModel.Solera aSol = activeSolera();
+        llSoleraDist.setVisibility(aSol != null ? View.VISIBLE : View.GONE);
+        if (aSol != null) {
+            tvSoleraDist.setText(LocalizationHelper.formatShortLength(aSol.distFrameCm, model.unitSystem)
+                    + (aSol.mirrored ? " (x2 espejo)" : ""));
+        }
         boolean shortActive = s != null && s.postMode != 0;
         tvShortLen.setText(shortActive
                 ? LocalizationHelper.formatShortLength(shortLenOf(s), model.unitSystem) : "—");
@@ -475,7 +499,8 @@ public class MainActivity extends AppCompatActivity {
         int altSize = altDef[1];
         int altGauge = MaterialCatalog.matchGauge(MaterialCatalog.CATEGORIES.get(altDef[0]).sizes.get(altSize),
                 infillPicker.gauge().label);
-        altPicker = new MaterialPicker(spAltMaterial, spAltProfile, spAltGauge, null, altDef[0], altSize, altGauge);
+        altPicker = new MaterialPicker(spAltMaterial, spAltProfile, spAltGauge, null, altDef[0], altSize, altGauge,
+                MaterialCatalog.ALT_CATEGORIES);
         altPicker.onUserPick = () -> altCustom = true;
 
         spAltTemplate.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, new String[]{
@@ -560,6 +585,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void enableBrush(boolean on) {
+        if (workshop3DView.isSoleraMode()) workshop3DView.setSoleraMode(false, null);
         if (on) {
             selectBrushInfillSilently();
         }
@@ -598,6 +624,7 @@ public class MainActivity extends AppCompatActivity {
 
         findViewById(R.id.btnClearBrush).setOnClickListener(v -> {
             model.customStrokes.clear();
+            model.soleras.clear();
             model.activeStrokeIndex = -1;
             model.brushTiltAdjustDeg = 0.0;
             workshop3DView.setDeletePostMode(false, null);
@@ -744,6 +771,10 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
+        btnSoleraTool.setOnClickListener(v -> toggleSoleraTool());
+        btnSoleraDistMinus.setOnClickListener(v -> changeSoleraDistance(-1));
+        btnSoleraDistPlus.setOnClickListener(v -> changeSoleraDistance(1));
+
         btnShortMinus.setOnClickListener(v -> changeShortLen(-1));
         btnShortPlus.setOnClickListener(v -> changeShortLen(1));
 
@@ -761,6 +792,67 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.btnPdfWorkshop).setOnClickListener(v -> exportAndSharePdf(true));
     }
 
+    private ProjectModel.Solera activeSolera() {
+        return model.soleras.isEmpty() ? null : model.soleras.get(model.soleras.size() - 1);
+    }
+
+    private void toggleSoleraTool() {
+        soleraBlockWanted = true;
+        if (workshop3DView.isSoleraMode()) {
+            workshop3DView.setSoleraMode(false, null);
+            enableBrush(true);
+        } else {
+            if (!altPicker.size().profileName.startsWith("Solera")) {
+                Toast.makeText(this,
+                        "Primero elige una Solera en el bloque 3 (Material alterno > tipo \"Soleras\"), medida y grosor.",
+                        Toast.LENGTH_LONG).show();
+                llAltBlock.setVisibility(View.VISIBLE);
+                return;
+            }
+            workshop3DView.setDeletePostMode(false, null);
+            selectBrushInfillSilently();
+            workshop3DView.setSoleraMode(true, (cx, cy, deg) -> onSoleraDrawn(cx, cy, deg));
+            Toast.makeText(this, "Dibuja una línea sobre los postes cortos donde quieres la solera (pieza entera, por detrás).",
+                    Toast.LENGTH_LONG).show();
+        }
+        syncStrokeControls();
+    }
+
+    private void onSoleraDrawn(double cx, double cy, double deg) {
+        recalculateAll();
+        ProjectModel.Solera s = new ProjectModel.Solera();
+        s.cx = cx;
+        s.cy = cy;
+        s.angleDeg = deg;
+        s.mat = model.snapAlt();
+        if (!s.mat.isSolera()) {
+            Toast.makeText(this, "El material alterno elegido no es una solera.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        // Las anteriores quedan fijas; solo la nueva (en turno) se ajusta.
+        model.soleras.add(s);
+        recalculateAll();
+        if (!s.valid) {
+            model.soleras.remove(s);
+            recalculateAll();
+            Toast.makeText(this, "La solera debe cruzar postes cortos: dibújala sobre ellos.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** "Distancia al marco": +1 / -1 cm para la solera en turno (y su espejo, a la vez). */
+    private void changeSoleraDistance(int dir) {
+        ProjectModel.Solera s = activeSolera();
+        if (s == null) return;
+        double old = s.offsetCm;
+        s.offsetCm += dir * shortStepCm();
+        recalculateAll();
+        if (!s.valid) {
+            s.offsetCm = old;
+            recalculateAll();
+            Toast.makeText(this, "Límite: la solera debe seguir cruzando los postes.", Toast.LENGTH_SHORT).show();
+        }
+    }
+
     /** Aumenta (+1) o disminuye (-1) el tamano de los postes cortos del grupo activo. */
     private void changeShortLen(int dir) {
         ProjectModel.CustomStroke s = activeStroke();
@@ -776,6 +868,7 @@ public class MainActivity extends AppCompatActivity {
 
     /** Si hay que usar el material alterno (pincel intercalado, plantilla o grupos ya dibujados con el). */
     private boolean altInUse() {
+        if (soleraBlockWanted || !model.soleras.isEmpty()) return true;
         if (model.brushAltOn || model.altTemplate != 0) return true;
         for (ProjectModel.CustomStroke st : model.customStrokes) {
             if (st.altMaterial) return true;
@@ -895,6 +988,10 @@ public class MainActivity extends AppCompatActivity {
         if (model.altStockResult != null) {
             sb.append("\n");
             appendStockText(sb, model.altStockResult);
+        }
+        for (ProjectModel.StockResult ex : model.extraStockResults) {
+            sb.append("\n");
+            appendStockText(sb, ex);
         }
 
         sb.append("\n=== RESUMEN DE COSTOS ===\n");

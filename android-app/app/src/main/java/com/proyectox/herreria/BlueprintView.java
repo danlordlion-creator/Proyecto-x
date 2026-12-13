@@ -130,11 +130,16 @@ public class BlueprintView extends View {
         float cy = h * 0.5f;
 
         if (model.innerSegments != null) {
-            for (ProjectModel.CutPiece seg : model.innerSegments) {
-                if (seg.sourceStrokeIndex >= 0) {
-                    drawPieceGeometry(canvas, seg, scale, cx, cy, infillFillPaint, infillPaint, model.infillFaceCm * 0.5);
-                } else {
-                    drawPieceGeometry(canvas, seg, scale, cx, cy, null, innerPaint, model.infillFaceCm * 0.5);
+            // Primero las soleras (van detras de los postes), luego los postes.
+            for (int pass = 1; pass >= 0; pass--) {
+                for (ProjectModel.CutPiece seg : model.innerSegments) {
+                    if (seg.kind != pass) continue;
+                    double hf = model.faceOf(seg) * 0.5;
+                    if (seg.sourceStrokeIndex >= 0 || seg.kind == 1) {
+                        drawPieceGeometry(canvas, seg, scale, cx, cy, infillFillPaint, infillPaint, hf);
+                    } else {
+                        drawPieceGeometry(canvas, seg, scale, cx, cy, null, innerPaint, hf);
+                    }
                 }
             }
         }

@@ -60,6 +60,7 @@ public class GeometryEngine {
         }
 
         appendCustomStrokes(m, m.innerWidthCm, m.innerHeightCm);
+        appendSoleras(m);
 
         List<Double> frameCuts = new ArrayList<>();
         for (ProjectModel.CutPiece cp : m.cutList) {
@@ -78,49 +79,55 @@ public class GeometryEngine {
                 m.minUsableScrapCm
         );
 
-        List<Double> infillCuts = new ArrayList<>();
-        List<Double> altCuts = new ArrayList<>();
+        // Piezas interiores agrupadas por MATERIAL (cada grupo conserva el material con el que se dibujo).
+        String keyMain = m.infillProfileName + "|" + m.infillGauge;
+        String keyAlt = m.altProfileName + "|" + m.altGauge;
+        java.util.LinkedHashMap<String, List<Double>> cutsByKey = new java.util.LinkedHashMap<>();
+        java.util.HashMap<String, ProjectModel.MatSnap> snapByKey = new java.util.HashMap<>();
         for (ProjectModel.CutPiece cp : m.cutList) {
-            if ("Interior".equals(cp.group)) {
-                for (int i = 0; i < cp.quantity; i++) {
-                    if (cp.alt) altCuts.add(cp.lengthCm);
-                    else infillCuts.add(cp.lengthCm);
-                }
+            if (!"Interior".equals(cp.group)) continue;
+            String k;
+            if (cp.mat != null) {
+                k = cp.mat.key();
+                snapByKey.put(k, cp.mat);
+            } else {
+                k = cp.alt ? keyAlt : keyMain;
             }
+            List<Double> l = cutsByKey.get(k);
+            if (l == null) {
+                l = new ArrayList<>();
+                cutsByKey.put(k, l);
+            }
+            for (int i = 0; i < cp.quantity; i++) l.add(cp.lengthCm);
         }
-        if (!infillCuts.isEmpty()) {
-            m.infillStockResult = optimizeStock(
-                    m,
-                    "Material Interior / Protectores",
-                    m.infillProfileName + " (" + m.infillGauge + ")",
-                    infillCuts,
-                    m.infillStockLenM * 100.0,
-                    m.infillStockPrice,
-                    m.kerfMm / 10.0,
-                    m.minUsableScrapCm
-            );
-        } else {
-            m.infillStockResult = null;
-        }
-
-        if (!altCuts.isEmpty()) {
-            m.altStockResult = optimizeStock(
-                    m,
-                    "Material alterno (intercalado)",
-                    m.altProfileName + " (" + m.altGauge + ")",
-                    altCuts,
-                    m.infillStockLenM * 100.0,
-                    m.altStockPrice,
-                    m.kerfMm / 10.0,
-                    m.minUsableScrapCm
-            );
-        } else {
-            m.altStockResult = null;
+        m.infillStockResult = null;
+        m.altStockResult = null;
+        m.extraStockResults = new ArrayList<>();
+        for (java.util.Map.Entry<String, List<Double>> en : cutsByKey.entrySet()) {
+            String k = en.getKey();
+            List<Double> cuts = en.getValue();
+            if (cuts.isEmpty()) continue;
+            if (k.equals(keyMain)) {
+                m.infillStockResult = optimizeStock(m, "Material Interior / Protectores",
+                        m.infillProfileName + " (" + m.infillGauge + ")", cuts,
+                        m.infillStockLenM * 100.0, m.infillStockPrice, m.kerfMm / 10.0, m.minUsableScrapCm);
+            } else if (k.equals(keyAlt)) {
+                m.altStockResult = optimizeStock(m, "Material alterno (intercalado)",
+                        m.altProfileName + " (" + m.altGauge + ")", cuts,
+                        m.infillStockLenM * 100.0, m.altStockPrice, m.kerfMm / 10.0, m.minUsableScrapCm);
+            } else {
+                ProjectModel.MatSnap sn = snapByKey.get(k);
+                String desc = (sn != null) ? (sn.profileName + " (" + sn.gauge + ")") : k.replace("|", " ");
+                double price = (sn != null) ? sn.stockPrice : m.infillStockPrice;
+                m.extraStockResults.add(optimizeStock(m, "Material interior (dibujado antes)", desc, cuts,
+                        m.infillStockLenM * 100.0, price, m.kerfMm / 10.0, m.minUsableScrapCm));
+            }
         }
 
         m.totalPurchaseCost = m.frameStockResult.purchaseCost +
                 (m.infillStockResult != null ? m.infillStockResult.purchaseCost : 0.0) +
                 (m.altStockResult != null ? m.altStockResult.purchaseCost : 0.0);
+        for (ProjectModel.StockResult ex : m.extraStockResults) m.totalPurchaseCost += ex.purchaseCost;
         m.totalExtrasCost = m.consumablesCost + m.laborCost + m.paintCost;
         m.totalProjectQuote = m.totalPurchaseCost + m.totalExtrasCost;
 
@@ -147,9 +154,17 @@ public class GeometryEngine {
 
     private static ProjectModel.CutPiece newInterior(ProjectModel m, boolean alt, double len, String desc,
                                                      double x1, double y1, double x2, double y2) {
+        return newInterior(m, alt, len, desc, x1, y1, x2, y2, null);
+    }
+
+    private static ProjectModel.CutPiece newInterior(ProjectModel m, boolean alt, double len, String desc,
+                                                     double x1, double y1, double x2, double y2,
+                                                     ProjectModel.MatSnap mat) {
         ProjectModel.CutPiece p = new ProjectModel.CutPiece("Interior",
-                alt ? m.altProfileName : m.infillProfileName, 1, len, desc, x1, y1, x2, y2);
+                mat != null ? mat.profileName : (alt ? m.altProfileName : m.infillProfileName),
+                1, len, desc, x1, y1, x2, y2);
         p.alt = alt;
+        p.mat = mat;
         return p;
     }
 
@@ -251,15 +266,250 @@ public class GeometryEngine {
         return c;
     }
 
+    // ------------------------------------------------------------------
+    // Soleras: una sola pieza entera, detras de los postes cortos, con espejo automatico
+    // ------------------------------------------------------------------
+
+    private static List<ProjectModel.CutPiece> piecesOfStroke(List<ProjectModel.CutPiece> posts, int g) {
+        List<ProjectModel.CutPiece> out = new ArrayList<>();
+        for (ProjectModel.CutPiece q : posts) {
+            if (q.sourceStrokeIndex == g && q.kind == 0) out.add(q);
+        }
+        return out;
+    }
+
+    private static boolean isShortGroup(ProjectModel m, int g) {
+        return g >= 0 && g < m.customStrokes.size() && m.customStrokes.get(g).postMode != 0;
+    }
+
+    private static double distPtSeg(double px, double py, double x1, double y1, double x2, double y2) {
+        double dx = x2 - x1, dy = y2 - y1;
+        double l2 = dx * dx + dy * dy;
+        double t = l2 < 1e-9 ? 0.0 : Math.max(0.0, Math.min(1.0, ((px - x1) * dx + (py - y1) * dy) / l2));
+        return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+    }
+
+    private static int nearestShortGroup(ProjectModel m, List<ProjectModel.CutPiece> posts, double x, double y) {
+        int best = -1;
+        double bd = Double.MAX_VALUE;
+        for (ProjectModel.CutPiece q : posts) {
+            if (q.kind != 0 || !isShortGroup(m, q.sourceStrokeIndex)) continue;
+            double d = distPtSeg(x, y, q.x1, q.y1, q.x2, q.y2);
+            if (d < bd) {
+                bd = d;
+                best = q.sourceStrokeIndex;
+            }
+        }
+        return best;
+    }
+
+    /** Distancia desde (x,y) hasta la cara interior del marco siguiendo la direccion (dx,dy). */
+    private static double distToFrame(ProjectModel m, double x, double y, double dx, double dy) {
+        double best = 1e9;
+        if (m.shape == ProjectModel.ShapeType.RECTANGLE || m.shape == ProjectModel.ShapeType.DOOR3) {
+            double hw = m.innerWidthCm / 2.0, hh = m.innerHeightCm / 2.0;
+            if (Math.abs(dx) > 1e-9) {
+                double t = ((dx > 0 ? hw : -hw) - x) / dx;
+                if (t >= 0) best = Math.min(best, t);
+            }
+            if (Math.abs(dy) > 1e-9) {
+                double t = ((dy > 0 ? hh : -hh) - y) / dy;
+                if (t >= 0) best = Math.min(best, t);
+            }
+            return best;
+        }
+        int n = m.shape.sides;
+        double apo = Math.max(1.0, m.innerWidthCm / 2.0);
+        double start = (n == 6) ? 0.0 : Math.PI / n;
+        for (int i = 0; i < n; i++) {
+            double an = start + Math.PI / n + i * (2.0 * Math.PI / n);
+            double nx = Math.cos(an), ny = Math.sin(an);
+            double d = dx * nx + dy * ny;
+            if (d <= 1e-9) continue;
+            double t = (apo - (x * nx + y * ny)) / d;
+            if (t >= 0) best = Math.min(best, t);
+        }
+        return best;
+    }
+
+    /** Grupo opuesto e identico (espejo arriba/abajo o izquierda/derecha) o -1. */
+    private static boolean mirrorIsVertical(List<ProjectModel.CutPiece> gp) {
+        ProjectModel.CutPiece f = gp.get(0);
+        return Math.abs(f.y2 - f.y1) >= Math.abs(f.x2 - f.x1);
+    }
+
+    private static boolean hasMirrorGroup(ProjectModel m, List<ProjectModel.CutPiece> posts, int g) {
+        List<ProjectModel.CutPiece> gp = piecesOfStroke(posts, g);
+        if (gp.isEmpty()) return false;
+        boolean vert = mirrorIsVertical(gp);
+        for (int h = 0; h < m.customStrokes.size(); h++) {
+            if (h == g || !isShortGroup(m, h)) continue;
+            List<ProjectModel.CutPiece> hp = piecesOfStroke(posts, h);
+            if (hp.size() != gp.size()) continue;
+            boolean all = true;
+            for (ProjectModel.CutPiece a : gp) {
+                double ax1 = vert ? a.x1 : -a.x1, ay1 = vert ? -a.y1 : a.y1;
+                double ax2 = vert ? a.x2 : -a.x2, ay2 = vert ? -a.y2 : a.y2;
+                boolean found = false;
+                for (ProjectModel.CutPiece b : hp) {
+                    double d1 = Math.hypot(ax1 - b.x1, ay1 - b.y1) + Math.hypot(ax2 - b.x2, ay2 - b.y2);
+                    double d2 = Math.hypot(ax1 - b.x2, ay1 - b.y2) + Math.hypot(ax2 - b.x1, ay2 - b.y1);
+                    if (Math.min(d1, d2) < 1.2) {
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) {
+                    all = false;
+                    break;
+                }
+            }
+            if (all) return true;
+        }
+        return false;
+    }
+
+    private static void addSoleraPiece(ProjectModel m, ProjectModel.MatSnap mat, double len,
+                                       double x1, double y1, double x2, double y2, boolean mirror) {
+        String desc = "Ext. A/B: 90° tubo (0° tronz.) [Solera entera" + (mirror ? ", espejo" : "") + "]";
+        ProjectModel.CutPiece pc = new ProjectModel.CutPiece("Interior", mat.profileName, 1, len, desc, x1, y1, x2, y2);
+        pc.mat = mat;
+        pc.kind = 1;
+        pc.alt = true;
+        m.innerSegments.add(pc);
+        ProjectModel.CutPiece lp = new ProjectModel.CutPiece("Interior", mat.profileName, 1, len, desc, 0, 0, 0, 0);
+        lp.mat = mat;
+        lp.kind = 1;
+        lp.alt = true;
+        m.cutList.add(lp);
+    }
+
+    private static void appendSoleras(ProjectModel m) {
+        for (ProjectModel.Solera s : m.soleras) {
+            s.valid = false;
+            s.mirrored = false;
+        }
+        if (m.soleras.isEmpty()) return;
+        List<ProjectModel.CutPiece> posts = new ArrayList<>(m.innerSegments);
+
+        for (ProjectModel.Solera s : m.soleras) {
+            if (s.mat == null) continue;
+            int g = s.groupIdx;
+            if (!isShortGroup(m, g) || piecesOfStroke(posts, g).isEmpty()) g = nearestShortGroup(m, posts, s.cx, s.cy);
+            if (g < 0) continue;
+            s.groupIdx = g;
+            List<ProjectModel.CutPiece> gp = piecesOfStroke(posts, g);
+            if (gp.isEmpty()) continue;
+
+            double rad = Math.toRadians(s.angleDeg);
+            double dx = Math.cos(rad), dy = Math.sin(rad);
+            double snx = -dy, sny = dx;
+            double half = Math.max(0.25, s.mat.faceCm / 2.0);
+
+            // Direccion de los postes del grupo: sobre ella se mueve la solera ("Distancia al marco").
+            ProjectModel.CutPiece f = gp.get(0);
+            double fl = Math.max(1e-6, Math.hypot(f.x2 - f.x1, f.y2 - f.y1));
+            double pux = (f.x2 - f.x1) / fl, puy = (f.y2 - f.y1) / fl;
+            double dPlus = distToFrame(m, s.cx, s.cy, pux, puy);
+            double dMinus = distToFrame(m, s.cx, s.cy, -pux, -puy);
+            double sign = (dPlus <= dMinus) ? 1.0 : -1.0;
+            double px = s.cx - sign * pux * s.offsetCm;
+            double py = s.cy - sign * puy * s.offsetCm;
+
+            double lo = Double.POSITIVE_INFINITY, hi = Double.NEGATIVE_INFINITY;
+            for (ProjectModel.CutPiece q : gp) {
+                double qx = q.x2 - q.x1, qy = q.y2 - q.y1;
+                double den = dx * qy - dy * qx;
+                double ql = Math.hypot(qx, qy);
+                if (ql < 1e-6) continue;
+                double sinPhi = Math.abs(den) / ql;
+                if (sinPhi < 0.2) continue;
+                double wx = q.x1 - px, wy = q.y1 - py;
+                double a = (wx * qy - wy * qx) / den;
+                double t = (wx * dy - wy * dx) / den;
+                if (t < -0.02 || t > 1.02) continue;
+                double hq = Math.max(0.25, m.faceOf(q) / 2.0) / sinPhi;
+                lo = Math.min(lo, a - hq);
+                hi = Math.max(hi, a + hq);
+            }
+            if (!(hi - lo > 0.5)) continue;
+
+            double x1 = px + dx * lo, y1 = py + dy * lo, x2 = px + dx * hi, y2 = py + dy * hi;
+            double len = hi - lo;
+            addSoleraPiece(m, s.mat, len, x1, y1, x2, y2, false);
+            double nProj = Math.max(0.2, Math.abs(snx * pux + sny * puy));
+            double dist = distToFrame(m, px, py, sign * pux, sign * puy) - half / nProj;
+            s.distFrameCm = Math.max(0.0, dist);
+            s.valid = true;
+
+            if (hasMirrorGroup(m, posts, g)) {
+                boolean vert = mirrorIsVertical(gp);
+                double mx1 = vert ? x1 : -x1, my1 = vert ? -y1 : y1;
+                double mx2 = vert ? x2 : -x2, my2 = vert ? -y2 : y2;
+                addSoleraPiece(m, s.mat, len, mx1, my1, mx2, my2, true);
+                s.mirrored = true;
+            }
+        }
+    }
+
+    /** Frontera del marco para formas de lados no rectos (hexagono, octagono, aro). null = rectangulo / puerta. */
+    private static double[][] curBound = null;
+
+    private static boolean inBound(double px, double py) {
+        double[][] b = curBound;
+        if (b == null) return true;
+        boolean in = false;
+        for (int i = 0, j = b.length - 1; i < b.length; j = i++) {
+            if (((b[i][1] > py) != (b[j][1] > py))
+                    && (px < (b[j][0] - b[i][0]) * (py - b[i][1]) / (b[j][1] - b[i][1]) + b[i][0])) {
+                in = !in;
+            }
+        }
+        return in;
+    }
+
+    private static double[] widthsFor(boolean[] alt, double mainFace, double altFace) {
+        double[] w = new double[alt.length];
+        for (int i = 0; i < alt.length; i++) w[i] = alt[i] ? altFace : mainFace;
+        return w;
+    }
+
     private static void appendCustomStrokes(ProjectModel m, double inW, double inH) {
+        curBound = null;
         if (m.customStrokes.isEmpty()) return;
         double hw = inW / 2.0;
         double hh = inH / 2.0;
-        double barW = Math.max(0.5, m.infillFaceCm);
-        double halfBar = barW / 2.0;
         double kerfCm = Math.max(0.0, m.kerfMm / 10.0);
-        double effHalfBar = halfBar + kerfCm * 0.5;
         double minGap = Math.max(MIN_CLEAR_GAP_CM, kerfCm);
+
+        // Formas de lados no rectos: la cara interior del marco es una pared mas para los postes
+        // (si no, los postes se salian del hexagono / octagono / aro).
+        List<double[]> boundWalls = new ArrayList<>();
+        if (m.shape == ProjectModel.ShapeType.HEXAGON || m.shape == ProjectModel.ShapeType.OCTAGON
+                || m.shape == ProjectModel.ShapeType.CIRCLE) {
+            int pn = m.shape.sides;
+            boolean circle = (m.shape == ProjectModel.ShapeType.CIRCLE);
+            double apo = Math.max(1.0, inW / 2.0);
+            double rad = apo / Math.cos(Math.PI / pn);
+            double start = (pn == 6) ? 0.0 : (Math.PI / pn);
+            double[][] v = new double[pn][2];
+            double bx = 0.0, by = 0.0;
+            for (int i = 0; i < pn; i++) {
+                double an = start + i * (2.0 * Math.PI / pn);
+                v[i][0] = rad * Math.cos(an);
+                v[i][1] = rad * Math.sin(an);
+                bx = Math.max(bx, Math.abs(v[i][0]));
+                by = Math.max(by, Math.abs(v[i][1]));
+            }
+            for (int i = 0; i < pn; i++) {
+                int nx2 = (i + 1) % pn;
+                // 6o dato = 1: aro curvo (los postes llegan con corte recto, se ajustan a la curva)
+                boundWalls.add(new double[]{v[i][0], v[i][1], v[nx2][0], v[nx2][1], 0.0, circle ? 1.0 : 0.0});
+            }
+            curBound = v;
+            hw = bx;
+            hh = by;
+        }
 
         List<ProjectModel.CutPiece> frozenWalls = new ArrayList<>(m.innerSegments);
         int totalPiecesAdded = 0;
@@ -282,6 +532,13 @@ public class GeometryEngine {
             double dy = p1[1] - p0[1];
             if (Math.hypot(dx, dy) < 0.5) continue;
 
+            // Materiales de ESTE grupo: los que estaban elegidos al dibujarlo (no cambian si luego se elige otro).
+            ProjectModel.MatSnap sMain = stroke.mainMat != null ? stroke.mainMat : m.snapMain();
+            ProjectModel.MatSnap sAlt = stroke.altMat != null ? stroke.altMat : m.snapAlt();
+            double barW = Math.max(0.5, sMain.faceCm);
+            double halfBar = barW / 2.0;
+            double effHalfBar = halfBar + kerfCm * 0.5;
+
             double[] clippedStroke = clipSegmentToBox(p0[0], p0[1], p1[0], p1[1],
                     -hw + 0.1, hw - 0.1, -hh + 0.1, hh - 0.1);
             double rawMidX = (clippedStroke != null) ? 0.5 * (clippedStroke[0] + clippedStroke[2]) : 0.5 * (p0[0] + p1[0]);
@@ -291,19 +548,25 @@ public class GeometryEngine {
             double snappedDeg = snapToNearest45(drawnDeg);
             boolean isStraight = (Math.abs(snappedDeg % 90.0) < 1.0);
 
-            double finalDeg = snappedDeg + stroke.angleOffsetDeg + m.brushTiltAdjustDeg;
-            double rad = Math.toRadians(finalDeg);
-
-            double ux = Math.cos(rad);
-            double uy = Math.sin(rad);
+            // Direccion BASE (la del trazo) fija el reparto de los postes; la inclinacion del grupo gira cada
+            // poste sobre su propio centro: asi siguen en su espacio y solo cambian sus cortes en los extremos.
+            double baseDeg = snappedDeg + m.brushTiltAdjustDeg;
+            double tiltDeg = stroke.angleOffsetDeg;
+            double rad0 = Math.toRadians(baseDeg);
+            double u0x = Math.cos(rad0), u0y = Math.sin(rad0);
+            double n0x = -u0y, n0y = u0x;
+            double ux = Math.cos(Math.toRadians(baseDeg + tiltDeg));
+            double uy = Math.sin(Math.toRadians(baseDeg + tiltDeg));
             double nx = -uy;
             double ny = ux;
+            double cosT = Math.max(0.2588, Math.cos(Math.toRadians(tiltDeg)));
 
             List<double[]> baseWalls = new ArrayList<>();
             baseWalls.add(new double[]{-hw, -hh, hw, -hh});
             baseWalls.add(new double[]{hw, -hh, hw, hh});
             baseWalls.add(new double[]{hw, hh, -hw, hh});
             baseWalls.add(new double[]{-hw, hh, -hw, -hh});
+            baseWalls.addAll(boundWalls);
             for (ProjectModel.CutPiece w : frozenWalls) {
                 baseWalls.add(new double[]{w.x1, w.y1, w.x2, w.y2, m.faceOf(w) * 0.5});
             }
@@ -313,14 +576,16 @@ public class GeometryEngine {
             double sMidY = seedPt[1];
 
             CellRegion cell = buildConnectedCellRegion(sMidX, sMidY, hw, hh, baseWalls, effHalfBar);
-            double[] spanBounds = exactEdgeSpan(cell, nx, ny, hw, hh, baseWalls, effHalfBar);
+            double[] spanBounds = exactEdgeSpan(cell, n0x, n0y, hw, hh, baseWalls, effHalfBar);
             double minSpanProj = spanBounds[0];
             double maxSpanProj = spanBounds[1];
             double rawClearSpan = Math.max(0.0, maxSpanProj - minSpanProj);
 
             // Pincel intercalado: se cuenta con el ancho del material mas grueso de los dos.
-            double stripW = stroke.altMaterial ? Math.max(barW, m.altFaceCm) : barW;
-            int maxByClear = Math.max(1, (int) Math.floor((rawClearSpan - minGap) / (stripW + minGap)));
+            double stripW = stroke.altMaterial ? Math.max(barW, sAlt.faceCm) : barW;
+            // Con inclinacion, la luz medida de forma perpendicular baja con el coseno: se pide mas paso horizontal.
+            double gMinH = (stripW + minGap) / cosT - stripW;
+            int maxByClear = Math.max(1, (int) Math.floor((rawClearSpan - gMinH) / (stripW + gMinH)));
             maxByClear = Math.min(40, maxByClear);
             if (stroke.altMaterial && maxByClear % 2 == 0) maxByClear = Math.max(1, maxByClear - 1);
             if (idx == m.activeStrokeIndex || (m.activeStrokeIndex < 0 && idx == m.customStrokes.size() - 1)) {
@@ -333,12 +598,25 @@ public class GeometryEngine {
 
             // Material de cada poste del grupo: normal, o alternado desde el centro (pincel intercalado).
             boolean[] altOf = stroke.altMaterial ? alternation(allowedCopies, false) : new boolean[allowedCopies];
-            double[] widthOf = widthsOf(m, altOf);
+            double[] widthOf = widthsFor(altOf, sMain.faceCm, sAlt.faceCm);
             double[] prefixW = new double[allowedCopies + 1];
             for (int k = 0; k < allowedCopies; k++) prefixW[k + 1] = prefixW[k] + widthOf[k];
 
             double totalClearForCopies = Math.max(0.0, rawClearSpan - prefixW[allowedCopies]);
             double uniformGap = totalClearForCopies / (allowedCopies + 1.0);
+            double avgW = prefixW[allowedCopies] / allowedCopies;
+
+            // Intercalados: el grupo se arma pegado al poste / lado del marco mas cercano al trazo del dedo
+            // (no repartido al centro de todo el espacio).
+            boolean packed = stroke.altMaterial;
+            double packGap = uniformGap;
+            boolean anchorLow = true;
+            if (packed) {
+                packGap = Math.max(gMinH, Math.min(uniformGap, avgW * PACK_GAP_IN_BAR_WIDTHS));
+                double seedProj = n0x * rawMidX + n0y * rawMidY;
+                anchorLow = (seedProj - minSpanProj) <= (maxSpanProj - seedProj);
+            }
+            double gapUsed = packed ? packGap : uniformGap;
 
             boolean shortGroup = stroke.postMode != 0;
             double wantShort = Math.max(1.0, stroke.shortLenCm > 0.0 ? stroke.shortLenCm : 1.0);
@@ -356,11 +634,17 @@ public class GeometryEngine {
                 double pieceHalf = pieceW / 2.0;
                 double pieceEffHalf = pieceHalf + kerfCm * 0.5;
 
-                double targetProj = (allowedCopies == 1)
-                        ? ((minSpanProj + maxSpanProj) * 0.5)
-                        : (minSpanProj + uniformGap * c + prefixW[c - 1] + pieceHalf);
+                double targetProj;
+                if (packed) {
+                    double off = packGap * c + prefixW[c - 1] + pieceHalf;
+                    targetProj = anchorLow ? (minSpanProj + off) : (maxSpanProj - off);
+                } else if (allowedCopies == 1) {
+                    targetProj = (minSpanProj + maxSpanProj) * 0.5;
+                } else {
+                    targetProj = minSpanProj + uniformGap * c + prefixW[c - 1] + pieceHalf;
+                }
 
-                double[] anchor = cell.findBestAnchorAtProj(targetProj, ux, uy, nx, ny, localWalls, pieceEffHalf);
+                double[] anchor = cell.findBestAnchorAtProj(targetProj, u0x, u0y, n0x, n0y, localWalls, pieceEffHalf);
                 if (anchor == null) continue;
 
                 double anchorX = anchor[0];
@@ -369,11 +653,12 @@ public class GeometryEngine {
                 // Postes cortos: se centran donde se dibujo el trazo (si ese punto esta libre).
                 boolean shortPost = shortGroup && (stroke.postMode == 1 || (c % 2 == 0));
                 if (shortPost) {
-                    double shift = (ux * sMidX + uy * sMidY) - (ux * anchorX + uy * anchorY);
-                    double tx = anchorX + ux * shift;
-                    double ty = anchorY + uy * shift;
+                    double shift = (u0x * sMidX + u0y * sMidY) - (u0x * anchorX + u0y * anchorY);
+                    double tx = anchorX + u0x * shift;
+                    double ty = anchorY + u0y * shift;
                     double probeS = Math.max(0.15, Math.min(pieceEffHalf * 0.45, 0.45));
-                    if (Math.abs(tx) <= hw && Math.abs(ty) <= hh && !hitsWallSegments(tx, ty, localWalls, probeS)) {
+                    if (Math.abs(tx) <= hw && Math.abs(ty) <= hh && inBound(tx, ty)
+                            && !hitsWallSegments(tx, ty, localWalls, probeS)) {
                         anchorX = tx;
                         anchorY = ty;
                     }
@@ -430,7 +715,8 @@ public class GeometryEngine {
                         wallAnglePosDeg, Math.abs(90.0 - wallAnglePosDeg),
                         shortPost ? (modeLabel + " corta") : modeLabel, idx + 1);
 
-                ProjectModel.CutPiece piece = addPiece(m, idx, c, realCutLen, pieceDesc, sx, sy, ex, ey, pieceAlt);
+                ProjectModel.CutPiece piece = addPiece(m, idx, c, realCutLen, pieceDesc, sx, sy, ex, ey, pieceAlt,
+                        pieceAlt ? sAlt : sMain);
                 strokeGenerated.add(piece);
                 localWalls.add(new double[]{sx, sy, ex, ey, pieceHalf});
                 totalPiecesAdded++;
@@ -438,16 +724,19 @@ public class GeometryEngine {
             }
 
             if (placedInStroke > 0) {
-                sumUniformGaps += uniformGap;
+                // Luz que se muestra: la perpendicular entre postes (con inclinacion baja con el coseno).
+                double perpGap = Math.max(0.0, (gapUsed + avgW) * cosT - avgW);
+                sumUniformGaps += perpGap;
                 gapSamples++;
                 if (idx == activeIdxForGap) {
-                    activeGap = uniformGap;
+                    activeGap = perpGap;
                     activePlaced = placedInStroke;
                 }
             }
             frozenWalls.addAll(strokeGenerated);
         }
 
+        curBound = null;
         m.maxAllowedCopiesForActiveStroke = activeMaxCopies;
         if (totalPiecesAdded > 0 && gapSamples > 0) {
             double avgGap = sumUniformGaps / gapSamples;
@@ -464,6 +753,9 @@ public class GeometryEngine {
                     totalPiecesAdded);
         }
     }
+
+    /** Luz entre postes de un grupo intercalado pegado al marco / poste vecino, en anchos de poste. */
+    private static final double PACK_GAP_IN_BAR_WIDTHS = 1.0;
 
     private static class CellRegion {
         final double step;
@@ -558,7 +850,7 @@ public class GeometryEngine {
             double px = -hw + (ix + 0.5) * dx;
             for (int iy = 0; iy < rows; iy++) {
                 double py = -hh + (iy + 0.5) * dy;
-                blocked[ix][iy] = hitsWallSegments(px, py, walls, wallBlockRadius);
+                blocked[ix][iy] = !inBound(px, py) || hitsWallSegments(px, py, walls, wallBlockRadius);
             }
         }
 
@@ -648,6 +940,7 @@ public class GeometryEngine {
             if (uSeg >= -0.02 && uSeg <= 1.02) {
                 double ang = Math.toDegrees(Math.acos(clamp(Math.abs(ux * wux + uy * wuy), 0.0, 1.0)));
                 if (ang < 1.5) ang = 90.0;
+                if (w.length > 5 && w[5] > 0.5) ang = 90.0; // aro curvo: llega con corte recto
                 double faceOff = 0.0;
                 if (w.length > 4 && w[4] > 0.0) {
                     faceOff = w[4] / Math.max(Math.sin(Math.toRadians(ang)), 0.2);
@@ -669,7 +962,7 @@ public class GeometryEngine {
         double pad = Math.max(0.2, Math.min(halfBar * 0.5, Math.min(hw, hh) * 0.2));
         double cx = clamp(sMidX, -hw + pad, hw - pad);
         double cy = clamp(sMidY, -hh + pad, hh - pad);
-        if (!hitsWallSegments(cx, cy, walls, pad)) {
+        if (inBound(cx, cy) && !hitsWallSegments(cx, cy, walls, pad)) {
             return new double[]{cx, cy};
         }
 
@@ -680,7 +973,7 @@ public class GeometryEngine {
                 double a = (2.0 * Math.PI * k) / steps;
                 double px = clamp(cx + Math.cos(a) * r, -hw + pad, hw - pad);
                 double py = clamp(cy + Math.sin(a) * r, -hh + pad, hh - pad);
-                if (!hitsWallSegments(px, py, walls, pad)) {
+                if (inBound(px, py) && !hitsWallSegments(px, py, walls, pad)) {
                     return new double[]{px, py};
                 }
             }
@@ -722,8 +1015,9 @@ public class GeometryEngine {
 
     private static boolean isFreeExact(double px, double py, double hw, double hh, List<double[]> walls) {
         if (Math.abs(px) > hw + 1e-9 || Math.abs(py) > hh + 1e-9) return false;
+        if (!inBound(px, py)) return false;
         for (double[] w : walls) {
-            if (w.length <= 4) continue;
+            if (w.length <= 4 || w[4] <= 0.0) continue;
             double x1 = w[0], y1 = w[1], dx = w[2] - x1, dy = w[3] - y1;
             double lenSq = dx * dx + dy * dy;
             if (lenSq < 1e-6) continue;
@@ -840,13 +1134,14 @@ public class GeometryEngine {
     }
 
     private static ProjectModel.CutPiece addPiece(ProjectModel m, int strokeIdx, int memberIdx, double len, String desc,
-                                                double x1, double y1, double x2, double y2, boolean alt) {
-        ProjectModel.CutPiece piece = newInterior(m, alt, len, desc, x1, y1, x2, y2);
+                                                double x1, double y1, double x2, double y2, boolean alt,
+                                                ProjectModel.MatSnap mat) {
+        ProjectModel.CutPiece piece = newInterior(m, alt, len, desc, x1, y1, x2, y2, mat);
         piece.sourceStrokeIndex = strokeIdx;
         piece.generatedMemberIndex = memberIdx;
         m.innerSegments.add(piece);
 
-        ProjectModel.CutPiece listPiece = newInterior(m, alt, len, desc, x1, y1, x2, y2);
+        ProjectModel.CutPiece listPiece = newInterior(m, alt, len, desc, x1, y1, x2, y2, mat);
         listPiece.sourceStrokeIndex = strokeIdx;
         listPiece.generatedMemberIndex = memberIdx;
         m.cutList.add(listPiece);

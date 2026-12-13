@@ -78,6 +78,12 @@ public final class MaterialCatalog {
 
     public static final List<Category> CATEGORIES = new ArrayList<>();
 
+    /** Soleras: solo se ofrecen en Material alterno (Materiales Intercalados). */
+    public static final Category SOLERAS = new Category("Soleras", false);
+
+    /** Categorias del material alterno: las de siempre + Soleras. */
+    public static final List<Category> ALT_CATEGORIES = new ArrayList<>();
+
     // ------------------------------------------------------------------
     // Datos. Formato de calibre: "numero:espesor_mm"  (1/4:6.35 = solera de 1/4")
     // ------------------------------------------------------------------
@@ -170,6 +176,31 @@ public final class MaterialCatalog {
             {"Solera 1\" x 1/4\"", "1.0", "0.25"}
     };
 
+    /**
+     * Catalogo de soleras: "grosor pulg|grosor mm|anchos". Un ancho suelto es una medida fija;
+     * "a:b" es un rango que se ofrece en los anchos comerciales (SOLERA_STD_WIDTHS) que caen dentro.
+     */
+    private static final String[] SOLERA_ROWS = {
+            "1/8|3.2|1/2,5/8,3/4,1,1 1/4,1 1/2,2,2 1/2,3,4",
+            "3/16|4.8|1/2,3/4,1,1 1/4,1 1/2,2,2 1/2,3,4",
+            "1/4|6.3|1/2,3/4,1,1 1/4,1 1/2,2,2 1/2,3,4,5,6",
+            "5/16|7.9|1 1/2:6",
+            "3/8|9.5|1:12",
+            "1/2|12.7|1:12",
+            "5/8|15.9|1 1/2:12",
+            "3/4|19.0|1 1/2:12",
+            "1|25.4|2:12"
+    };
+
+    /** Anchos comerciales (pulgadas = mm) con que se expanden los rangos de solera. */
+    private static final String[] SOLERA_STD_WIDTHS = {
+            "1=25.4", "1 1/4=31.7", "1 1/2=38.1", "2=50.8", "2 1/2=63.5", "3=76.2",
+            "4=101.6", "5=127.0", "6=152.4", "8=203.2", "10=254.0", "12=304.8"
+    };
+
+    /** Milimetros de los anchos fijos que no estan en SOLERA_STD_WIDTHS. */
+    private static final String[] SOLERA_FIXED_MM = {"1/2=12.7", "5/8=15.9", "3/4=19.0"};
+
     private static final String LEGACY_GAUGES = "20:0.91,18:1.21,16:1.50,14:1.90,12:2.67,11:3.05";
 
     static {
@@ -237,6 +268,52 @@ public final class MaterialCatalog {
             c5.sizes.add(sz);
         }
         CATEGORIES.add(c5);
+
+        for (String row : SOLERA_ROWS) {
+            String[] p = row.split("\\|");
+            String tIn = p[0];
+            double tMm = Double.parseDouble(p[1]);
+            List<String> widths = new ArrayList<>();
+            for (String w : p[2].split(",")) {
+                if (w.contains(":")) {
+                    String[] r = w.split(":");
+                    double lo = parseInches(r[0]);
+                    double hi = parseInches(r[1]);
+                    for (String e : SOLERA_STD_WIDTHS) {
+                        String name = e.split("=")[0];
+                        double v = parseInches(name);
+                        if (v >= lo - 1e-9 && v <= hi + 1e-9) widths.add(name);
+                    }
+                } else {
+                    widths.add(w);
+                }
+            }
+            for (String w : widths) {
+                double wMm = soleraWidthMm(w);
+                String mmTxt = String.format(Locale.US, "%.1f x %.1f mm", tMm, wMm);
+                Size sz = new Size(String.format(Locale.US, "%s\" x %s\" (%s)", tIn, w, mmTxt),
+                        String.format(Locale.US, "Solera %s\" x %s\"", tIn, w),
+                        parseInches(tIn), parseInches(w));
+                sz.gauges.add(new Gauge(String.format(Locale.US, "%s\" (%.1f mm)", tIn, tMm), tMm));
+                sz.pdfDesc = String.format(Locale.US, "Solera %s\" x %s\" (grosor %.1f mm x ancho %.1f mm)",
+                        tIn, w, tMm, wMm);
+                SOLERAS.sizes.add(sz);
+            }
+        }
+        ALT_CATEGORIES.addAll(CATEGORIES);
+        ALT_CATEGORIES.add(SOLERAS);
+    }
+
+    private static double soleraWidthMm(String name) {
+        for (String e : SOLERA_STD_WIDTHS) {
+            String[] f = e.split("=");
+            if (f[0].equals(name)) return Double.parseDouble(f[1]);
+        }
+        for (String e : SOLERA_FIXED_MM) {
+            String[] f = e.split("=");
+            if (f[0].equals(name)) return Double.parseDouble(f[1]);
+        }
+        return parseInches(name) * 25.4;
     }
 
     private static void addGauges(Size sz, String spec) {

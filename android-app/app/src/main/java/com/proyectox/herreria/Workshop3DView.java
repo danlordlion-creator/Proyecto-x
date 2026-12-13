@@ -29,6 +29,15 @@ public class Workshop3DView extends View {
     private Runnable onPostDeleted;
     private ProjectModel.CustomStroke currentStroke;
 
+    /** Modo solera: el trazo no crea postes, define el punto y la direccion de una solera entera. */
+    public interface SoleraListener {
+        void onSolera(double cx, double cy, double angleDeg);
+    }
+
+    private boolean soleraMode = false;
+    private SoleraListener soleraListener;
+    private final List<double[]> soleraPts = new ArrayList<>();
+
     private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint gridPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint faceFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -105,6 +114,7 @@ public class Workshop3DView extends View {
 
     public void setBrushMode(boolean enabled, Runnable onFinished) {
         this.brushMode = enabled;
+        this.soleraMode = false;
         if (enabled) {
             this.deletePostMode = false;
             this.rotX = 0f;
@@ -114,12 +124,30 @@ public class Workshop3DView extends View {
         invalidate();
     }
 
+    public void setSoleraMode(boolean enabled, SoleraListener l) {
+        this.soleraMode = enabled;
+        this.soleraListener = l;
+        soleraPts.clear();
+        if (enabled) {
+            this.deletePostMode = false;
+            this.brushMode = true;
+            this.rotX = 0f;
+            this.rotY = 0f;
+        }
+        invalidate();
+    }
+
+    public boolean isSoleraMode() {
+        return soleraMode;
+    }
+
     public boolean isBrushMode() {
         return brushMode;
     }
 
     public void setDeletePostMode(boolean enabled, Runnable onDeleted) {
         this.deletePostMode = enabled;
+        if (enabled) this.soleraMode = false;
         if (enabled) {
             this.brushMode = false;
             this.rotX = 0f;
@@ -200,6 +228,38 @@ public class Workshop3DView extends View {
             return true;
         }
 
+        if (soleraMode && model != null) {
+            double[] sp = screenToModelCm(event.getX(), event.getY());
+            int act = event.getAction();
+            if (act == MotionEvent.ACTION_DOWN) {
+                getParent().requestDisallowInterceptTouchEvent(true);
+                soleraPts.clear();
+                soleraPts.add(sp);
+                invalidate();
+                return true;
+            } else if (act == MotionEvent.ACTION_MOVE) {
+                soleraPts.add(sp);
+                invalidate();
+                return true;
+            } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                getParent().requestDisallowInterceptTouchEvent(false);
+                if (act == MotionEvent.ACTION_UP && soleraPts.size() >= 2 && soleraListener != null) {
+                    double[] a0 = soleraPts.get(0);
+                    double[] a1 = soleraPts.get(soleraPts.size() - 1);
+                    double ddx = a1[0] - a0[0], ddy = a1[1] - a0[1];
+                    if (Math.hypot(ddx, ddy) > 0.5) {
+                        double deg = Math.toDegrees(Math.atan2(ddy, ddx));
+                        deg = Math.round(deg / 45.0) * 45.0;
+                        soleraListener.onSolera((a0[0] + a1[0]) / 2.0, (a0[1] + a1[1]) / 2.0, deg);
+                    }
+                }
+                soleraPts.clear();
+                invalidate();
+                return true;
+            }
+            return true;
+        }
+
         if (brushMode && model != null) {
             float x = event.getX();
             float y = event.getY();
@@ -213,6 +273,8 @@ public class Workshop3DView extends View {
                 // Pincel intercalado: arranca con el poste elegido y uno del otro material a cada lado.
                 currentStroke.copies = model.brushAltOn ? 3 : 1;
                 currentStroke.angleOffsetDeg = 0.0;
+                // Guarda el material elegido ahora: si luego se cambia de material, este grupo no cambia.
+                model.captureMaterials(currentStroke);
                 currentStroke.pointsCm.add(pt);
                 model.customStrokes.add(currentStroke);
                 model.activeStrokeIndex = model.customStrokes.size() - 1;
@@ -344,8 +406,21 @@ public class Workshop3DView extends View {
             boolean hasContour = seg.contour2D != null && seg.contour2D.length >= 3;
             // Cada poste usa su propio material (normal o alterno): forma, grosor y color.
             boolean pRound = model.roundOf(seg);
-            double pFace = seg.alt ? Math.max(model.altFaceCm, 0.3) : barFace;
-            double pDepth = seg.alt ? Math.max(model.altDepthCm, 0.3) : barDepth;
+            double pFace = Math.max(model.faceOf(seg), 0.3);
+            double pDepth = Math.max(model.depthOf(seg), 0.3);
+            if (seg.kind == 1) {
+                // Solera: una pieza entera DETRAS de los postes.
+                double maxPostD = 0.3;
+                for (ProjectModel.CutPiece q : model.innerSegments) {
+                    if (q.kind == 0) maxPostD = Math.max(maxPostD, model.depthOf(q));
+                }
+                if (seg.contour2D != null && seg.contour2D.length >= 3) {
+                    addPrismFromPolyZ(primaryPostQuads, seg.contour2D, -maxPostD / 2.0, -maxPostD / 2.0 - pDepth,
+                            rx, ry, scale, cx, cy, Color.parseColor("#60A5FA"), Color.parseColor("#1D4ED8"),
+                            Color.parseColor("#0F172A"));
+                }
+                continue;
+            }
             int cMain = Color.parseColor(seg.alt ? "#34D399" : (isAngled ? "#F59E0B" : "#FBBF24"));
             int cSide = Color.parseColor(seg.alt ? "#047857" : "#B45309");
             int cEdge = Color.parseColor(seg.alt ? "#022C22" : "#451A03");
@@ -418,11 +493,24 @@ public class Workshop3DView extends View {
             }
         }
 
+        if (soleraMode && soleraPts.size() >= 2) {
+            Path sp = new Path();
+            for (int i = 0; i < soleraPts.size(); i++) {
+                double[] pt = soleraPts.get(i);
+                float[] q = project3D(pt[0], pt[1], 0.5, rx, ry, scale, cx, cy);
+                if (i == 0) sp.moveTo(q[0], q[1]);
+                else sp.lineTo(q[0], q[1]);
+            }
+            canvas.drawPath(sp, brushPaint);
+        }
+
         String profDims = LocalizationHelper.formatProfileDims(
                 model.frameSideAIn, model.frameSideBIn, model.frameEdgeOn, model.unitSystem);
         String hud;
         if (deletePostMode) {
             hud = "TOCA UN POSTE PARA BORRAR | " + profDims;
+        } else if (soleraMode) {
+            hud = "SOLERA: DIBUJA SOBRE LOS POSTES CORTOS | " + profDims;
         } else if (brushMode) {
             hud = "PINCEL ACTIVO | " + profDims;
         } else {
@@ -730,13 +818,19 @@ public class Workshop3DView extends View {
     private void addPrismFromPoly(List<Quad3D> out, double[][] poly, double hz,
                                   double rx, double ry, float scale, float cx, float cy,
                                   int frontColor, int sideColor, int edgeColor) {
+        addPrismFromPolyZ(out, poly, hz, -hz, rx, ry, scale, cx, cy, frontColor, sideColor, edgeColor);
+    }
+
+    private void addPrismFromPolyZ(List<Quad3D> out, double[][] poly, double zFront, double zBack,
+                                   double rx, double ry, float scale, float cx, float cy,
+                                   int frontColor, int sideColor, int edgeColor) {
         int n = poly.length;
         if (n < 3) return;
         double[][] fPts = new double[n][3];
         double[][] bPts = new double[n][3];
         for (int i = 0; i < n; i++) {
-            fPts[i] = project3DWithZ(poly[i][0], poly[i][1], hz, rx, ry, scale, cx, cy);
-            bPts[i] = project3DWithZ(poly[i][0], poly[i][1], -hz, rx, ry, scale, cx, cy);
+            fPts[i] = project3DWithZ(poly[i][0], poly[i][1], zFront, rx, ry, scale, cx, cy);
+            bPts[i] = project3DWithZ(poly[i][0], poly[i][1], zBack, rx, ry, scale, cx, cy);
         }
 
         if (n == 4) {
