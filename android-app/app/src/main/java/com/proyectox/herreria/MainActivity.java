@@ -60,6 +60,8 @@ public class MainActivity extends AppCompatActivity {
     private CheckBox cbOuterMeasure, cbMitreCut, cbFrameEdgeOn, cbSecondDirection, cbShowCenterHub;
 
     private boolean syncingInputs = false;
+    /** Posicion que se puso POR CODIGO en spInfillType; el aviso del Spinner llega despues y se ignora una vez. */
+    private int silentInfillPos = -1;
 
     private ActivityResultLauncher<String> logoPicker;
     private ImageView dlgLogoPreview;
@@ -320,12 +322,12 @@ public class MainActivity extends AppCompatActivity {
     /** Largo actual (cm) de los postes cortos de un grupo (igual que el que usa el motor si aun no se define). */
     private double shortLenOf(ProjectModel.CustomStroke s) {
         if (s.shortLenCm > 0.0) return s.shortLenCm;
-        return Math.max(5.0, Math.min(model.innerWidthCm, model.innerHeightCm) / 3.0);
+        return 1.0;
     }
 
-    /** Paso del control de tamano de postes cortos: 5 cm (o 2 pulgadas en imperial). */
+    /** Paso del control de tamano de postes cortos: 1 cm (o 1/4 de pulgada en imperial). */
     private double shortStepCm() {
-        return model.unitSystem == ProjectModel.UnitSystem.IMPERIAL ? 5.08 : 5.0;
+        return model.unitSystem == ProjectModel.UnitSystem.IMPERIAL ? 0.635 : 1.0;
     }
 
     private void setupLocaleAndUnitsSpinners() {
@@ -513,9 +515,21 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
                 if (syncingInputs) return;
+                if (parent == spInfillType && silentInfillPos >= 0) {
+                    int expected = silentInfillPos;
+                    silentInfillPos = -1;
+                    if (position == expected) return; // cambio hecho por codigo (Pincel / Borrar): no tocar los modos
+                }
                 if (parent == spInfillType && position == 6) {
                     enableBrush(true);
                     return;
+                }
+                if (parent == spInfillType && position == 4 && model.infillType != ProjectModel.InfillType.CROSS_X) {
+                    // Equis: arranca con 1 y 1 (la X de siempre); con + / - de Sentido 1 y 2 se arma la cuadricula.
+                    model.infillCount = 1;
+                    model.secondCount = 1;
+                    tvBarCount.setText("1");
+                    tvSecondCount.setText("1");
                 }
                 if (parent == spInfillType && position == 3 && model.infillType != ProjectModel.InfillType.CROSS_HV) {
                     // Cruz: arranca con 1 vertical y 1 horizontal (la cruz de siempre); con + / - de
@@ -537,11 +551,17 @@ public class MainActivity extends AppCompatActivity {
         spInfillType.setOnItemSelectedListener(recalcListener);
     }
 
+    /** Pone "Dibujo libre con Pincel" por codigo sin que el aviso diferido del Spinner cambie el modo activo. */
+    private void selectBrushInfillSilently() {
+        if (spInfillType.getSelectedItemPosition() != 6) {
+            silentInfillPos = 6;
+            spInfillType.setSelection(6);
+        }
+    }
+
     private void enableBrush(boolean on) {
         if (on) {
-            syncingInputs = true;
-            spInfillType.setSelection(6);
-            syncingInputs = false;
+            selectBrushInfillSilently();
         }
         workshop3DView.setBrushMode(on, this::recalculateAll);
         recalculateAll();
@@ -550,9 +570,7 @@ public class MainActivity extends AppCompatActivity {
     private void toggleDeletePostMode() {
         boolean next = !workshop3DView.isDeletePostMode();
         if (next) {
-            syncingInputs = true;
-            spInfillType.setSelection(6);
-            syncingInputs = false;
+            selectBrushInfillSilently();
         }
         workshop3DView.setDeletePostMode(next, this::recalculateAll);
         recalculateAll();
@@ -752,7 +770,7 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         double max = Math.max(10.0, Math.hypot(model.innerWidthCm, model.innerHeightCm));
-        s.shortLenCm = Math.max(3.0, Math.min(max, shortLenOf(s) + dir * shortStepCm()));
+        s.shortLenCm = Math.max(1.0, Math.min(max, shortLenOf(s) + dir * shortStepCm()));
         recalculateAll();
     }
 

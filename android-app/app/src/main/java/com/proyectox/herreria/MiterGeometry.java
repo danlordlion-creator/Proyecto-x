@@ -122,7 +122,7 @@ public final class MiterGeometry {
             // 2) Contra el marco: se recorta contra todas sus caras; solo se extiende donde toca.
             for (Plane f : frameLines) {
                 double d = ox * f.nx + oy * f.ny;
-                if (d <= 0.2588) continue;
+                if (d <= 0.03) continue;
                 double sHit = (f.c - (ex * f.nx + ey * f.ny)) / d;
                 double hcot = h * Math.sqrt(Math.max(0.0, 1.0 - d * d)) / d;
                 if (sHit >= -0.8 && sHit <= hcot + 1.0) {
@@ -151,7 +151,7 @@ public final class MiterGeometry {
                 double fny = -sgn * qny;
                 double fc = fnx * q.x1 + fny * q.y1 - hq;
                 double d = ox * fnx + oy * fny;
-                if (d <= 0.2588) continue;
+                if (d <= 0.03) continue;
                 double sHit = (fc - (ex * fnx + ey * fny)) / d;
                 double hcot = h * Math.sqrt(Math.max(0.0, 1.0 - d * d)) / d;
                 if (sHit < -0.8 || sHit > hcot + 1.0) continue;

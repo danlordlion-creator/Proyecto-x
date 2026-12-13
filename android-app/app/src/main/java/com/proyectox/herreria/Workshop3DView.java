@@ -33,6 +33,7 @@ public class Workshop3DView extends View {
     private final Paint gridPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint faceFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint faceEdgePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint seamPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint miterLinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint brushPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -52,6 +53,8 @@ public class Workshop3DView extends View {
         double avgZ;
         int fillColor;
         int edgeColor;
+        /** null = se dibujan los 4 bordes; si no, solo los marcados (arista i = vertice i -> i+1). */
+        boolean[] edgeMask;
     }
 
     public Workshop3DView(Context context, AttributeSet attrs) {
@@ -62,7 +65,9 @@ public class Workshop3DView extends View {
 
         faceFillPaint.setStyle(Paint.Style.FILL);
         faceEdgePaint.setStyle(Paint.Style.STROKE);
-        faceEdgePaint.setStrokeWidth(2.0f);
+        faceEdgePaint.setStrokeWidth(1.0f);
+        seamPaint.setStyle(Paint.Style.STROKE);
+        seamPaint.setStrokeWidth(1.0f);
         faceEdgePaint.setStrokeJoin(Paint.Join.MITER);
 
         miterLinePaint.setStyle(Paint.Style.STROKE);
@@ -223,10 +228,8 @@ public class Workshop3DView extends View {
                     model.customStrokes.remove(currentStroke);
                     model.activeStrokeIndex = model.customStrokes.size() - 1;
                 } else if (currentStroke != null && currentStroke.postMode != 0) {
-                    // Poste corto: el largo del trazo dibujado define su tamano inicial.
-                    double[] a0 = currentStroke.pointsCm.get(0);
-                    double[] a1 = currentStroke.pointsCm.get(currentStroke.pointsCm.size() - 1);
-                    currentStroke.shortLenCm = Math.max(5.0, Math.round(Math.hypot(a1[0] - a0[0], a1[1] - a0[1])));
+                    // Poste corto: siempre inicia en 1 cm (se ajusta con - / + de 1 cm en 1 cm).
+                    currentStroke.shortLenCm = 1.0;
                 }
                 currentStroke = null;
                 if (onStrokeFinished != null) {
@@ -293,13 +296,22 @@ public class Workshop3DView extends View {
         this.lastRx = rx;
         this.lastRy = ry;
 
-        double frameFace = Math.max(model.frameFaceCm, 2.8);
-        double frameDepth = Math.max(model.frameDepthCm, 5.5);
-        double barFace = Math.max(model.infillFaceCm, 2.4);
-        double barDepth = Math.max(model.infillDepthCm, 5.0);
+        double frameFace = Math.max(model.frameFaceCm, 0.3);
+        double frameDepth = Math.max(model.frameDepthCm, 0.3);
+        double barFace = Math.max(model.infillFaceCm, 0.3);
+        double barDepth = Math.max(model.infillDepthCm, 0.3);
 
         List<Quad3D> outerQuads = new ArrayList<>();
+        boolean circleRing = (model.shape == ProjectModel.ShapeType.CIRCLE)
+                && model.outerSegments != null && !model.outerSegments.isEmpty();
+        if (circleRing) {
+            double[] rb = PdfDesignPainter.outerBounds(model);
+            double rOutC = (rb[2] - rb[0]) / 2.0;
+            double rInC = Math.max(0.5, rOutC - model.frameFaceCm);
+            addCircleRing(outerQuads, rOutC, rInC, frameDepth, model.frameRound, rx, ry, scale, cx, cy);
+        }
         for (ProjectModel.CutPiece seg : model.outerSegments) {
+            if (circleRing) break;
             if (model.frameRound) {
                 // Tubo redondo: cilindro sombreado (con el mismo corte a inglete que la pieza).
                 addRoundBar(outerQuads, seg, Math.max(model.frameFaceCm, 0.6) / 2.0, rx, ry, scale, cx, cy,
@@ -332,8 +344,8 @@ public class Workshop3DView extends View {
             boolean hasContour = seg.contour2D != null && seg.contour2D.length >= 3;
             // Cada poste usa su propio material (normal o alterno): forma, grosor y color.
             boolean pRound = model.roundOf(seg);
-            double pFace = seg.alt ? Math.max(model.altFaceCm, 2.4) : barFace;
-            double pDepth = seg.alt ? Math.max(model.altDepthCm, 5.0) : barDepth;
+            double pFace = seg.alt ? Math.max(model.altFaceCm, 0.3) : barFace;
+            double pDepth = seg.alt ? Math.max(model.altDepthCm, 0.3) : barDepth;
             int cMain = Color.parseColor(seg.alt ? "#34D399" : (isAngled ? "#F59E0B" : "#FBBF24"));
             int cSide = Color.parseColor(seg.alt ? "#047857" : "#B45309");
             int cEdge = Color.parseColor(seg.alt ? "#022C22" : "#451A03");
@@ -497,7 +509,17 @@ public class Workshop3DView extends View {
             faceFillPaint.setColor(q.fillColor);
             faceEdgePaint.setColor(q.edgeColor);
             canvas.drawPath(p, faceFillPaint);
-            canvas.drawPath(p, faceEdgePaint);
+            if (q.edgeMask == null) {
+                canvas.drawPath(p, faceEdgePaint);
+            } else {
+                seamPaint.setColor(q.fillColor);
+                canvas.drawPath(p, seamPaint);
+                for (int e = 0; e < 4; e++) {
+                    if (!q.edgeMask[e]) continue;
+                    int e2 = (e + 1) % 4;
+                    canvas.drawLine(q.sx[e], q.sy[e], q.sx[e2], q.sy[e2], faceEdgePaint);
+                }
+            }
         }
     }
 
@@ -595,6 +617,90 @@ public class Workshop3DView extends View {
             double[] p2 = project3DWithZ(seg.x1 + ux * s1[j] + nx * v[j], seg.y1 + uy * s1[j] + ny * v[j], z[j], rx, ry, scale, cx, cy);
             double[] p3 = project3DWithZ(seg.x1 + ux * s0[j] + nx * v[j], seg.y1 + uy * s0[j] + ny * v[j], z[j], rx, ry, scale, cx, cy);
             out.add(makeQuad(p0, p1, p2, p3, col, col));
+        }
+    }
+
+    /** Aro continuo (curva de una sola pieza): facetas finas sin lineas de union; solo se dibujan los bordes reales. */
+    private void addCircleRing(List<Quad3D> out, double rOut, double rIn, double depth, boolean round,
+                               double rx, double ry, float scale, float cx, float cy) {
+        int front = Color.parseColor("#CBD5E1");
+        int side = Color.parseColor("#64748B");
+        int edge = Color.parseColor("#1E293B");
+        if (round) {
+            // Tubo redondo rolado: toro sombreado.
+            double rc = (rOut + rIn) / 2.0;
+            double r = Math.max(0.2, (rOut - rIn) / 2.0);
+            int kt = 120;
+            int km = 14;
+            double lx = -0.35, ly = 0.55, lz = 0.76;
+            double ll = Math.sqrt(lx * lx + ly * ly + lz * lz);
+            lx /= ll;
+            ly /= ll;
+            lz /= ll;
+            for (int i = 0; i < kt; i++) {
+                double t0 = 2.0 * Math.PI * i / kt;
+                double t1 = 2.0 * Math.PI * (i + 1) / kt;
+                double tm = (t0 + t1) / 2.0;
+                for (int j = 0; j < km; j++) {
+                    double p0 = 2.0 * Math.PI * j / km;
+                    double p1 = 2.0 * Math.PI * (j + 1) / km;
+                    double pm = (p0 + p1) / 2.0;
+                    double Nx = Math.cos(pm) * Math.cos(tm);
+                    double Ny = Math.cos(pm) * Math.sin(tm);
+                    double Nz = Math.sin(pm);
+                    double nx1 = Nx * Math.cos(ry) + Nz * Math.sin(ry);
+                    double nz1 = -Nx * Math.sin(ry) + Nz * Math.cos(ry);
+                    double nzFinal = Ny * Math.sin(rx) + nz1 * Math.cos(rx);
+                    if (nzFinal <= 0.0) continue;
+                    double lam = Math.max(0.0, Nx * lx + Ny * ly + Nz * lz);
+                    int col = shadeColor(front, lam);
+                    double[] a = project3DWithZ((rc + r * Math.cos(p0)) * Math.cos(t0), (rc + r * Math.cos(p0)) * Math.sin(t0), r * Math.sin(p0), rx, ry, scale, cx, cy);
+                    double[] b = project3DWithZ((rc + r * Math.cos(p0)) * Math.cos(t1), (rc + r * Math.cos(p0)) * Math.sin(t1), r * Math.sin(p0), rx, ry, scale, cx, cy);
+                    double[] c = project3DWithZ((rc + r * Math.cos(p1)) * Math.cos(t1), (rc + r * Math.cos(p1)) * Math.sin(t1), r * Math.sin(p1), rx, ry, scale, cx, cy);
+                    double[] d = project3DWithZ((rc + r * Math.cos(p1)) * Math.cos(t0), (rc + r * Math.cos(p1)) * Math.sin(t0), r * Math.sin(p1), rx, ry, scale, cx, cy);
+                    Quad3D q = makeQuad(a, b, c, d, col, col);
+                    q.edgeMask = new boolean[]{false, false, false, false};
+                    out.add(q);
+                }
+            }
+            return;
+        }
+        double hz = depth / 2.0;
+        int k = 144;
+        for (int i = 0; i < k; i++) {
+            double t0 = 2.0 * Math.PI * i / k;
+            double t1 = 2.0 * Math.PI * (i + 1) / k;
+            double c0 = Math.cos(t0), s0 = Math.sin(t0), c1 = Math.cos(t1), s1 = Math.sin(t1);
+            // cara frontal y trasera (anillo): arcos exterior e interior marcados
+            double[] fa = project3DWithZ(rIn * c0, rIn * s0, hz, rx, ry, scale, cx, cy);
+            double[] fb = project3DWithZ(rOut * c0, rOut * s0, hz, rx, ry, scale, cx, cy);
+            double[] fc = project3DWithZ(rOut * c1, rOut * s1, hz, rx, ry, scale, cx, cy);
+            double[] fd = project3DWithZ(rIn * c1, rIn * s1, hz, rx, ry, scale, cx, cy);
+            Quad3D qf = makeQuad(fa, fb, fc, fd, front, edge);
+            qf.edgeMask = new boolean[]{false, true, false, true};
+            out.add(qf);
+            double[] ba = project3DWithZ(rIn * c0, rIn * s0, -hz, rx, ry, scale, cx, cy);
+            double[] bb = project3DWithZ(rOut * c0, rOut * s0, -hz, rx, ry, scale, cx, cy);
+            double[] bc = project3DWithZ(rOut * c1, rOut * s1, -hz, rx, ry, scale, cx, cy);
+            double[] bd = project3DWithZ(rIn * c1, rIn * s1, -hz, rx, ry, scale, cx, cy);
+            Quad3D qb = makeQuad(ba, bb, bc, bd, side, edge);
+            qb.edgeMask = new boolean[]{false, true, false, true};
+            out.add(qb);
+            // paredes exterior e interior
+            double[] oa = project3DWithZ(rOut * c0, rOut * s0, hz, rx, ry, scale, cx, cy);
+            double[] ob = project3DWithZ(rOut * c1, rOut * s1, hz, rx, ry, scale, cx, cy);
+            double[] oc = project3DWithZ(rOut * c1, rOut * s1, -hz, rx, ry, scale, cx, cy);
+            double[] od = project3DWithZ(rOut * c0, rOut * s0, -hz, rx, ry, scale, cx, cy);
+            Quad3D qo = makeQuad(oa, ob, oc, od, side, edge);
+            qo.edgeMask = new boolean[]{true, false, true, false};
+            out.add(qo);
+            double[] ia = project3DWithZ(rIn * c0, rIn * s0, hz, rx, ry, scale, cx, cy);
+            double[] ib = project3DWithZ(rIn * c1, rIn * s1, hz, rx, ry, scale, cx, cy);
+            double[] ic = project3DWithZ(rIn * c1, rIn * s1, -hz, rx, ry, scale, cx, cy);
+            double[] id = project3DWithZ(rIn * c0, rIn * s0, -hz, rx, ry, scale, cx, cy);
+            Quad3D qi = makeQuad(ia, ib, ic, id, side, edge);
+            qi.edgeMask = new boolean[]{true, false, true, false};
+            out.add(qi);
         }
     }
 

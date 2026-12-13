@@ -341,8 +341,7 @@ public class GeometryEngine {
             double uniformGap = totalClearForCopies / (allowedCopies + 1.0);
 
             boolean shortGroup = stroke.postMode != 0;
-            double wantShort = Math.max(3.0, stroke.shortLenCm > 0.0 ? stroke.shortLenCm
-                    : Math.max(5.0, Math.min(inW, inH) / 3.0));
+            double wantShort = Math.max(1.0, stroke.shortLenCm > 0.0 ? stroke.shortLenCm : 1.0);
 
             String modeLabel = isStraight ? "Recta" : "Diagonal";
             List<ProjectModel.CutPiece> strokeGenerated = new ArrayList<>();
@@ -648,7 +647,7 @@ public class GeometryEngine {
             double uSeg = (qpx * uy - qpy * ux) / denom;
             if (uSeg >= -0.02 && uSeg <= 1.02) {
                 double ang = Math.toDegrees(Math.acos(clamp(Math.abs(ux * wux + uy * wuy), 0.0, 1.0)));
-                if (ang < 5.0) ang = 90.0;
+                if (ang < 1.5) ang = 90.0;
                 double faceOff = 0.0;
                 if (w.length > 4 && w[4] > 0.0) {
                     faceOff = w[4] / Math.max(Math.sin(Math.toRadians(ang)), 0.2);
@@ -1036,6 +1035,10 @@ public class GeometryEngine {
             return;
         }
 
+        if (m.infillType == ProjectModel.InfillType.CROSS_X && xGridWanted(m, count)) {
+            addXGrid(m, inW, inH, barW, count);
+            return;
+        }
         if (m.infillType == ProjectModel.InfillType.CROSS_X) {
             double diag = Math.hypot(inW, inH);
             double angDeg = Math.toDegrees(Math.atan2(inH, inW));
@@ -1420,6 +1423,23 @@ public class GeometryEngine {
         }
     }
 
+    /** Equis con mas de 1 pieza por sentido: cuadricula de diagonales (Sentido 1 enteras, Sentido 2 en tramos). */
+    private static boolean xGridWanted(ProjectModel m, int count) {
+        int nB = m.enableSecondDirection ? Math.max(0, m.secondCount) : count;
+        return count > 1 || nB > 1;
+    }
+
+    private static void addXGrid(ProjectModel m, double inW, double inH, double barW, int count) {
+        double diagSpan = (inW + inH) / Math.sqrt(2.0);
+        boolean s2x = m.enableSecondDirection;
+        int nA = clampCountC(m, false, count, diagSpan, fitWidth(m, barW));
+        int nB = s2x ? clampCountC(m, true, Math.max(0, m.secondCount), diagSpan, fitWidth(m, barW)) : nA;
+        int s0 = m.innerSegments.size();
+        if (nA > 0) addDiagonalDirection(m, inW, inH, barW, nA, true, "Diag. /", null);
+        List<ProjectModel.CutPiece> fullA = new ArrayList<>(m.innerSegments.subList(s0, m.innerSegments.size()));
+        if (nB > 0) addDiagonalDirection(m, inW, inH, barW, nB, false, "Diag. \\", fullA);
+    }
+
     private static void buildRegularPolygon(ProjectModel m, int n, double spanOut) {
         double apothemOut = spanOut / 2.0;
         double radiusOut = apothemOut / Math.cos(Math.PI / n);
@@ -1480,8 +1500,10 @@ public class GeometryEngine {
             double ringLen = Math.PI * Math.max(1.0, spanOut - f);
             m.cutList.add(new ProjectModel.CutPiece(
                     "Marco", m.frameProfileName, 1, ringLen,
-                    String.format(Locale.US, "Aro curvado (rolar) Ø ext. %s | Corte recto 90° y soldar a tope",
-                            LocalizationHelper.formatShortLength(spanOut, m.unitSystem)),
+                    String.format(Locale.US, "Aro curvado (rolar) Ø ext. %s | Ø eje %s | Radio de rolado (eje) %s | Corte recto 90° y soldar a tope",
+                            LocalizationHelper.formatShortLength(spanOut, m.unitSystem),
+                            LocalizationHelper.formatShortLength(Math.max(1.0, spanOut - f), m.unitSystem),
+                            LocalizationHelper.formatShortLength(Math.max(0.5, (spanOut - f) / 2.0), m.unitSystem)),
                     0, 0, 0, 0
             ));
         } else {

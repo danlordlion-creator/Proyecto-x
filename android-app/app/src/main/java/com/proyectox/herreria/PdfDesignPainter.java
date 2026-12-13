@@ -100,10 +100,25 @@ final class PdfDesignPainter {
             c.drawPath(p, seg.alt ? altFill : postFill);
             c.drawPath(p, infillStroke);
         }
-        for (ProjectModel.CutPiece seg : m.outerSegments) {
-            Path p = polygonPath(seg, m.frameFaceCm, sc, cx, cy);
-            c.drawPath(p, frameFill);
-            c.drawPath(p, frameStroke);
+        if (m.shape == ProjectModel.ShapeType.CIRCLE && m.outerSegments != null && !m.outerSegments.isEmpty()) {
+            // Aro: una sola curva continua (dos circulos), no 64 pedacitos.
+            double[] rb = outerBounds(m);
+            float rOut = (float) ((rb[2] - rb[0]) / 2.0) * sc;
+            float rIn = Math.max(0.5f, rOut - (float) m.frameFaceCm * sc);
+            float ccx = cx + (float) ((rb[0] + rb[2]) / 2.0) * sc;
+            float ccy = cy - (float) ((rb[1] + rb[3]) / 2.0) * sc;
+            Path ring = new Path();
+            ring.setFillType(Path.FillType.EVEN_ODD);
+            ring.addCircle(ccx, ccy, rOut, Path.Direction.CW);
+            ring.addCircle(ccx, ccy, rIn, Path.Direction.CCW);
+            c.drawPath(ring, frameFill);
+            c.drawPath(ring, frameStroke);
+        } else {
+            for (ProjectModel.CutPiece seg : m.outerSegments) {
+                Path p = polygonPath(seg, m.frameFaceCm, sc, cx, cy);
+                c.drawPath(p, frameFill);
+                c.drawPath(p, frameStroke);
+            }
         }
 
         if (labels) drawLabels(c, m, sc, cx, cy);
