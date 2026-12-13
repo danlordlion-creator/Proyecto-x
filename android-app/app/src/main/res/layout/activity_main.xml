@@ -555,105 +555,6 @@
         </LinearLayout>
 
         <LinearLayout
-            android:id="@+id/llSoleraBlock"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:visibility="gone">
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="Soleras (sobre postes cortos, con espejo automático)"
-                android:textColor="#38BDF8"
-                android:textStyle="bold"
-                android:textSize="12sp"
-                android:layout_marginTop="8dp" />
-
-            <Spinner
-                android:id="@+id/spSoleraType"
-                android:layout_width="match_parent"
-                android:layout_height="0dp"
-                android:visibility="gone" />
-            <Spinner
-                android:id="@+id/spSoleraSize"
-                android:layout_width="match_parent"
-                android:layout_height="44dp"
-                android:background="#1E293B"
-                android:layout_marginTop="4dp" />
-            <Spinner
-                android:id="@+id/spSoleraGauge"
-                android:layout_width="match_parent"
-                android:layout_height="44dp"
-                android:background="#1E293B"
-                android:layout_marginTop="6dp" />
-
-            <EditText
-                android:id="@+id/etSoleraPrice"
-                android:layout_width="match_parent"
-                android:layout_height="44dp"
-                android:layout_marginTop="6dp"
-                android:background="#1E293B"
-                android:hint="Precio tramo solera"
-                android:inputType="numberDecimal"
-                android:padding="8dp"
-                android:text="240"
-                android:textColor="#FFFFFF" />
-
-            <Button
-                android:id="@+id/btnSolera"
-                android:layout_width="match_parent"
-                android:layout_height="44dp"
-                android:layout_marginTop="6dp"
-                android:backgroundTint="#38BDF8"
-                android:maxLines="1"
-                android:text="Dibujar solera: OFF"
-                android:textColor="#0F172A"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:gravity="center_vertical"
-                android:layout_marginTop="6dp">
-
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1.2"
-                    android:text="Distancia al marco:"
-                    android:textColor="#E2E8F0"
-                    android:textSize="12sp" />
-
-                <Button
-                    android:id="@+id/btnSoleraDistMinus"
-                    android:layout_width="40dp"
-                    android:layout_height="40dp"
-                    android:text="-"
-                    android:textSize="12sp" />
-
-                <TextView
-                    android:id="@+id/tvSoleraDist"
-                    android:layout_width="72dp"
-                    android:layout_height="wrap_content"
-                    android:gravity="center"
-                    android:text="—"
-                    android:textColor="#38BDF8"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
-
-                <Button
-                    android:id="@+id/btnSoleraDistPlus"
-                    android:layout_width="40dp"
-                    android:layout_height="40dp"
-                    android:text="+"
-                    android:textSize="12sp" />
-            </LinearLayout>
-        </LinearLayout>
-
-        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
@@ -910,3 +811,5 @@
 
     </LinearLayout>
 </ScrollView>
+
+

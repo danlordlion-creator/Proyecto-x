@@ -60,7 +60,6 @@ public class GeometryEngine {
         }
 
         appendCustomStrokes(m, m.innerWidthCm, m.innerHeightCm);
-        appendSoleras(m);
 
         List<Double> frameCuts = new ArrayList<>();
         for (ProjectModel.CutPiece cp : m.cutList) {
@@ -81,12 +80,10 @@ public class GeometryEngine {
 
         List<Double> infillCuts = new ArrayList<>();
         List<Double> altCuts = new ArrayList<>();
-        List<Double> soleraCuts = new ArrayList<>();
         for (ProjectModel.CutPiece cp : m.cutList) {
             if ("Interior".equals(cp.group)) {
                 for (int i = 0; i < cp.quantity; i++) {
-                    if (cp.solera) soleraCuts.add(cp.lengthCm);
-                    else if (cp.alt) altCuts.add(cp.lengthCm);
+                    if (cp.alt) altCuts.add(cp.lengthCm);
                     else infillCuts.add(cp.lengthCm);
                 }
             }
@@ -121,25 +118,9 @@ public class GeometryEngine {
             m.altStockResult = null;
         }
 
-        if (!soleraCuts.isEmpty()) {
-            m.soleraStockResult = optimizeStock(
-                    m,
-                    "Soleras",
-                    m.soleraProfileName + (m.soleraGauge == null || m.soleraGauge.isEmpty() ? "" : " (" + m.soleraGauge + ")"),
-                    soleraCuts,
-                    m.infillStockLenM * 100.0,
-                    m.soleraStockPrice,
-                    m.kerfMm / 10.0,
-                    m.minUsableScrapCm
-            );
-        } else {
-            m.soleraStockResult = null;
-        }
-
         m.totalPurchaseCost = m.frameStockResult.purchaseCost +
                 (m.infillStockResult != null ? m.infillStockResult.purchaseCost : 0.0) +
-                (m.altStockResult != null ? m.altStockResult.purchaseCost : 0.0) +
-                (m.soleraStockResult != null ? m.soleraStockResult.purchaseCost : 0.0);
+                (m.altStockResult != null ? m.altStockResult.purchaseCost : 0.0);
         m.totalExtrasCost = m.consumablesCost + m.laborCost + m.paintCost;
         m.totalProjectQuote = m.totalPurchaseCost + m.totalExtrasCost;
 
@@ -360,7 +341,8 @@ public class GeometryEngine {
             double uniformGap = totalClearForCopies / (allowedCopies + 1.0);
 
             boolean shortGroup = stroke.postMode != 0;
-            double wantShort = Math.max(1.0, stroke.shortLenCm > 0.0 ? stroke.shortLenCm : 1.0);
+            double wantShort = Math.max(3.0, stroke.shortLenCm > 0.0 ? stroke.shortLenCm
+                    : Math.max(5.0, Math.min(inW, inH) / 3.0));
 
             String modeLabel = isStraight ? "Recta" : "Diagonal";
             List<ProjectModel.CutPiece> strokeGenerated = new ArrayList<>();
@@ -1055,18 +1037,6 @@ public class GeometryEngine {
         }
 
         if (m.infillType == ProjectModel.InfillType.CROSS_X) {
-            int nD1 = Math.max(1, count);
-            int nD2 = m.enableSecondDirection ? Math.max(0, m.secondCount) : nD1;
-            if (nD1 > 1 || nD2 != 1) {
-                double perpSpan = 2.0 * inW * inH / Math.hypot(inW, inH);
-                nD1 = clampCountC(m, false, nD1, perpSpan, fitWidth(m, barW));
-                if (m.enableSecondDirection) nD2 = clampCountC(m, true, nD2, perpSpan, fitWidth(m, barW));
-                else nD2 = nD1;
-            }
-            if (nD1 != 1 || nD2 != 1) {
-                addObliqueFamilies(m, inW, inH, barW, nD1, nD2);
-                return;
-            }
             double diag = Math.hypot(inW, inH);
             double angDeg = Math.toDegrees(Math.atan2(inH, inW));
             double cutEnd = 90.0 - angDeg / 2.0;
@@ -1092,8 +1062,6 @@ public class GeometryEngine {
                     {inW / 2.0, inH / 2.0}, {-inW / 2.0, inH / 2.0},
                     {0, -inH / 2.0}, {inW / 2.0, 0}, {0, inH / 2.0}, {-inW / 2.0, 0}
             };
-            rays = Math.min(40, rays + ((m.enableSecondDirection && m.secondCount > 0) ? m.secondCount : 0));
-            if (rays > targets.length) targets = evenBoxTargets(rays, inW, inH);
             int useRays = Math.min(rays, targets.length);
             double wedgeAngle = 360.0 / useRays;
             double centerCut = wedgeAngle / 2.0;
@@ -1207,272 +1175,6 @@ public class GeometryEngine {
     // Limites de cantidad (que los barrotes no se encimen ni "engorden") y barrotes partidos en tramos
     // ------------------------------------------------------------------
 
-    // ------------------------------------------------------------------
-    // Equis / Pizza con mas piezas por sentido
-    // ------------------------------------------------------------------
-
-    private static double wallAngleAt(double px, double py, double ux, double uy, double hw, double hh) {
-        boolean onV = Math.abs(Math.abs(px) - hw) < 0.05;
-        boolean onH = Math.abs(Math.abs(py) - hh) < 0.05;
-        double c = (onV && !onH) ? Math.abs(uy) : Math.abs(ux);
-        return Math.toDegrees(Math.acos(Math.min(1.0, c)));
-    }
-
-    private static String wholeDesc(double angA, double angB, String tag) {
-        if (Math.abs(angA - angB) < 0.05) {
-            return String.format(Locale.US, "Ext. A/B: %s° tubo (%s° tronz.) [%s]",
-                    angTxt(angA), angTxt(Math.abs(90.0 - angA)), tag);
-        }
-        return String.format(Locale.US, "Ext. A: %s° tubo (%s° tronz.) | Ext. B: %s° tubo (%s° tronz.) [%s]",
-                angTxt(angA), angTxt(Math.abs(90.0 - angA)), angTxt(angB), angTxt(Math.abs(90.0 - angB)), tag);
-    }
-
-    /** Equis con varias piezas: paralelas a cada diagonal del marco. Sentido 1 = enteras, Sentido 2 = en tramos. */
-    private static void addObliqueFamilies(ProjectModel m, double inW, double inH, double barW, int n1, int n2) {
-        double hw = inW / 2.0;
-        double hh = inH / 2.0;
-        double diag = Math.hypot(inW, inH);
-        double k = inW * inH / diag;
-        List<ProjectModel.CutPiece> full = new ArrayList<>();
-        for (int fam = 0; fam < 2; fam++) {
-            int n = (fam == 0) ? n1 : n2;
-            double dxu = inW / diag;
-            double dyu = (fam == 0 ? inH : -inH) / diag;
-            for (int i = 1; i <= n; i++) {
-                double o = -k + i * (2.0 * k) / (n + 1);
-                double px = -dyu * o;
-                double py = dxu * o;
-                double[] seg = clipSegmentToBox(px - dxu * diag, py - dyu * diag, px + dxu * diag, py + dyu * diag,
-                        -hw, hw, -hh, hh);
-                if (seg == null) continue;
-                double len = Math.hypot(seg[2] - seg[0], seg[3] - seg[1]);
-                if (len < 1.0) continue;
-                double ux = (seg[2] - seg[0]) / len;
-                double uy = (seg[3] - seg[1]) / len;
-                double aA = wallAngleAt(seg[0], seg[1], ux, uy, hw, hh);
-                double aB = wallAngleAt(seg[2], seg[3], ux, uy, hw, hh);
-                if (fam == 0) {
-                    String desc = wholeDesc(aA, aB, "Diagonal X");
-                    ProjectModel.CutPiece p = newInterior(m, false, len, desc, seg[0], seg[1], seg[2], seg[3]);
-                    m.innerSegments.add(p);
-                    addListRow(m, false, 1, len, desc);
-                    full.add(p);
-                } else {
-                    addSplitPieces(m, seg[0], seg[1], seg[2], seg[3], full, barW / 2.0, aA, aB, "Diagonal X", false);
-                }
-            }
-        }
-        double step1 = 2.0 * k / (n1 + 1);
-        m.clearSpacingCm = Math.max(0.0, step1 - barW);
-        m.centerToCenterSpacingCm = step1;
-        if (n2 > 0) m.clearSpacingSecondCm = Math.max(0.0, 2.0 * k / (n2 + 1) - barW);
-        m.spacingAdvisory = String.format(Locale.US,
-                "Equis (X): %d diagonal(es) entera(s) y %d en tramos. Luz libre: %s.",
-                n1, n2, LocalizationHelper.formatShortLength(m.clearSpacingCm, m.unitSystem));
-    }
-
-    /** Puntas de los rayos de la Pizza (rectangulo) repartidas parejo por angulo. */
-    private static double[][] evenBoxTargets(int n, double inW, double inH) {
-        double hw = inW / 2.0;
-        double hh = inH / 2.0;
-        double[][] t = new double[n][2];
-        for (int i = 0; i < n; i++) {
-            double a = 2.0 * Math.PI * i / n;
-            double c = Math.cos(a);
-            double s = Math.sin(a);
-            double tx = Math.abs(c) < 1e-9 ? Double.MAX_VALUE : hw / Math.abs(c);
-            double ty = Math.abs(s) < 1e-9 ? Double.MAX_VALUE : hh / Math.abs(s);
-            double r = Math.min(tx, ty);
-            t[i][0] = c * r;
-            t[i][1] = s * r;
-        }
-        return t;
-    }
-
-    // ------------------------------------------------------------------
-    // Soleras sobre postes cortos, con espejo en el grupo opuesto
-    // ------------------------------------------------------------------
-
-    /** true si la pieza es un poste corto (todos en modo corto; los pares en modo corto intercalado). */
-    static boolean isShortPiece(ProjectModel m, ProjectModel.CutPiece p) {
-        if (p == null || p.solera || p.sourceStrokeIndex < 0 || p.sourceStrokeIndex >= m.customStrokes.size()) {
-            return false;
-        }
-        ProjectModel.CustomStroke st = m.customStrokes.get(p.sourceStrokeIndex);
-        if (st.postMode == 0) return false;
-        return st.postMode == 1 || (p.generatedMemberIndex % 2 == 0);
-    }
-
-    private static List<ProjectModel.CutPiece> piecesOfStroke(ProjectModel m, int strokeIdx) {
-        List<ProjectModel.CutPiece> out = new ArrayList<>();
-        for (ProjectModel.CutPiece p : m.innerSegments) {
-            if (!p.solera && p.sourceStrokeIndex == strokeIdx) out.add(p);
-        }
-        return out;
-    }
-
-    private static boolean isVerticalPost(ProjectModel.CutPiece p) {
-        return Math.abs(p.y2 - p.y1) >= Math.abs(p.x2 - p.x1);
-    }
-
-    /** {minLateral, maxLateral, mediaPerp, perpBajo, perpAlto, cantidad}; null si no hay postes cortos. */
-    private static double[] groupStats(ProjectModel m, List<ProjectModel.CutPiece> ps, boolean horizontal) {
-        double lo = Double.MAX_VALUE;
-        double hi = -Double.MAX_VALUE;
-        double perpSum = 0.0;
-        int n = 0;
-        int shorts = 0;
-        for (ProjectModel.CutPiece p : ps) {
-            double half = m.faceOf(p) / 2.0;
-            double a = horizontal ? p.x1 : p.y1;
-            double b = horizontal ? p.x2 : p.y2;
-            lo = Math.min(lo, Math.min(a, b) - half);
-            hi = Math.max(hi, Math.max(a, b) + half);
-            n++;
-            if (isShortPiece(m, p)) {
-                perpSum += horizontal ? 0.5 * (p.y1 + p.y2) : 0.5 * (p.x1 + p.x2);
-                shorts++;
-            }
-        }
-        if (n == 0 || shorts == 0) return null;
-        double mean = perpSum / shorts;
-        double sgn = mean >= 0.0 ? 1.0 : -1.0;
-        double qLow = -Double.MAX_VALUE;
-        double qHigh = Double.MAX_VALUE;
-        double aLow = Double.MAX_VALUE;
-        double aHigh = -Double.MAX_VALUE;
-        for (ProjectModel.CutPiece p : ps) {
-            if (!isShortPiece(m, p)) continue;
-            double pa = sgn * (horizontal ? p.y1 : p.x1);
-            double pb = sgn * (horizontal ? p.y2 : p.x2);
-            qLow = Math.max(qLow, Math.min(pa, pb));
-            qHigh = Math.min(qHigh, Math.max(pa, pb));
-            aLow = Math.min(aLow, Math.min(pa, pb));
-            aHigh = Math.max(aHigh, Math.max(pa, pb));
-        }
-        if (qLow > qHigh) {
-            qLow = aLow;
-            qHigh = aHigh;
-        }
-        return new double[]{lo, hi, mean, qLow, qHigh, n};
-    }
-
-    private static int findMirrorStroke(ProjectModel m, int base, boolean horizontal, double[] st) {
-        for (int si = 0; si < m.customStrokes.size(); si++) {
-            if (si == base) continue;
-            List<ProjectModel.CutPiece> g2 = piecesOfStroke(m, si);
-            double[] s2 = groupStats(m, g2, horizontal);
-            if (s2 == null) continue;
-            boolean oriented = true;
-            for (ProjectModel.CutPiece p : g2) {
-                if (isShortPiece(m, p) && isVerticalPost(p) != horizontal) oriented = false;
-            }
-            if (!oriented) continue;
-            if ((int) s2[5] != (int) st[5]) continue;
-            if (st[2] * s2[2] >= 0.0) continue;
-            if (Math.abs(s2[0] - st[0]) > 1.0 || Math.abs(s2[1] - st[1]) > 1.0) continue;
-            if (Math.abs((s2[4] - s2[3]) - (st[4] - st[3])) > 1.0) continue;
-            if (Math.abs(Math.abs(s2[2]) - Math.abs(st[2])) > 1.5) continue;
-            return si;
-        }
-        return -1;
-    }
-
-    /**
-     * Crea una solera a partir del trazo dibujado (x0,y0)-(x1,y1): detecta el grupo de postes cortos que cruza
-     * y si hay un grupo identico en el extremo opuesto (espejo). null si el trazo no cruza postes cortos.
-     */
-    public static ProjectModel.SoleraSpec createSolera(ProjectModel m, double x0, double y0, double x1, double y1) {
-        if (m == null) return null;
-        boolean horizontal = Math.abs(x1 - x0) >= Math.abs(y1 - y0);
-        double lo = horizontal ? Math.min(x0, x1) : Math.min(y0, y1);
-        double hi = horizontal ? Math.max(x0, x1) : Math.max(y0, y1);
-        double perp = horizontal ? 0.5 * (y0 + y1) : 0.5 * (x0 + x1);
-        int bestStroke = -1;
-        int bestHits = 0;
-        for (int si = 0; si < m.customStrokes.size(); si++) {
-            int hits = 0;
-            for (ProjectModel.CutPiece p : piecesOfStroke(m, si)) {
-                if (!isShortPiece(m, p)) continue;
-                if (Math.hypot(p.x2 - p.x1, p.y2 - p.y1) < 0.1) continue;
-                if (isVerticalPost(p) != horizontal) continue;
-                double lat = horizontal ? 0.5 * (p.x1 + p.x2) : 0.5 * (p.y1 + p.y2);
-                double pa = horizontal ? p.y1 : p.x1;
-                double pb = horizontal ? p.y2 : p.x2;
-                if (perp < Math.min(pa, pb) - 1.0 || perp > Math.max(pa, pb) + 1.0) continue;
-                if (lat < lo - 2.0 || lat > hi + 2.0) continue;
-                hits++;
-            }
-            if (hits > bestHits) {
-                bestHits = hits;
-                bestStroke = si;
-            }
-        }
-        if (bestStroke < 0) return null;
-        double[] st = groupStats(m, piecesOfStroke(m, bestStroke), horizontal);
-        if (st == null) return null;
-        ProjectModel.SoleraSpec s = new ProjectModel.SoleraSpec();
-        s.horizontal = horizontal;
-        s.side = st[2] >= 0.0 ? 1 : -1;
-        s.groupStroke = bestStroke;
-        double hh = (horizontal ? m.innerHeightCm : m.innerWidthCm) / 2.0;
-        s.distCm = Math.max(0.0, hh - Math.abs(perp) - Math.max(0.3, m.soleraFaceCm) / 2.0);
-        s.mirrorStroke = findMirrorStroke(m, bestStroke, horizontal, st);
-        return s;
-    }
-
-    private static void appendSoleras(ProjectModel m) {
-        if (m.soleras.isEmpty()) return;
-        double face = Math.max(0.3, m.soleraFaceCm);
-        for (ProjectModel.SoleraSpec s : m.soleras) {
-            if (s.groupStroke < 0 || s.groupStroke >= m.customStrokes.size()) continue;
-            double[] st = groupStats(m, piecesOfStroke(m, s.groupStroke), s.horizontal);
-            if (st == null) continue;
-            double hh = (s.horizontal ? m.innerHeightCm : m.innerWidthCm) / 2.0;
-            double minDist = Math.max(0.0, hh - st[4]);
-            double maxDist = Math.max(minDist, Math.min(hh - face - 0.5, hh - st[3] - face));
-            s.minDistCm = minDist;
-            s.maxDistCm = maxDist;
-            s.distCm = Math.max(minDist, Math.min(maxDist, s.distCm));
-            double center = hh - s.distCm - face / 2.0;
-            placeSolera(m, s.horizontal, st, face, s.side * center);
-            if (s.mirrorStroke >= 0 && s.mirrorStroke < m.customStrokes.size()) {
-                double[] st2 = groupStats(m, piecesOfStroke(m, s.mirrorStroke), s.horizontal);
-                if (st2 != null) placeSolera(m, s.horizontal, st2, face, -s.side * center);
-            }
-        }
-    }
-
-    private static void placeSolera(ProjectModel m, boolean horizontal, double[] st, double face, double center) {
-        double len = st[1] - st[0];
-        if (len < 1.0) return;
-        double x1;
-        double y1;
-        double x2;
-        double y2;
-        if (horizontal) {
-            x1 = st[0];
-            x2 = st[1];
-            y1 = center;
-            y2 = center;
-        } else {
-            y1 = st[0];
-            y2 = st[1];
-            x1 = center;
-            x2 = center;
-        }
-        String desc = "Ext. A/B: 90° tubo (0° tronz.) [Solera]";
-        for (int k = 0; k < 2; k++) {
-            ProjectModel.CutPiece p = newInterior(m, false, len, desc, x1, y1, x2, y2);
-            p.solera = true;
-            p.profileName = m.soleraProfileName;
-            p.widthCm = face;
-            p.depthCm = Math.max(0.1, m.soleraDepthCm);
-            if (k == 0) m.innerSegments.add(p);
-            else m.cutList.add(p);
-        }
-    }
-
     /** Cuantos barrotes caben en 'span' repartidos con luz libre >= 1 cm contra caras (luz a ambos lados). */
     private static int maxFitEdge(double span, double barW) {
         return Math.max(0, (int) Math.floor((span - MIN_CLEAR_GAP_CM) / (barW + MIN_CLEAR_GAP_CM)));
@@ -1534,12 +1236,6 @@ public class GeometryEngine {
     private static void addSplitPieces(ProjectModel m, double x1, double y1, double x2, double y2,
                                        List<ProjectModel.CutPiece> against, double halfBar,
                                        double frameCutDeg, String tag, boolean alt) {
-        addSplitPieces(m, x1, y1, x2, y2, against, halfBar, frameCutDeg, frameCutDeg, tag, alt);
-    }
-
-    private static void addSplitPieces(ProjectModel m, double x1, double y1, double x2, double y2,
-                                       List<ProjectModel.CutPiece> against, double halfBar,
-                                       double frameCutDegA, double frameCutDegB, String tag, boolean alt) {
         double dx = x2 - x1;
         double dy = y2 - y1;
         double len = Math.hypot(dx, dy);
@@ -1575,7 +1271,7 @@ public class GeometryEngine {
 
         int lid = 100000 + m.innerSegments.size();
         double cursor = 0.0;
-        double startAng = frameCutDegA;
+        double startAng = frameCutDeg;
         for (double[] c : cuts) {
             if (c[1] <= cursor) continue;
             if (c[0] > cursor + 0.5) {
@@ -1585,7 +1281,7 @@ public class GeometryEngine {
             startAng = c[2];
         }
         if (len - cursor > 0.5) {
-            emitSplit(m, x1, y1, ux, uy, cursor, len, startAng, frameCutDegB, tag, lid, alt);
+            emitSplit(m, x1, y1, ux, uy, cursor, len, startAng, frameCutDeg, tag, lid, alt);
         }
     }
 
@@ -1784,12 +1480,8 @@ public class GeometryEngine {
             double ringLen = Math.PI * Math.max(1.0, spanOut - f);
             m.cutList.add(new ProjectModel.CutPiece(
                     "Marco", m.frameProfileName, 1, ringLen,
-                    String.format(Locale.US,
-                            "Aro curvado (rolar) Ø ext. %s | Ø int. %s | Ø del eje (rolado) %s | Radio de rolado %s | Corte recto 90° y soldar a tope",
-                            LocalizationHelper.formatShortLength(spanOut, m.unitSystem),
-                            LocalizationHelper.formatShortLength(Math.max(1.0, spanOut - 2.0 * f), m.unitSystem),
-                            LocalizationHelper.formatShortLength(Math.max(1.0, spanOut - f), m.unitSystem),
-                            LocalizationHelper.formatShortLength(Math.max(0.5, (spanOut - f) / 2.0), m.unitSystem)),
+                    String.format(Locale.US, "Aro curvado (rolar) Ø ext. %s | Corte recto 90° y soldar a tope",
+                            LocalizationHelper.formatShortLength(spanOut, m.unitSystem)),
                     0, 0, 0, 0
             ));
         } else {
@@ -1858,8 +1550,7 @@ public class GeometryEngine {
         }
 
         if (m.infillType == ProjectModel.InfillType.CROSS_X) {
-            int rays = Math.min(40, Math.max(4, count)
-                    + ((m.enableSecondDirection && m.secondCount > 0) ? m.secondCount : 0));
+            int rays = Math.max(4, count);
             double wedgeAngle = 360.0 / rays;
             double centerCut = wedgeAngle / 2.0;
             double centerSaw = 90.0 - centerCut;
@@ -1883,8 +1574,7 @@ public class GeometryEngine {
         }
 
         if (m.infillType == ProjectModel.InfillType.PIZZA_RADIAL) {
-            int rays = Math.min(40, Math.max(3, count)
-                    + ((m.enableSecondDirection && m.secondCount > 0) ? m.secondCount : 0));
+            int rays = Math.max(3, count);
             double hubR = m.showCenterHubCircle ? Math.max(barW * 0.5, m.centerHubDiameterCm / 2.0) : 0.0;
             double rayLen = Math.max(2.0, radiusIn - hubR);
             double wedgeAngle = 360.0 / rays;
@@ -2188,3 +1878,5 @@ public class GeometryEngine {
         return cell.findBestAnchorAtProj(targetProj, ux, uy, nx, ny, walls, effHalfBar);
     }
 }
+
+

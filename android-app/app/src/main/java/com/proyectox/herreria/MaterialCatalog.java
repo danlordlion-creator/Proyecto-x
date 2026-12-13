@@ -63,8 +63,6 @@ public final class MaterialCatalog {
     public static final class Category {
         public final String title;
         public final boolean legacy;
-        /** true = solo se ofrece en Materiales Intercalados (soleras). */
-        public boolean altOnly = false;
         public final List<Size> sizes = new ArrayList<>();
 
         Category(String title, boolean legacy) {
@@ -174,19 +172,6 @@ public final class MaterialCatalog {
 
     private static final String LEGACY_GAUGES = "20:0.91,18:1.21,16:1.50,14:1.90,12:2.67,11:3.05";
 
-    /** Soleras: "grosor_pulg|grosor_mm|ancho_pulg:ancho_mm,...". Los rangos se listan por anchos comerciales. */
-    private static final String[] SOLERA = {
-            "1/8|3.2|1/2:12.7,5/8:15.9,3/4:19.0,1:25.4,1 1/4:31.7,1 1/2:38.1,2:50.8,2 1/2:63.5,3:76.2,4:101.6",
-            "3/16|4.8|1/2:12.7,3/4:19.0,1:25.4,1 1/4:31.7,1 1/2:38.1,2:50.8,2 1/2:63.5,3:76.2,4:101.6",
-            "1/4|6.3|1/2:12.7,3/4:19.0,1:25.4,1 1/4:31.7,1 1/2:38.1,2:50.8,2 1/2:63.5,3:76.2,4:101.6,5:127.0,6:152.4",
-            "5/16|7.9|1 1/2:38.1,2:50.8,2 1/2:63.5,3:76.2,4:101.6,5:127.0,6:152.4",
-            "3/8|9.5|1:25.4,1 1/4:31.7,1 1/2:38.1,2:50.8,2 1/2:63.5,3:76.2,4:101.6,5:127.0,6:152.4,8:203.2,10:254.0,12:304.8",
-            "1/2|12.7|1:25.4,1 1/4:31.7,1 1/2:38.1,2:50.8,2 1/2:63.5,3:76.2,4:101.6,5:127.0,6:152.4,8:203.2,10:254.0,12:304.8",
-            "5/8|15.9|1 1/2:38.1,2:50.8,2 1/2:63.5,3:76.2,4:101.6,5:127.0,6:152.4,8:203.2,10:254.0,12:304.8",
-            "3/4|19.0|1 1/2:38.1,2:50.8,2 1/2:63.5,3:76.2,4:101.6,5:127.0,6:152.4,8:203.2,10:254.0,12:304.8",
-            "1|25.4|2:50.8,2 1/2:63.5,3:76.2,4:101.6,5:127.0,6:152.4,8:203.2,10:254.0,12:304.8"
-    };
-
     static {
         Category c1 = new Category("PTR Cuadrado", false);
         for (String row : PTR_CUADRADO) {
@@ -252,25 +237,6 @@ public final class MaterialCatalog {
             c5.sizes.add(sz);
         }
         CATEGORIES.add(c5);
-
-        // Soleras (se agregan al final: los indices de las demas categorias no cambian).
-        Category c6 = new Category("Solera (solo materiales intercalados)", false);
-        c6.altOnly = true;
-        for (String row : SOLERA) {
-            String[] p = row.split("\\|");
-            double t = parseInches(p[0]);
-            for (String w : p[2].split(",")) {
-                String[] wp = w.split(":");
-                double wi = parseInches(wp[0]);
-                String name = "Solera " + inchLabel(p[0]) + " x " + inchLabel(wp[0]);
-                Size sz = new Size(inchLabel(p[0]) + " x " + inchLabel(wp[0]) + " (" + p[1] + " x " + wp[1] + " mm)",
-                        name, t, wi);
-                sz.gauges.add(new Gauge("Grosor " + p[1] + " mm", Double.parseDouble(p[1])));
-                sz.pdfDesc = name + " (grosor " + p[1] + " mm x ancho " + wp[1] + " mm)";
-                c6.sizes.add(sz);
-            }
-        }
-        CATEGORIES.add(c6);
     }
 
     private static void addGauges(Size sz, String spec) {
@@ -356,31 +322,6 @@ public final class MaterialCatalog {
         return new int[]{cat, best};
     }
 
-    /** Categorias para marco y relleno (sin las exclusivas de materiales intercalados). */
-    public static List<Category> mainCategories() {
-        List<Category> out = new ArrayList<>();
-        for (Category c : CATEGORIES) {
-            if (!c.altOnly) out.add(c);
-        }
-        return out;
-    }
-
-    /** Solo la categoria de soleras (seccion de soleras). */
-    public static List<Category> soleraCategories() {
-        List<Category> out = new ArrayList<>();
-        for (Category c : CATEGORIES) {
-            if (c.altOnly) out.add(c);
-        }
-        return out;
-    }
-
-    public static int soleraDefaultSize(Category c) {
-        for (int i = 0; i < c.sizes.size(); i++) {
-            if (c.sizes.get(i).profileName.equals("Solera 1/4\" x 1\"")) return i;
-        }
-        return 0;
-    }
-
     /** Busca en la nueva lista el mismo calibre que estaba elegido (ej. "Cal. 16"); si no existe, el primero. */
     public static int matchGauge(Size s, String previousLabel) {
         if (previousLabel == null) return 0;
@@ -393,3 +334,5 @@ public final class MaterialCatalog {
         return 0;
     }
 }
+
+

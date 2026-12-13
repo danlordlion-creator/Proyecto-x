@@ -28,12 +28,6 @@ public class Workshop3DView extends View {
     private Runnable onStrokeFinished;
     private Runnable onPostDeleted;
     private ProjectModel.CustomStroke currentStroke;
-    private boolean soleraMode = false;
-    private Runnable onSoleraFinished;
-    private double[] soleraP0;
-    private double[] soleraP1;
-    /** Resultado del ultimo trazo de solera (true = se creo una solera). */
-    public boolean lastSoleraOk = false;
 
     private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint gridPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -68,7 +62,7 @@ public class Workshop3DView extends View {
 
         faceFillPaint.setStyle(Paint.Style.FILL);
         faceEdgePaint.setStyle(Paint.Style.STROKE);
-        faceEdgePaint.setStrokeWidth(1.0f);
+        faceEdgePaint.setStrokeWidth(2.0f);
         faceEdgePaint.setStrokeJoin(Paint.Join.MITER);
 
         miterLinePaint.setStyle(Paint.Style.STROKE);
@@ -108,7 +102,6 @@ public class Workshop3DView extends View {
         this.brushMode = enabled;
         if (enabled) {
             this.deletePostMode = false;
-            this.soleraMode = false;
             this.rotX = 0f;
             this.rotY = 0f;
         }
@@ -124,7 +117,6 @@ public class Workshop3DView extends View {
         this.deletePostMode = enabled;
         if (enabled) {
             this.brushMode = false;
-            this.soleraMode = false;
             this.rotX = 0f;
             this.rotY = 0f;
         }
@@ -134,24 +126,6 @@ public class Workshop3DView extends View {
 
     public boolean isDeletePostMode() {
         return deletePostMode;
-    }
-
-    public void setSoleraMode(boolean enabled, Runnable onFinished) {
-        this.soleraMode = enabled;
-        if (enabled) {
-            this.brushMode = false;
-            this.deletePostMode = false;
-            this.rotX = 0f;
-            this.rotY = 0f;
-        }
-        soleraP0 = null;
-        soleraP1 = null;
-        if (onFinished != null || !enabled) this.onSoleraFinished = onFinished;
-        invalidate();
-    }
-
-    public boolean isSoleraMode() {
-        return soleraMode;
     }
 
     private double[] screenToModelCm(float sx, float sy) {
@@ -221,39 +195,6 @@ public class Workshop3DView extends View {
             return true;
         }
 
-        if (soleraMode && model != null) {
-            double[] spt = screenToModelCm(event.getX(), event.getY());
-            int act = event.getAction();
-            if (act == MotionEvent.ACTION_DOWN) {
-                getParent().requestDisallowInterceptTouchEvent(true);
-                soleraP0 = spt;
-                soleraP1 = spt;
-                invalidate();
-                return true;
-            } else if (act == MotionEvent.ACTION_MOVE && soleraP0 != null) {
-                soleraP1 = spt;
-                invalidate();
-                return true;
-            } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
-                getParent().requestDisallowInterceptTouchEvent(false);
-                lastSoleraOk = false;
-                if (act == MotionEvent.ACTION_UP && soleraP0 != null) {
-                    ProjectModel.SoleraSpec sp = GeometryEngine.createSolera(model,
-                            soleraP0[0], soleraP0[1], spt[0], spt[1]);
-                    if (sp != null) {
-                        model.soleras.add(sp);
-                        lastSoleraOk = true;
-                    }
-                }
-                soleraP0 = null;
-                soleraP1 = null;
-                if (onSoleraFinished != null) onSoleraFinished.run();
-                invalidate();
-                return true;
-            }
-            return true;
-        }
-
         if (brushMode && model != null) {
             float x = event.getX();
             float y = event.getY();
@@ -282,8 +223,10 @@ public class Workshop3DView extends View {
                     model.customStrokes.remove(currentStroke);
                     model.activeStrokeIndex = model.customStrokes.size() - 1;
                 } else if (currentStroke != null && currentStroke.postMode != 0) {
-                    // Poste corto: siempre inicia en 1 cm; el boton de tamano lo sube 1 cm por toque.
-                    currentStroke.shortLenCm = 1.0;
+                    // Poste corto: el largo del trazo dibujado define su tamano inicial.
+                    double[] a0 = currentStroke.pointsCm.get(0);
+                    double[] a1 = currentStroke.pointsCm.get(currentStroke.pointsCm.size() - 1);
+                    currentStroke.shortLenCm = Math.max(5.0, Math.round(Math.hypot(a1[0] - a0[0], a1[1] - a0[1])));
                 }
                 currentStroke = null;
                 if (onStrokeFinished != null) {
@@ -352,20 +295,11 @@ public class Workshop3DView extends View {
 
         double frameFace = Math.max(model.frameFaceCm, 2.8);
         double frameDepth = Math.max(model.frameDepthCm, 5.5);
-        double barFace = model.infillFaceCm > 0.05 ? model.infillFaceCm : 2.54;
-        double barDepth = model.infillDepthCm > 0.05 ? model.infillDepthCm : 2.54;
+        double barFace = Math.max(model.infillFaceCm, 2.4);
+        double barDepth = Math.max(model.infillDepthCm, 5.0);
 
         List<Quad3D> outerQuads = new ArrayList<>();
-        boolean ringDrawn = false;
         for (ProjectModel.CutPiece seg : model.outerSegments) {
-            if (model.shape == ProjectModel.ShapeType.CIRCLE && !model.frameRound) {
-                // Marco circular: una sola curva continua (no 64 pedazos).
-                if (!ringDrawn) {
-                    addSmoothRing(outerQuads, frameDepth / 2.0, rx, ry, scale, cx, cy);
-                    ringDrawn = true;
-                }
-                continue;
-            }
             if (model.frameRound) {
                 // Tubo redondo: cilindro sombreado (con el mismo corte a inglete que la pieza).
                 addRoundBar(outerQuads, seg, Math.max(model.frameFaceCm, 0.6) / 2.0, rx, ry, scale, cx, cy,
@@ -385,16 +319,8 @@ public class Workshop3DView extends View {
 
         List<Quad3D> angledQuads = new ArrayList<>();
         List<Quad3D> primaryPostQuads = new ArrayList<>();
-        List<Quad3D> soleraQuads = new ArrayList<>();
 
         for (ProjectModel.CutPiece seg : model.innerSegments) {
-            if (seg.solera) {
-                if (seg.contour2D != null && seg.contour2D.length >= 3) {
-                    addPrismFromPoly(soleraQuads, seg.contour2D, Math.max(seg.depthCm, 0.3) / 2.0, rx, ry, scale, cx, cy,
-                            Color.parseColor("#94A3B8"), Color.parseColor("#475569"), Color.parseColor("#1E293B"));
-                }
-                continue;
-            }
             double dx = seg.x2 - seg.x1;
             double dy = seg.y2 - seg.y1;
             double len = Math.hypot(dx, dy);
@@ -406,8 +332,8 @@ public class Workshop3DView extends View {
             boolean hasContour = seg.contour2D != null && seg.contour2D.length >= 3;
             // Cada poste usa su propio material (normal o alterno): forma, grosor y color.
             boolean pRound = model.roundOf(seg);
-            double pFace = seg.alt ? (model.altFaceCm > 0.05 ? model.altFaceCm : 2.54) : barFace;
-            double pDepth = seg.alt ? (model.altDepthCm > 0.05 ? model.altDepthCm : 2.54) : barDepth;
+            double pFace = seg.alt ? Math.max(model.altFaceCm, 2.4) : barFace;
+            double pDepth = seg.alt ? Math.max(model.altDepthCm, 5.0) : barDepth;
             int cMain = Color.parseColor(seg.alt ? "#34D399" : (isAngled ? "#F59E0B" : "#FBBF24"));
             int cSide = Color.parseColor(seg.alt ? "#047857" : "#B45309");
             int cEdge = Color.parseColor(seg.alt ? "#022C22" : "#451A03");
@@ -418,11 +344,11 @@ public class Workshop3DView extends View {
             }
             if (isAngled) {
                 if (hasContour) {
-                    addPrismFromPoly(angledQuads, seg.contour2D, pDepth / 2.0, rx, ry, scale, cx, cy,
+                    addPrismFromPoly(angledQuads, seg.contour2D, (pDepth * 0.9) / 2.0, rx, ry, scale, cx, cy,
                             cMain, cSide, cEdge);
                 } else {
                     addExtendedBarQuads(angledQuads, seg.x1, seg.y1, seg.x2, seg.y2,
-                            pFace, pDepth, 0.0, rx, ry, scale, cx, cy,
+                            pFace, pDepth * 0.9, 0.0, rx, ry, scale, cx, cy,
                             cMain, cSide, cEdge);
                 }
             } else {
@@ -439,11 +365,7 @@ public class Workshop3DView extends View {
 
         drawSortedQuads(canvas, angledQuads);
         drawSortedQuads(canvas, primaryPostQuads);
-        drawSortedQuads(canvas, soleraQuads);
         drawSortedQuads(canvas, outerQuads);
-        if (model.shape == ProjectModel.ShapeType.CIRCLE && !model.frameRound) {
-            drawRingOutline(canvas, frameDepth / 2.0, rx, ry, scale, cx, cy);
-        }
 
         if ((model.shape == ProjectModel.ShapeType.RECTANGLE || model.shape == ProjectModel.ShapeType.DOOR3)
                 && model.frameMitreCut && !model.frameRound) {
@@ -484,19 +406,11 @@ public class Workshop3DView extends View {
             }
         }
 
-        if (soleraMode && soleraP0 != null && soleraP1 != null) {
-            float[] sa = project3D(soleraP0[0], soleraP0[1], 0.5, rx, ry, scale, cx, cy);
-            float[] sb = project3D(soleraP1[0], soleraP1[1], 0.5, rx, ry, scale, cx, cy);
-            canvas.drawLine(sa[0], sa[1], sb[0], sb[1], brushPaint);
-        }
-
         String profDims = LocalizationHelper.formatProfileDims(
                 model.frameSideAIn, model.frameSideBIn, model.frameEdgeOn, model.unitSystem);
         String hud;
         if (deletePostMode) {
             hud = "TOCA UN POSTE PARA BORRAR | " + profDims;
-        } else if (soleraMode) {
-            hud = "SOLERA: DIBUJA SOBRE LOS POSTES CORTOS | " + profDims;
         } else if (brushMode) {
             hud = "PINCEL ACTIVO | " + profDims;
         } else {
@@ -684,59 +598,6 @@ public class Workshop3DView extends View {
         }
     }
 
-    private static final int RING_SEGS = 120;
-
-    private double ringInnerR() {
-        return Math.max(1.0, model.innerWidthCm / 2.0);
-    }
-
-    private double ringOuterR() {
-        return ringInnerR() + (model.frameFaceCm > 0.0 ? model.frameFaceCm : 2.54);
-    }
-
-    /** Aro continuo: sectores muy finos del mismo color, sin lineas de union entre ellos. */
-    private void addSmoothRing(List<Quad3D> out, double hz, double rx, double ry, float scale, float cx, float cy) {
-        double rIn = ringInnerR();
-        double rOut = ringOuterR();
-        int frontC = Color.parseColor("#CBD5E1");
-        int wallC = Color.parseColor("#64748B");
-        for (int i = 0; i < RING_SEGS; i++) {
-            double a0 = 2.0 * Math.PI * i / RING_SEGS;
-            double a1 = 2.0 * Math.PI * (i + 1) / RING_SEGS;
-            double c0 = Math.cos(a0);
-            double s0 = Math.sin(a0);
-            double c1 = Math.cos(a1);
-            double s1 = Math.sin(a1);
-            double[] f0o = project3DWithZ(rOut * c0, rOut * s0, hz, rx, ry, scale, cx, cy);
-            double[] f1o = project3DWithZ(rOut * c1, rOut * s1, hz, rx, ry, scale, cx, cy);
-            double[] f1i = project3DWithZ(rIn * c1, rIn * s1, hz, rx, ry, scale, cx, cy);
-            double[] f0i = project3DWithZ(rIn * c0, rIn * s0, hz, rx, ry, scale, cx, cy);
-            double[] b0o = project3DWithZ(rOut * c0, rOut * s0, -hz, rx, ry, scale, cx, cy);
-            double[] b1o = project3DWithZ(rOut * c1, rOut * s1, -hz, rx, ry, scale, cx, cy);
-            double[] b1i = project3DWithZ(rIn * c1, rIn * s1, -hz, rx, ry, scale, cx, cy);
-            double[] b0i = project3DWithZ(rIn * c0, rIn * s0, -hz, rx, ry, scale, cx, cy);
-            out.add(makeQuad(f0o, f1o, f1i, f0i, frontC, frontC));
-            out.add(makeQuad(b0o, b1o, b1i, b0i, wallC, wallC));
-            out.add(makeQuad(f0o, f1o, b1o, b0o, wallC, wallC));
-            out.add(makeQuad(f0i, f1i, b1i, b0i, wallC, wallC));
-        }
-    }
-
-    private void drawRingOutline(Canvas canvas, double hz, double rx, double ry, float scale, float cx, float cy) {
-        double[] radii = new double[]{ringOuterR(), ringInnerR()};
-        for (double r : radii) {
-            Path p = new Path();
-            for (int i = 0; i <= RING_SEGS; i++) {
-                double a = 2.0 * Math.PI * i / RING_SEGS;
-                float[] pt = project3D(r * Math.cos(a), r * Math.sin(a), hz, rx, ry, scale, cx, cy);
-                if (i == 0) p.moveTo(pt[0], pt[1]);
-                else p.lineTo(pt[0], pt[1]);
-            }
-            p.close();
-            canvas.drawPath(p, miterLinePaint);
-        }
-    }
-
     private void addMiteredRectangleFrameQuads(List<Quad3D> out,
                                                double innerW, double innerH,
                                                double frameFace, double frameDepth,
@@ -845,3 +706,5 @@ public class Workshop3DView extends View {
         return new float[]{(float) p[0], (float) p[1]};
     }
 }
+
+

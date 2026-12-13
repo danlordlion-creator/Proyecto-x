@@ -104,8 +104,6 @@ public class ProjectModel {
         public String sigKey = "";
         /** true = la pieza (grupo Interior) es del material alterno (intercalado redondo / cuadrado). */
         public boolean alt = false;
-        /** true = solera (barra plana que cruza un grupo de postes cortos). */
-        public boolean solera = false;
 
         public CutPiece(String group, String profileName, int quantity, double lengthCm, String cutAngles,
                         double x1, double y1, double x2, double y2) {
@@ -119,21 +117,6 @@ public class ProjectModel {
             this.x2 = x2;
             this.y2 = y2;
         }
-    }
-
-    /** Solera dibujada a mano sobre un grupo de postes cortos (y su espejo en el grupo opuesto). */
-    public static class SoleraSpec {
-        /** true = solera horizontal (cruza postes verticales); false = vertical (cruza postes horizontales). */
-        public boolean horizontal = true;
-        /** Lado del grupo donde se dibujo: +1 arriba / derecha, -1 abajo / izquierda. */
-        public int side = 1;
-        /** Distancia (cm) del borde interior del marco a la cara cercana de la solera. */
-        public double distCm = 0.0;
-        public double minDistCm = 0.0;
-        public double maxDistCm = 0.0;
-        public int groupStroke = -1;
-        /** Grupo opuesto identico donde se pone la solera en espejo (-1 = sin espejo). */
-        public int mirrorStroke = -1;
     }
 
     public static class StockResult {
@@ -204,16 +187,6 @@ public class ProjectModel {
     public double altFaceCm = 2.54;
     public double altDepthCm = 2.54;
 
-    /** Material de las soleras (seccion de soleras, dentro de Materiales Intercalados). */
-    public String soleraProfileName = "Solera 1/4\" x 1\"";
-    public String soleraGauge = "";
-    public String soleraMaterialDesc = "Solera 1/4\" x 1\"";
-    public double soleraFaceCm = 2.54;
-    public double soleraDepthCm = 0.64;
-    public double soleraStockPrice = 240.0;
-    /** Pares de soleras dibujados; el ultimo es el "turno" (el unico que mueve el boton Distancia al marco). */
-    public final List<SoleraSpec> soleras = new ArrayList<>();
-
     /** Modo de dibujo del pincel para los trazos NUEVOS: 0 = largo, 1 = corto, 2 = cortos intercalados con largos. */
     public int brushPostMode = 0;
     /** Pincel intercalado activo para los trazos NUEVOS. */
@@ -253,25 +226,20 @@ public class ProjectModel {
     public StockResult infillStockResult;
     /** Tramos del material alterno (null si no hay piezas del material alterno). */
     public StockResult altStockResult;
-    /** Tramos de las soleras (null si no hay soleras). */
-    public StockResult soleraStockResult;
     public double totalPurchaseCost;
     public double totalExtrasCost;
     public double totalProjectQuote;
 
     /** Ancho de cara (cm) de una pieza interior: del material normal o del alterno. */
     public double faceOf(CutPiece p) {
-        if (p != null && p.solera) return p.widthCm;
         return (p != null && p.alt) ? altFaceCm : infillFaceCm;
     }
 
     public double depthOf(CutPiece p) {
-        if (p != null && p.solera) return p.depthCm;
         return (p != null && p.alt) ? altDepthCm : infillDepthCm;
     }
 
     public boolean roundOf(CutPiece p) {
-        if (p != null && p.solera) return false;
         return (p != null && p.alt) ? altRound : infillRound;
     }
 
@@ -281,3 +249,5 @@ public class ProjectModel {
      */
     public List<GapDimensions.Gap> pdfGaps = null;
 }
+
+

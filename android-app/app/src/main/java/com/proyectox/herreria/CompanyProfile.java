@@ -103,3 +103,5 @@ public final class CompanyProfile {
         return new File(ctx.getFilesDir(), LOGO_FILE);
     }
 }
+
+

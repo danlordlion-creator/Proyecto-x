@@ -168,11 +168,6 @@ public class BasicPdfExporter {
                 c.drawText(PdfDesignPainter.fit("Alterno: " + m.altMaterialDesc, body, colW), colL, iy, body);
                 c.drawText(PdfDesignPainter.fit("Alterno: " + m.altGauge, body, colW), colR, iy, body);
             }
-            if (m.soleraStockResult != null) {
-                iy += 14f;
-                c.drawText(PdfDesignPainter.fit("Solera: " + m.soleraMaterialDesc, body, colW), colL, iy, body);
-                c.drawText(PdfDesignPainter.fit("Solera: " + m.soleraGauge, body, colW), colR, iy, body);
-            }
         } else {
             c.drawText("Relleno: sin relleno (solo marco)", colL, iy, body);
         }
@@ -216,3 +211,5 @@ public class BasicPdfExporter {
         c.drawLine(x, y, x + 2.5f, y + dir * 6f, p);
     }
 }
+
+

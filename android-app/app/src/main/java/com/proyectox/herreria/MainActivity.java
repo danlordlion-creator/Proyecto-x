@@ -49,14 +49,6 @@ public class MainActivity extends AppCompatActivity {
     private LinearLayout llAltBlock;
     private Spinner spAltTemplate, spAltMaterial, spAltProfile, spAltGauge;
     private EditText etAltPrice;
-    private LinearLayout llSoleraBlock;
-    private Spinner spSoleraType, spSoleraSize, spSoleraGauge;
-    private EditText etSoleraPrice;
-    private Button btnSolera, btnSoleraDistMinus, btnSoleraDistPlus;
-    private TextView tvSoleraDist;
-    /** El cambio de la lista "Barrote diseno interior" lo hizo el codigo (no la persona). */
-    private boolean ignoreBrushPick = false;
-    private int lastInfillPos = 0;
     /** true cuando la persona ya eligio a mano el material alterno (si no, se propone el tipo contrario). */
     private boolean altCustom = false;
 
@@ -80,7 +72,6 @@ public class MainActivity extends AppCompatActivity {
      * (intentando conservar el mismo calibre si existe en la nueva medida).
      */
     private final class MaterialPicker {
-        final List<MaterialCatalog.Category> cats;
         final Spinner spType;
         final Spinner spSize;
         final Spinner spGauge;
@@ -103,9 +94,8 @@ public class MainActivity extends AppCompatActivity {
             updateFree();
         }
 
-        MaterialPicker(List<MaterialCatalog.Category> catList, Spinner type, Spinner size, Spinner gauge, EditText free,
+        MaterialPicker(Spinner type, Spinner size, Spinner gauge, EditText free,
                        int typeIndex, int sizeIndex, int gaugeIndex) {
-            cats = catList;
             spType = type;
             spSize = size;
             spGauge = gauge;
@@ -115,7 +105,7 @@ public class MainActivity extends AppCompatActivity {
             gaugeIdx = gaugeIndex;
 
             spType.setAdapter(new ArrayAdapter<>(MainActivity.this,
-                    android.R.layout.simple_spinner_dropdown_item, cats));
+                    android.R.layout.simple_spinner_dropdown_item, MaterialCatalog.CATEGORIES));
             spType.setSelection(typeIdx);
             bindSizes();
             bindGauges();
@@ -176,7 +166,7 @@ public class MainActivity extends AppCompatActivity {
         }
 
         MaterialCatalog.Category category() {
-            return cats.get(typeIdx);
+            return MaterialCatalog.CATEGORIES.get(typeIdx);
         }
 
         MaterialCatalog.Size size() {
@@ -215,7 +205,6 @@ public class MainActivity extends AppCompatActivity {
     private MaterialPicker framePicker;
     private MaterialPicker infillPicker;
     private MaterialPicker altPicker;
-    private MaterialPicker soleraPicker;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -255,15 +244,6 @@ public class MainActivity extends AppCompatActivity {
         spAltProfile = findViewById(R.id.spAltProfile);
         spAltGauge = findViewById(R.id.spAltGauge);
         etAltPrice = findViewById(R.id.etAltPrice);
-        llSoleraBlock = findViewById(R.id.llSoleraBlock);
-        spSoleraType = findViewById(R.id.spSoleraType);
-        spSoleraSize = findViewById(R.id.spSoleraSize);
-        spSoleraGauge = findViewById(R.id.spSoleraGauge);
-        etSoleraPrice = findViewById(R.id.etSoleraPrice);
-        btnSolera = findViewById(R.id.btnSolera);
-        btnSoleraDistMinus = findViewById(R.id.btnSoleraDistMinus);
-        btnSoleraDistPlus = findViewById(R.id.btnSoleraDistPlus);
-        tvSoleraDist = findViewById(R.id.tvSoleraDist);
 
         spLanguage = findViewById(R.id.spLanguage);
         spUnitSystem = findViewById(R.id.spUnitSystem);
@@ -335,24 +315,17 @@ public class MainActivity extends AppCompatActivity {
                 ? LocalizationHelper.formatShortLength(shortLenOf(s), model.unitSystem) : "—");
         btnShortMinus.setAlpha(shortActive ? 1f : 0.4f);
         btnShortPlus.setAlpha(shortActive ? 1f : 0.4f);
-
-        btnSolera.setText(workshop3DView.isSoleraMode() ? "Dibujar solera: ON" : "Dibujar solera: OFF");
-        ProjectModel.SoleraSpec sol = model.soleras.isEmpty() ? null : model.soleras.get(model.soleras.size() - 1);
-        tvSoleraDist.setText(sol == null ? "—"
-                : LocalizationHelper.formatShortLength(sol.distCm, model.unitSystem));
-        btnSoleraDistMinus.setAlpha(sol != null ? 1f : 0.4f);
-        btnSoleraDistPlus.setAlpha(sol != null ? 1f : 0.4f);
     }
 
     /** Largo actual (cm) de los postes cortos de un grupo (igual que el que usa el motor si aun no se define). */
     private double shortLenOf(ProjectModel.CustomStroke s) {
         if (s.shortLenCm > 0.0) return s.shortLenCm;
-        return 1.0;
+        return Math.max(5.0, Math.min(model.innerWidthCm, model.innerHeightCm) / 3.0);
     }
 
-    /** Paso del control de tamano de postes cortos: 1 cm por toque. */
+    /** Paso del control de tamano de postes cortos: 5 cm (o 2 pulgadas en imperial). */
     private double shortStepCm() {
-        return 1.0;
+        return model.unitSystem == ProjectModel.UnitSystem.IMPERIAL ? 5.08 : 5.0;
     }
 
     private void setupLocaleAndUnitsSpinners() {
@@ -475,9 +448,7 @@ public class MainActivity extends AppCompatActivity {
                 ProjectModel.InfillType.CROSS_X.label,
                 ProjectModel.InfillType.PIZZA_RADIAL.label,
                 ProjectModel.InfillType.CUSTOM_BRUSH.label,
-                ProjectModel.InfillType.NONE.label,
-                "Cuadrícula horizontal (Sentido 1 + Sentido 2)",
-                "Cuadrícula en diagonal (Sentido 1 + Sentido 2)"
+                ProjectModel.InfillType.NONE.label
         };
         spInfillType.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, infills));
 
@@ -486,14 +457,14 @@ public class MainActivity extends AppCompatActivity {
         int fSize = MaterialCatalog.sizeIndex(MaterialCatalog.CATEGORIES.get(fCat), "2\" x 1\"");
         int fGauge = MaterialCatalog.gaugeIndexStartingWith(
                 MaterialCatalog.CATEGORIES.get(fCat).sizes.get(fSize), "Cal. 16 ");
-        framePicker = new MaterialPicker(MaterialCatalog.mainCategories(), spFrameMaterial, spFrameProfile, spFrameGauge, etFrameGauge,
+        framePicker = new MaterialPicker(spFrameMaterial, spFrameProfile, spFrameGauge, etFrameGauge,
                 fCat, fSize, fGauge);
 
         int iCat = MaterialCatalog.categoryIndex("PTR Cuadrado");
         int iSize = MaterialCatalog.sizeIndex(MaterialCatalog.CATEGORIES.get(iCat), "1\" x 1\"");
         int iGauge = MaterialCatalog.gaugeIndexStartingWith(
                 MaterialCatalog.CATEGORIES.get(iCat).sizes.get(iSize), "Cal. 18 ");
-        infillPicker = new MaterialPicker(MaterialCatalog.mainCategories(), spInfillMaterial, spInfillProfile, spInfillGauge, null,
+        infillPicker = new MaterialPicker(spInfillMaterial, spInfillProfile, spInfillGauge, null,
                 iCat, iSize, iGauge);
 
         // Material alterno (segundo material del pincel intercalado y de las plantillas A / B).
@@ -502,13 +473,8 @@ public class MainActivity extends AppCompatActivity {
         int altSize = altDef[1];
         int altGauge = MaterialCatalog.matchGauge(MaterialCatalog.CATEGORIES.get(altDef[0]).sizes.get(altSize),
                 infillPicker.gauge().label);
-        altPicker = new MaterialPicker(MaterialCatalog.CATEGORIES, spAltMaterial, spAltProfile, spAltGauge, null, altDef[0], altSize, altGauge);
+        altPicker = new MaterialPicker(spAltMaterial, spAltProfile, spAltGauge, null, altDef[0], altSize, altGauge);
         altPicker.onUserPick = () -> altCustom = true;
-
-        // Soleras: su propia medida y grosor (catalogo exclusivo de materiales intercalados).
-        List<MaterialCatalog.Category> soleraCats = MaterialCatalog.soleraCategories();
-        soleraPicker = new MaterialPicker(soleraCats, spSoleraType, spSoleraSize, spSoleraGauge, null,
-                0, MaterialCatalog.soleraDefaultSize(soleraCats.get(0)), 0);
 
         spAltTemplate.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, new String[]{
                 "Sin intercalar",
@@ -548,14 +514,7 @@ public class MainActivity extends AppCompatActivity {
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
                 if (syncingInputs) return;
                 if (parent == spInfillType && position == 6) {
-                    lastInfillPos = 6;
-                    if (ignoreBrushPick) {
-                        // Lo cambio el codigo (Borrar Poste / Pincel): no se vuelve a cambiar de modo.
-                        ignoreBrushPick = false;
-                        recalculateAll();
-                    } else {
-                        enableBrush(true);
-                    }
+                    enableBrush(true);
                     return;
                 }
                 if (parent == spInfillType && position == 3 && model.infillType != ProjectModel.InfillType.CROSS_HV) {
@@ -566,22 +525,6 @@ public class MainActivity extends AppCompatActivity {
                     tvBarCount.setText("1");
                     tvSecondCount.setText("1");
                 }
-                if (parent == spInfillType && position == 4 && lastInfillPos != 4) {
-                    // Equis: arranca con la X de siempre; con Sentido 1 / Sentido 2 se agregan diagonales.
-                    model.infillCount = 1;
-                    model.secondCount = 1;
-                    tvBarCount.setText("1");
-                    tvSecondCount.setText("1");
-                }
-                if (parent == spInfillType && (position == 8 || position == 9) && lastInfillPos != position) {
-                    // Cuadriculas: arrancan con 3 y 3; Sentido 1 / Sentido 2 ajustan la luz.
-                    model.infillCount = 3;
-                    model.secondCount = 3;
-                    tvBarCount.setText("3");
-                    tvSecondCount.setText("3");
-                    cbSecondDirection.setChecked(true);
-                }
-                if (parent == spInfillType) lastInfillPos = position;
                 recalculateAll();
             }
 
@@ -595,9 +538,10 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void enableBrush(boolean on) {
-        if (on && spInfillType.getSelectedItemPosition() != 6) {
-            ignoreBrushPick = true;
+        if (on) {
+            syncingInputs = true;
             spInfillType.setSelection(6);
+            syncingInputs = false;
         }
         workshop3DView.setBrushMode(on, this::recalculateAll);
         recalculateAll();
@@ -605,9 +549,10 @@ public class MainActivity extends AppCompatActivity {
 
     private void toggleDeletePostMode() {
         boolean next = !workshop3DView.isDeletePostMode();
-        if (next && spInfillType.getSelectedItemPosition() != 6) {
-            ignoreBrushPick = true;
+        if (next) {
+            syncingInputs = true;
             spInfillType.setSelection(6);
+            syncingInputs = false;
         }
         workshop3DView.setDeletePostMode(next, this::recalculateAll);
         recalculateAll();
@@ -616,19 +561,16 @@ public class MainActivity extends AppCompatActivity {
     private void setupButtons() {
         findViewById(R.id.btnView2D).setOnClickListener(v -> {
             workshop3DView.setDeletePostMode(false, null);
-            workshop3DView.setSoleraMode(false, null);
             enableBrush(false);
             workshop3DView.setPresetView(0f, 0f);
         });
         findViewById(R.id.btnView3D).setOnClickListener(v -> {
             workshop3DView.setDeletePostMode(false, null);
-            workshop3DView.setSoleraMode(false, null);
             enableBrush(false);
             workshop3DView.setPresetView(-24f, 32f);
         });
         findViewById(R.id.btnViewEdge).setOnClickListener(v -> {
             workshop3DView.setDeletePostMode(false, null);
-            workshop3DView.setSoleraMode(false, null);
             enableBrush(false);
             workshop3DView.setPresetView(-12f, 75f);
         });
@@ -640,8 +582,6 @@ public class MainActivity extends AppCompatActivity {
             model.customStrokes.clear();
             model.activeStrokeIndex = -1;
             model.brushTiltAdjustDeg = 0.0;
-            model.soleras.clear();
-            workshop3DView.setSoleraMode(false, null);
             workshop3DView.setDeletePostMode(false, null);
             recalculateAll();
         });
@@ -789,33 +729,6 @@ public class MainActivity extends AppCompatActivity {
         btnShortMinus.setOnClickListener(v -> changeShortLen(-1));
         btnShortPlus.setOnClickListener(v -> changeShortLen(1));
 
-        btnSolera.setOnClickListener(v -> {
-            boolean next = !workshop3DView.isSoleraMode();
-            if (next) {
-                boolean anyShort = false;
-                for (ProjectModel.CustomStroke st : model.customStrokes) {
-                    if (st.postMode != 0) anyShort = true;
-                }
-                if (!anyShort) {
-                    Toast.makeText(this, "Primero dibuja un grupo de postes cortos", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-            }
-            workshop3DView.setSoleraMode(next, () -> {
-                if (!workshop3DView.lastSoleraOk) {
-                    Toast.makeText(this, "Dibuja la solera cruzando los postes cortos", Toast.LENGTH_SHORT).show();
-                }
-                recalculateAll();
-            });
-            if (next) {
-                Toast.makeText(this, "Dibuja la solera atravesando los postes cortos, en el punto exacto que quieras",
-                        Toast.LENGTH_LONG).show();
-            }
-            recalculateAll();
-        });
-        btnSoleraDistMinus.setOnClickListener(v -> changeSoleraDist(-1));
-        btnSoleraDistPlus.setOnClickListener(v -> changeSoleraDist(1));
-
         cbOuterMeasure.setOnCheckedChangeListener((b, c) -> recalculateAll());
         cbMitreCut.setOnCheckedChangeListener((b, c) -> recalculateAll());
         cbFrameEdgeOn.setOnCheckedChangeListener((b, c) -> recalculateAll());
@@ -839,28 +752,8 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         double max = Math.max(10.0, Math.hypot(model.innerWidthCm, model.innerHeightCm));
-        s.shortLenCm = Math.max(1.0, Math.min(max, shortLenOf(s) + dir * shortStepCm()));
+        s.shortLenCm = Math.max(3.0, Math.min(max, shortLenOf(s) + dir * shortStepCm()));
         recalculateAll();
-    }
-
-    /** Distancia al marco: 1 cm por toque, solo para el ultimo par de soleras dibujado (el "turno"). */
-    private void changeSoleraDist(int dir) {
-        if (model.soleras.isEmpty()) {
-            Toast.makeText(this, "Dibuja una solera sobre postes cortos primero", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        ProjectModel.SoleraSpec s = model.soleras.get(model.soleras.size() - 1);
-        s.distCm = Math.max(s.minDistCm, Math.min(s.maxDistCm, s.distCm + dir * 1.0));
-        recalculateAll();
-    }
-
-    /** La seccion de soleras se ve cuando hay postes cortos o soleras dibujadas. */
-    private boolean soleraInUse() {
-        if (!model.soleras.isEmpty()) return true;
-        for (ProjectModel.CustomStroke st : model.customStrokes) {
-            if (st.postMode != 0) return true;
-        }
-        return false;
     }
 
     /** Si hay que usar el material alterno (pincel intercalado, plantilla o grupos ya dibujados con el). */
@@ -888,8 +781,6 @@ public class MainActivity extends AppCompatActivity {
         else if (iIdx == 4) model.infillType = ProjectModel.InfillType.CROSS_X;
         else if (iIdx == 5) model.infillType = ProjectModel.InfillType.PIZZA_RADIAL;
         else if (iIdx == 6) model.infillType = ProjectModel.InfillType.CUSTOM_BRUSH;
-        else if (iIdx == 8) model.infillType = ProjectModel.InfillType.HORIZONTAL;
-        else if (iIdx == 9) model.infillType = ProjectModel.InfillType.DIAGONAL;
         else model.infillType = ProjectModel.InfillType.NONE;
 
         MaterialCatalog.Size fp = framePicker.size();
@@ -926,15 +817,6 @@ public class MainActivity extends AppCompatActivity {
         model.altTemplate = spAltTemplate.getSelectedItemPosition();
         llAltBlock.setVisibility(altInUse() ? View.VISIBLE : View.GONE);
 
-        MaterialCatalog.Size sp = soleraPicker.size();
-        model.soleraProfileName = sp.profileName;
-        model.soleraMaterialDesc = sp.pdfDesc;
-        model.soleraGauge = soleraPicker.gaugeText();
-        model.soleraFaceCm = sp.sideBIn * 2.54;
-        model.soleraDepthCm = sp.sideAIn * 2.54;
-        model.soleraStockPrice = Math.max(0.0, parseDouble(etSoleraPrice, 240.0));
-        llSoleraBlock.setVisibility(soleraInUse() ? View.VISIBLE : View.GONE);
-
         double rawW = parseDouble(etWidthCm, 100.0);
         double rawH = parseDouble(etHeightCm, 100.0);
         model.widthCm = LocalizationHelper.toCmFromInput(rawW, model.unitSystem);
@@ -943,7 +825,7 @@ public class MainActivity extends AppCompatActivity {
         model.isOuterMeasure = cbOuterMeasure.isChecked();
         model.frameMitreCut = cbMitreCut.isChecked();
         model.frameEdgeOn = cbFrameEdgeOn.isChecked();
-        model.enableSecondDirection = cbSecondDirection.isChecked() || iIdx == 8 || iIdx == 9;
+        model.enableSecondDirection = cbSecondDirection.isChecked();
         model.showCenterHubCircle = cbShowCenterHub.isChecked();
 
         double rawStockLen = Math.max(0.5, parseDouble(etFrameStockLen, 6.0));
@@ -995,10 +877,6 @@ public class MainActivity extends AppCompatActivity {
         if (model.altStockResult != null) {
             sb.append("\n");
             appendStockText(sb, model.altStockResult);
-        }
-        if (model.soleraStockResult != null) {
-            sb.append("\n");
-            appendStockText(sb, model.soleraStockResult);
         }
 
         sb.append("\n=== RESUMEN DE COSTOS ===\n");
@@ -1155,3 +1033,5 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 }
+
+
