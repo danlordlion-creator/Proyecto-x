@@ -288,61 +288,6 @@
                 android:textSize="12sp" />
         </LinearLayout>
 
-        <Button
-            android:id="@+id/btnSoleraTool"
-            android:layout_width="match_parent"
-            android:layout_height="42dp"
-            android:layout_marginTop="4dp"
-            android:backgroundTint="#60A5FA"
-            android:maxLines="1"
-            android:text="Solera: OFF"
-            android:textColor="#0F172A"
-            android:textSize="11sp"
-            android:textStyle="bold" />
-
-        <LinearLayout
-            android:id="@+id/llSoleraDist"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:gravity="center_vertical"
-            android:visibility="gone"
-            android:layout_marginTop="4dp"
-            android:layout_marginBottom="8dp">
-
-            <TextView
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1.2"
-                android:text="Distancia al marco:"
-                android:textColor="#E2E8F0"
-                android:textSize="12sp" />
-
-            <Button
-                android:id="@+id/btnSoleraDistMinus"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:text="-"
-                android:textSize="12sp" />
-
-            <TextView
-                android:id="@+id/tvSoleraDist"
-                android:layout_width="110dp"
-                android:layout_height="wrap_content"
-                android:gravity="center"
-                android:text="—"
-                android:textColor="#38BDF8"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-
-            <Button
-                android:id="@+id/btnSoleraDistPlus"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:text="+"
-                android:textSize="12sp" />
-        </LinearLayout>
-
         <TextView
             android:id="@+id/tvLiveBanner"
             android:layout_width="match_parent"

@@ -28,14 +28,12 @@ public final class PieceNumbering {
         final String group;
         final String sig;
         final boolean alt;
-        final String mat;
         double minLen;
         double maxLen;
         final List<ProjectModel.CutPiece> members = new ArrayList<>();
         int number;
 
-        Cls(String group, String sig, double len, boolean alt, String mat) {
-            this.mat = mat;
+        Cls(String group, String sig, double len, boolean alt) {
             this.group = group;
             this.sig = sig;
             this.alt = alt;
@@ -72,13 +70,13 @@ public final class PieceNumbering {
                 Cls found = null;
                 for (Cls c : groupClasses) {
                     // Piezas de otro material (intercalado redondo / cuadrado) nunca comparten numero.
-                    if (c.alt == p.alt && c.mat.equals(p.matKey()) && c.sig.equals(p.sigKey) && Math.abs(p.lengthCm - c.minLen) <= LEN_TOL_CM) {
+                    if (c.alt == p.alt && c.sig.equals(p.sigKey) && Math.abs(p.lengthCm - c.minLen) <= LEN_TOL_CM) {
                         found = c;
                         break;
                     }
                 }
                 if (found == null) {
-                    found = new Cls(group, p.sigKey, p.lengthCm, p.alt, p.matKey());
+                    found = new Cls(group, p.sigKey, p.lengthCm, p.alt);
                     groupClasses.add(found);
                 }
                 found.members.add(p);
@@ -95,8 +93,6 @@ public final class PieceNumbering {
                     int cs = a.sig.compareTo(b.sig);
                     if (cs != 0) return cs;
                     if (a.alt != b.alt) return a.alt ? 1 : -1;
-                    int cm = a.mat.compareTo(b.mat);
-                    if (cm != 0) return cm;
                     return 0;
                 }
             });
@@ -152,8 +148,6 @@ public final class PieceNumbering {
             row.label = first.label;
             row.sigKey = c.sig;
             row.alt = c.alt;
-            row.mat = first.mat;
-            row.kind = first.kind;
             grouped.add(row);
         }
         m.cutList.clear();

@@ -62,49 +62,6 @@ public class ProjectModel {
         public double shortLenCm = 0.0;
         /** Pincel intercalado: el grupo alterna el material elegido con el material alterno. */
         public boolean altMaterial = false;
-        /** Material "normal" y material alterno tal como estaban al dibujar este grupo (no cambian si luego se elige otro). */
-        public MatSnap mainMat = null;
-        public MatSnap altMat = null;
-    }
-
-    /** Foto de un material (perfil + calibre + medidas) para que lo ya dibujado no cambie al elegir otro material. */
-    public static class MatSnap {
-        public String profileName = "";
-        public String gauge = "";
-        public String desc = "";
-        public double sideAIn = 1.0;
-        public double sideBIn = 1.0;
-        public boolean edgeOn = true;
-        public boolean round = false;
-        public double stockPrice = 0.0;
-        public double faceCm = 2.54;
-        public double depthCm = 2.54;
-
-        public String key() {
-            return profileName + "|" + gauge;
-        }
-
-        public boolean isSolera() {
-            return profileName != null && profileName.startsWith("Solera");
-        }
-    }
-
-    /**
-     * Solera dibujada a mano: una sola pieza entera, detras de los postes cortos de un grupo.
-     * Si existe un grupo identico y opuesto (arriba/abajo o izquierda/derecha), el motor agrega la solera en espejo.
-     */
-    public static class Solera {
-        /** Punto exacto dibujado (centro del trazo) y direccion del eje de la solera (multiplo de 45 grados). */
-        public double cx, cy;
-        public double angleDeg;
-        public MatSnap mat;
-        /** Ajuste "Distancia al marco": positivo = la solera se aleja del marco, negativo = se acerca. */
-        public double offsetCm = 0.0;
-        public int groupIdx = -1;
-        // Resultado del ultimo calculo
-        public boolean valid = false;
-        public boolean mirrored = false;
-        public double distFrameCm = 0.0;
     }
 
     public static class EndCapGeometry {
@@ -147,16 +104,6 @@ public class ProjectModel {
         public String sigKey = "";
         /** true = la pieza (grupo Interior) es del material alterno (intercalado redondo / cuadrado). */
         public boolean alt = false;
-        /** Material propio de la pieza (null = el material de relleno / alterno actual). */
-        public MatSnap mat = null;
-        /** 0 = poste / barrote, 1 = solera (va detras de los postes, nunca en tramos). */
-        public int kind = 0;
-
-        /** Clave de material: dos piezas con la misma clave son del mismo material. */
-        public String matKey() {
-            if (mat != null) return mat.key();
-            return alt ? "#ALT" : "#MAIN";
-        }
 
         public CutPiece(String group, String profileName, int quantity, double lengthCm, String cutAngles,
                         double x1, double y1, double x2, double y2) {
@@ -246,8 +193,6 @@ public class ProjectModel {
     public boolean brushAltOn = false;
 
     public final List<CustomStroke> customStrokes = new ArrayList<>();
-    /** Soleras dibujadas (la ultima es la "en turno": la unica que ajusta la distancia al marco). */
-    public final List<Solera> soleras = new ArrayList<>();
     public int activeStrokeIndex = -1;
     public double brushTiltAdjustDeg = 0.0;
     public int maxAllowedCopiesForActiveStroke = 40;
@@ -281,60 +226,21 @@ public class ProjectModel {
     public StockResult infillStockResult;
     /** Tramos del material alterno (null si no hay piezas del material alterno). */
     public StockResult altStockResult;
-    /** Tramos de otros materiales ya dibujados (los que ya no son el relleno ni el alterno actuales). */
-    public List<StockResult> extraStockResults = new ArrayList<>();
     public double totalPurchaseCost;
     public double totalExtrasCost;
     public double totalProjectQuote;
 
     /** Ancho de cara (cm) de una pieza interior: del material normal o del alterno. */
     public double faceOf(CutPiece p) {
-        if (p != null && p.mat != null) return p.mat.faceCm;
         return (p != null && p.alt) ? altFaceCm : infillFaceCm;
     }
 
     public double depthOf(CutPiece p) {
-        if (p != null && p.mat != null) return p.mat.depthCm;
         return (p != null && p.alt) ? altDepthCm : infillDepthCm;
     }
 
     public boolean roundOf(CutPiece p) {
-        if (p != null && p.mat != null) return p.mat.round;
         return (p != null && p.alt) ? altRound : infillRound;
-    }
-
-    private static MatSnap snapOf(String profile, String gauge, String desc, double a, double b,
-                                  boolean edgeOn, boolean round, double price) {
-        MatSnap k = new MatSnap();
-        k.profileName = profile;
-        k.gauge = gauge;
-        k.desc = desc;
-        k.sideAIn = a;
-        k.sideBIn = b;
-        k.edgeOn = edgeOn;
-        k.round = round;
-        k.stockPrice = price;
-        k.faceCm = (edgeOn ? b : a) * 2.54;
-        k.depthCm = (edgeOn ? a : b) * 2.54;
-        return k;
-    }
-
-    /** Foto del material de relleno que esta elegido ahora. */
-    public MatSnap snapMain() {
-        return snapOf(infillProfileName, infillGauge, infillMaterialDesc, infillSideAIn, infillSideBIn,
-                infillEdgeOn, infillRound, infillStockPrice);
-    }
-
-    /** Foto del material alterno que esta elegido ahora. */
-    public MatSnap snapAlt() {
-        return snapOf(altProfileName, altGauge, altMaterialDesc, altSideAIn, altSideBIn,
-                altEdgeOn, altRound, altStockPrice);
-    }
-
-    /** Guarda los materiales vigentes en un grupo nuevo: si luego se cambia de material, este grupo no cambia. */
-    public void captureMaterials(CustomStroke s) {
-        s.mainMat = snapMain();
-        s.altMat = snapAlt();
     }
 
     /**

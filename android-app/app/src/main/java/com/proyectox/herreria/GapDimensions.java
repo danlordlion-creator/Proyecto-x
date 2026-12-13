@@ -216,7 +216,6 @@ public final class GapDimensions {
         List<Elem> elems = new ArrayList<>();
         int id = 0;
         for (ProjectModel.CutPiece p : m.innerSegments) {
-            if (p.kind == 1) continue;
             double dx = p.x2 - p.x1;
             double dy = p.y2 - p.y1;
             double len = Math.hypot(dx, dy);

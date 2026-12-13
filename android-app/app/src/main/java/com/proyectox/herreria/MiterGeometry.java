@@ -32,47 +32,19 @@ public final class MiterGeometry {
     // ------------------------------------------------------------------
 
     public static void buildInnerContours(ProjectModel m) {
-        List<ProjectModel.CutPiece> all = m.innerSegments;
-        if (all == null || all.isEmpty()) return;
-
-        // Las soleras van detras de los postes: no se inglean contra ellos ni ellos contra ella.
-        List<ProjectModel.CutPiece> pcs = new ArrayList<>();
-        for (ProjectModel.CutPiece p : all) {
-            if (p.kind != 1) pcs.add(p);
-        }
+        List<ProjectModel.CutPiece> pcs = m.innerSegments;
+        if (pcs == null || pcs.isEmpty()) return;
 
         List<Plane> boxLines = boxPlanes(m.innerWidthCm / 2.0, m.innerHeightCm / 2.0);
-        boolean rectLike = (m.shape == ProjectModel.ShapeType.RECTANGLE
-                || m.shape == ProjectModel.ShapeType.DOOR3);
-        List<Plane> shapeLines = rectLike ? boxLines : polygonPlanes(m);
-        // Aro: los postes llegan con corte recto (se ajustan a la curva), sin inglete contra la cara.
-        List<Plane> noLines = new ArrayList<>();
+        List<Plane> shapeLines = (m.shape == ProjectModel.ShapeType.RECTANGLE
+                || m.shape == ProjectModel.ShapeType.DOOR3)
+                ? boxLines : polygonPlanes(m);
 
-        for (ProjectModel.CutPiece p : all) {
+        for (ProjectModel.CutPiece p : pcs) {
+            List<Plane> frameLines = (p.sourceStrokeIndex >= 0) ? boxLines : shapeLines;
             double h = Math.max(0.25, m.faceOf(p) / 2.0);
-            if (p.kind == 1) {
-                p.contour2D = straightRect(p, h);
-                continue;
-            }
-            List<Plane> frameLines = shapeLines;
-            if (p.sourceStrokeIndex >= 0) {
-                frameLines = (m.shape == ProjectModel.ShapeType.CIRCLE) ? noLines : shapeLines;
-            }
             p.contour2D = buildOne(m, p, h, frameLines, pcs);
         }
-    }
-
-    /** Rectangulo recto (corte a 90 grados en ambos extremos) de una pieza. */
-    private static double[][] straightRect(ProjectModel.CutPiece p, double h) {
-        double dx = p.x2 - p.x1;
-        double dy = p.y2 - p.y1;
-        double len = Math.hypot(dx, dy);
-        if (len < 0.1) return null;
-        double ux = dx / len, uy = dy / len;
-        double nx = -uy, ny = ux;
-        return new double[][]{
-                {p.x1 + nx * h, p.y1 + ny * h}, {p.x2 + nx * h, p.y2 + ny * h},
-                {p.x2 - nx * h, p.y2 - ny * h}, {p.x1 - nx * h, p.y1 - ny * h}};
     }
 
     private static List<Plane> boxPlanes(double hw, double hh) {

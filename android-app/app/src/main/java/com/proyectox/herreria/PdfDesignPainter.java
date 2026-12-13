@@ -88,23 +88,14 @@ final class PdfDesignPainter {
         infillStroke.setStrokeJoin(Paint.Join.MITER);
         infillStroke.setStrokeWidth(0.9f);
 
-        Paint soleraFill = new Paint(Paint.ANTI_ALIAS_FLAG);
-        soleraFill.setColor(Color.parseColor("#93C5FD"));
-        soleraFill.setStyle(Paint.Style.FILL);
         for (ProjectModel.CutPiece seg : m.innerSegments) {
-            if (seg.kind != 1 || Math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1) < 0.1) continue;
-            Path p = polygonPath(seg, m.faceOf(seg), sc, cx, cy);
-            c.drawPath(p, soleraFill);
-            c.drawPath(p, infillStroke);
-        }
-        for (ProjectModel.CutPiece seg : m.innerSegments) {
-            if (seg.kind == 1 || !isAngled(seg)) continue;
+            if (!isAngled(seg)) continue;
             Path p = polygonPath(seg, m.faceOf(seg), sc, cx, cy);
             c.drawPath(p, seg.alt ? altAngledFill : angledFill);
             c.drawPath(p, infillStroke);
         }
         for (ProjectModel.CutPiece seg : m.innerSegments) {
-            if (seg.kind == 1 || isAngled(seg) || Math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1) < 0.1) continue;
+            if (isAngled(seg) || Math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1) < 0.1) continue;
             Path p = polygonPath(seg, m.faceOf(seg), sc, cx, cy);
             c.drawPath(p, seg.alt ? altFill : postFill);
             c.drawPath(p, infillStroke);
