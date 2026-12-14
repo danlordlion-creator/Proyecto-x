@@ -149,7 +149,12 @@ public class BlueprintPdfExporter {
             ry = drawAltStockSummary(c, m.altStockResult, m, rightLeft + 8, ry, bodyP, dimP, includePrices);
         }
 
-        if (includePrices && hasAlt) {
+        for (ProjectModel.StockResult xr : m.extraStockResults) {
+            ry += 4f;
+            ry = drawAltStockSummary(c, xr, m, rightLeft + 8, ry, bodyP, dimP, includePrices);
+        }
+
+        if (includePrices && (hasAlt || !m.extraStockResults.isEmpty())) {
             ry += 6f;
             c.drawLine(rightLeft + 6, ry, 572, ry, border);
             Paint small = new Paint(bodyP);

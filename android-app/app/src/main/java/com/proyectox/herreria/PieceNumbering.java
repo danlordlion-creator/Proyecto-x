@@ -33,6 +33,8 @@ public final class PieceNumbering {
         final List<ProjectModel.CutPiece> members = new ArrayList<>();
         int number;
 
+        String spec = "";
+
         Cls(String group, String sig, double len, boolean alt) {
             this.group = group;
             this.sig = sig;
@@ -70,13 +72,15 @@ public final class PieceNumbering {
                 Cls found = null;
                 for (Cls c : groupClasses) {
                     // Piezas de otro material (intercalado redondo / cuadrado) nunca comparten numero.
-                    if (c.alt == p.alt && c.sig.equals(p.sigKey) && Math.abs(p.lengthCm - c.minLen) <= LEN_TOL_CM) {
+                    if (c.alt == p.alt && c.sig.equals(p.sigKey) && c.spec.equals(specKeyOf(p))
+                            && Math.abs(p.lengthCm - c.minLen) <= LEN_TOL_CM) {
                         found = c;
                         break;
                     }
                 }
                 if (found == null) {
                     found = new Cls(group, p.sigKey, p.lengthCm, p.alt);
+                    found.spec = specKeyOf(p);
                     groupClasses.add(found);
                 }
                 found.members.add(p);
@@ -109,6 +113,10 @@ public final class PieceNumbering {
         }
 
         rebuildCutList(m, classes);
+    }
+
+    private static String specKeyOf(ProjectModel.CutPiece p) {
+        return p.spec == null ? "" : p.spec.key();
     }
 
     private static void rebuildCutList(ProjectModel m, List<Cls> classes) {
@@ -148,6 +156,8 @@ public final class PieceNumbering {
             row.label = first.label;
             row.sigKey = c.sig;
             row.alt = c.alt;
+            row.spec = first.spec;
+            row.solera = first.solera;
             grouped.add(row);
         }
         m.cutList.clear();

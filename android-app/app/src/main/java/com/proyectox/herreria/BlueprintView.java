@@ -132,9 +132,9 @@ public class BlueprintView extends View {
         if (model.innerSegments != null) {
             for (ProjectModel.CutPiece seg : model.innerSegments) {
                 if (seg.sourceStrokeIndex >= 0) {
-                    drawPieceGeometry(canvas, seg, scale, cx, cy, infillFillPaint, infillPaint, model.infillFaceCm * 0.5);
+                    drawPieceGeometry(canvas, seg, scale, cx, cy, infillFillPaint, infillPaint, model.faceOf(seg) * 0.5);
                 } else {
-                    drawPieceGeometry(canvas, seg, scale, cx, cy, null, innerPaint, model.infillFaceCm * 0.5);
+                    drawPieceGeometry(canvas, seg, scale, cx, cy, null, innerPaint, model.faceOf(seg) * 0.5);
                 }
             }
         }

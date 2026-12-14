@@ -46,6 +46,9 @@ public class MainActivity extends AppCompatActivity {
     private Button btnDeletePost;
     private Button btnPostMode, btnBrushAlt, btnShortMinus, btnShortPlus;
     private TextView tvShortLen;
+    private LinearLayout llSoleraRow;
+    private Button btnSoleraMinus, btnSoleraPlus;
+    private TextView tvSoleraDist;
     private LinearLayout llAltBlock;
     private Spinner spAltTemplate, spAltMaterial, spAltProfile, spAltGauge;
     private EditText etAltPrice;
@@ -240,6 +243,10 @@ public class MainActivity extends AppCompatActivity {
         btnShortMinus = findViewById(R.id.btnShortMinus);
         btnShortPlus = findViewById(R.id.btnShortPlus);
         tvShortLen = findViewById(R.id.tvShortLen);
+        llSoleraRow = findViewById(R.id.llSoleraRow);
+        btnSoleraMinus = findViewById(R.id.btnSoleraMinus);
+        btnSoleraPlus = findViewById(R.id.btnSoleraPlus);
+        tvSoleraDist = findViewById(R.id.tvSoleraDist);
         llAltBlock = findViewById(R.id.llAltBlock);
         spAltTemplate = findViewById(R.id.spAltTemplate);
         spAltMaterial = findViewById(R.id.spAltMaterial);
@@ -317,6 +324,34 @@ public class MainActivity extends AppCompatActivity {
                 ? LocalizationHelper.formatShortLength(shortLenOf(s), model.unitSystem) : "—");
         btnShortMinus.setAlpha(shortActive ? 1f : 0.4f);
         btnShortPlus.setAlpha(shortActive ? 1f : 0.4f);
+
+        // Distancia al marco: solo cuando hay soleras; controla unicamente la solera (y su espejo) en turno.
+        boolean hasSolera = false;
+        for (ProjectModel.CustomStroke st : model.customStrokes) {
+            if (st.solera) hasSolera = true;
+        }
+        llSoleraRow.setVisibility(hasSolera ? View.VISIBLE : View.GONE);
+        if (hasSolera) {
+            tvSoleraDist.setText(LocalizationHelper.formatShortLength(Math.max(0.0, model.soleraDistCm), model.unitSystem));
+        }
+    }
+
+    private ProjectModel.CustomStroke soleraTurnStroke() {
+        int i = model.soleraActiveIndex;
+        if (i < 0 || i >= model.customStrokes.size()) return null;
+        ProjectModel.CustomStroke s = model.customStrokes.get(i);
+        return s.solera ? s : null;
+    }
+
+    /** Acerca (-) o aleja (+) del marco, de centimetro en centimetro, la solera en turno y su espejo. */
+    private void changeSoleraDist(int dir) {
+        ProjectModel.CustomStroke s = soleraTurnStroke();
+        if (s == null) {
+            Toast.makeText(this, "Dibuja una solera para ajustar su distancia al marco", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        s.distAdjCm += dir * shortStepCm();
+        recalculateAll();
     }
 
     /** Largo actual (cm) de los postes cortos de un grupo (igual que el que usa el motor si aun no se define). */
@@ -617,7 +652,9 @@ public class MainActivity extends AppCompatActivity {
 
         findViewById(R.id.btnStrokePlus).setOnClickListener(v -> {
             ProjectModel.CustomStroke s = activeStroke();
-            if (s != null) {
+            if (s != null && s.solera) {
+                Toast.makeText(this, "La solera es una sola pieza entera.", Toast.LENGTH_SHORT).show();
+            } else if (s != null) {
                 int step = s.altMaterial ? 2 : 1;
                 int cap = Math.max(1, Math.min(40, model.maxAllowedCopiesForActiveStroke));
                 if (s.copies + step <= cap) {
@@ -744,6 +781,8 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
+        btnSoleraMinus.setOnClickListener(v -> changeSoleraDist(-1));
+        btnSoleraPlus.setOnClickListener(v -> changeSoleraDist(1));
         btnShortMinus.setOnClickListener(v -> changeShortLen(-1));
         btnShortPlus.setOnClickListener(v -> changeShortLen(1));
 
@@ -815,6 +854,7 @@ public class MainActivity extends AppCompatActivity {
         model.infillSideBIn = ip.sideBIn;
         model.infillMaterialDesc = ip.pdfDesc;
         model.infillRound = ip.round;
+        model.infillSolera = ip.solera;
         model.infillGauge = infillPicker.gaugeText();
 
         // Material alterno: mientras la persona no lo elija a mano, es el tipo contrario al de relleno.
@@ -830,6 +870,7 @@ public class MainActivity extends AppCompatActivity {
         model.altSideBIn = ap.sideBIn;
         model.altMaterialDesc = ap.pdfDesc;
         model.altRound = ap.round;
+        model.altSolera = ap.solera;
         model.altGauge = altPicker.gaugeText();
         model.altStockPrice = Math.max(0.0, parseDouble(etAltPrice, 240.0));
         model.altTemplate = spAltTemplate.getSelectedItemPosition();
@@ -895,6 +936,10 @@ public class MainActivity extends AppCompatActivity {
         if (model.altStockResult != null) {
             sb.append("\n");
             appendStockText(sb, model.altStockResult);
+        }
+        for (ProjectModel.StockResult xr : model.extraStockResults) {
+            sb.append("\n");
+            appendStockText(sb, xr);
         }
 
         sb.append("\n=== RESUMEN DE COSTOS ===\n");

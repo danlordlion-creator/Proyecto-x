@@ -21,12 +21,20 @@ public class GeometryEngine {
         m.frameFaceCm = (m.frameEdgeOn ? m.frameSideBIn : m.frameSideAIn) * INCH_TO_CM;
         m.frameDepthCm = (m.frameEdgeOn ? m.frameSideAIn : m.frameSideBIn) * INCH_TO_CM;
 
-        m.infillFaceCm = (m.infillEdgeOn ? m.infillSideBIn : m.infillSideAIn) * INCH_TO_CM;
-        m.infillDepthCm = (m.infillEdgeOn ? m.infillSideAIn : m.infillSideBIn) * INCH_TO_CM;
+        m.infillFaceCm = m.infillSolera ? m.infillSideBIn * INCH_TO_CM
+                : (m.infillEdgeOn ? m.infillSideBIn : m.infillSideAIn) * INCH_TO_CM;
+        m.infillDepthCm = m.infillSolera ? m.infillSideAIn * INCH_TO_CM
+                : (m.infillEdgeOn ? m.infillSideAIn : m.infillSideBIn) * INCH_TO_CM;
 
         // Material alterno (pincel intercalado y plantillas A / B)
-        m.altFaceCm = (m.altEdgeOn ? m.altSideBIn : m.altSideAIn) * INCH_TO_CM;
-        m.altDepthCm = (m.altEdgeOn ? m.altSideAIn : m.altSideBIn) * INCH_TO_CM;
+        m.altFaceCm = m.altSolera ? m.altSideBIn * INCH_TO_CM
+                : (m.altEdgeOn ? m.altSideBIn : m.altSideAIn) * INCH_TO_CM;
+        m.altDepthCm = m.altSolera ? m.altSideAIn * INCH_TO_CM
+                : (m.altEdgeOn ? m.altSideAIn : m.altSideBIn) * INCH_TO_CM;
+        m.extraStockResults.clear();
+        m.soleraActiveIndex = -1;
+        m.soleraDistCm = 0.0;
+        m.soleraMirrored = false;
 
         double wOut, hOut;
         if (m.shape == ProjectModel.ShapeType.RECTANGLE) {
@@ -80,11 +88,28 @@ public class GeometryEngine {
 
         List<Double> infillCuts = new ArrayList<>();
         List<Double> altCuts = new ArrayList<>();
+        java.util.LinkedHashMap<String, List<Double>> extraCuts = new java.util.LinkedHashMap<>();
+        java.util.LinkedHashMap<String, ProjectModel.MatSpec> extraSpecs = new java.util.LinkedHashMap<>();
+        String infillKey = m.infillSpec().key();
+        String altKey = m.altSpec().key();
         for (ProjectModel.CutPiece cp : m.cutList) {
             if ("Interior".equals(cp.group)) {
+                String k = cp.spec != null ? cp.spec.key() : (cp.alt ? altKey : infillKey);
                 for (int i = 0; i < cp.quantity; i++) {
-                    if (cp.alt) altCuts.add(cp.lengthCm);
-                    else infillCuts.add(cp.lengthCm);
+                    if (!cp.alt && k.equals(infillKey)) {
+                        infillCuts.add(cp.lengthCm);
+                    } else if (cp.alt && k.equals(altKey)) {
+                        altCuts.add(cp.lengthCm);
+                    } else {
+                        String ek = (cp.alt ? "A|" : "I|") + k;
+                        List<Double> lst = extraCuts.get(ek);
+                        if (lst == null) {
+                            lst = new ArrayList<>();
+                            extraCuts.put(ek, lst);
+                            extraSpecs.put(ek, cp.spec != null ? cp.spec : (cp.alt ? m.altSpec() : m.infillSpec()));
+                        }
+                        lst.add(cp.lengthCm);
+                    }
                 }
             }
         }
@@ -118,9 +143,25 @@ public class GeometryEngine {
             m.altStockResult = null;
         }
 
+        for (java.util.Map.Entry<String, List<Double>> en : extraCuts.entrySet()) {
+            ProjectModel.MatSpec sx = extraSpecs.get(en.getKey());
+            m.extraStockResults.add(optimizeStock(
+                    m,
+                    en.getKey().startsWith("A|") ? "Material alterno (otro)" : "Material Interior (otro)",
+                    sx.profileName + " (" + sx.gauge + ")",
+                    en.getValue(),
+                    sx.stockLenM * 100.0,
+                    sx.stockPrice,
+                    m.kerfMm / 10.0,
+                    m.minUsableScrapCm
+            ));
+        }
+        double extraCost = 0.0;
+        for (ProjectModel.StockResult xr : m.extraStockResults) extraCost += xr.purchaseCost;
+
         m.totalPurchaseCost = m.frameStockResult.purchaseCost +
                 (m.infillStockResult != null ? m.infillStockResult.purchaseCost : 0.0) +
-                (m.altStockResult != null ? m.altStockResult.purchaseCost : 0.0);
+                (m.altStockResult != null ? m.altStockResult.purchaseCost : 0.0) + extraCost;
         m.totalExtrasCost = m.consumablesCost + m.laborCost + m.paintCost;
         m.totalProjectQuote = m.totalPurchaseCost + m.totalExtrasCost;
 
@@ -255,11 +296,25 @@ public class GeometryEngine {
         if (m.customStrokes.isEmpty()) return;
         double hw = inW / 2.0;
         double hh = inH / 2.0;
-        double barW = Math.max(0.5, m.infillFaceCm);
-        double halfBar = barW / 2.0;
         double kerfCm = Math.max(0.0, m.kerfMm / 10.0);
-        double effHalfBar = halfBar + kerfCm * 0.5;
         double minGap = Math.max(MIN_CLEAR_GAP_CM, kerfCm);
+
+        // Marcos poligonales (hexagono, octagono, circulo): el area util es el poligono, no su cuadro envolvente.
+        curPoly = innerPolygonOf(m);
+        curCircleR = (m.shape == ProjectModel.ShapeType.CIRCLE && curPoly != null)
+                ? Math.hypot(curPoly[0][0], curPoly[0][1]) * Math.cos(Math.PI / m.shape.sides) : 0.0;
+        List<double[]> frameWalls = new ArrayList<>();
+        frameWalls.add(new double[]{-hw, -hh, hw, -hh});
+        frameWalls.add(new double[]{hw, -hh, hw, hh});
+        frameWalls.add(new double[]{hw, hh, -hw, hh});
+        frameWalls.add(new double[]{-hw, hh, -hw, -hh});
+        if (curPoly != null) {
+            for (int pi = 0; pi < curPoly.length; pi++) {
+                double[] a = curPoly[pi];
+                double[] b = curPoly[(pi + 1) % curPoly.length];
+                frameWalls.add(new double[]{a[0], a[1], b[0], b[1]});
+            }
+        }
 
         List<ProjectModel.CutPiece> frozenWalls = new ArrayList<>(m.innerSegments);
         int totalPiecesAdded = 0;
@@ -281,6 +336,18 @@ public class GeometryEngine {
             double dx = p1[0] - p0[0];
             double dy = p1[1] - p0[1];
             if (Math.hypot(dx, dy) < 0.5) continue;
+
+            // Material propio del grupo (se congela al dibujarlo; lo ya dibujado no cambia si luego se elige otro).
+            ProjectModel.MatSpec sp = stroke.spec != null ? stroke.spec : m.infillSpec();
+            ProjectModel.MatSpec spAlt = stroke.altSpec != null ? stroke.altSpec : m.altSpec();
+            if (stroke.solera) {
+                appendSolera(m, idx, stroke, sp, hw, hh, frameWalls);
+                continue;
+            }
+            double barW = Math.max(0.5, sp.faceCm);
+            double halfBar = barW / 2.0;
+            double effHalfBar = halfBar + kerfCm * 0.5;
+            int attachSide = 0;
 
             double[] clippedStroke = clipSegmentToBox(p0[0], p0[1], p1[0], p1[1],
                     -hw + 0.1, hw - 0.1, -hh + 0.1, hh - 0.1);
@@ -304,6 +371,9 @@ public class GeometryEngine {
             baseWalls.add(new double[]{hw, -hh, hw, hh});
             baseWalls.add(new double[]{hw, hh, -hw, hh});
             baseWalls.add(new double[]{-hw, hh, -hw, -hh});
+            if (curPoly != null) {
+                for (int pi = 4; pi < frameWalls.size(); pi++) baseWalls.add(frameWalls.get(pi));
+            }
             for (ProjectModel.CutPiece w : frozenWalls) {
                 baseWalls.add(new double[]{w.x1, w.y1, w.x2, w.y2, m.faceOf(w) * 0.5});
             }
@@ -319,7 +389,7 @@ public class GeometryEngine {
             double rawClearSpan = Math.max(0.0, maxSpanProj - minSpanProj);
 
             // Pincel intercalado: se cuenta con el ancho del material mas grueso de los dos.
-            double stripW = stroke.altMaterial ? Math.max(barW, m.altFaceCm) : barW;
+            double stripW = stroke.altMaterial ? Math.max(barW, spAlt.faceCm) : barW;
             int maxByClear = Math.max(1, (int) Math.floor((rawClearSpan - minGap) / (stripW + minGap)));
             maxByClear = Math.min(40, maxByClear);
             if (stroke.altMaterial && maxByClear % 2 == 0) maxByClear = Math.max(1, maxByClear - 1);
@@ -333,7 +403,8 @@ public class GeometryEngine {
 
             // Material de cada poste del grupo: normal, o alternado desde el centro (pincel intercalado).
             boolean[] altOf = stroke.altMaterial ? alternation(allowedCopies, false) : new boolean[allowedCopies];
-            double[] widthOf = widthsOf(m, altOf);
+            double[] widthOf = new double[altOf.length];
+            for (int wi = 0; wi < altOf.length; wi++) widthOf[wi] = altOf[wi] ? spAlt.faceCm : sp.faceCm;
             double[] prefixW = new double[allowedCopies + 1];
             for (int k = 0; k < allowedCopies; k++) prefixW[k + 1] = prefixW[k] + widthOf[k];
 
@@ -368,16 +439,6 @@ public class GeometryEngine {
 
                 // Postes cortos: se centran donde se dibujo el trazo (si ese punto esta libre).
                 boolean shortPost = shortGroup && (stroke.postMode == 1 || (c % 2 == 0));
-                if (shortPost) {
-                    double shift = (ux * sMidX + uy * sMidY) - (ux * anchorX + uy * anchorY);
-                    double tx = anchorX + ux * shift;
-                    double ty = anchorY + uy * shift;
-                    double probeS = Math.max(0.15, Math.min(pieceEffHalf * 0.45, 0.45));
-                    if (Math.abs(tx) <= hw && Math.abs(ty) <= hh && !hitsWallSegments(tx, ty, localWalls, probeS)) {
-                        anchorX = tx;
-                        anchorY = ty;
-                    }
-                }
 
                 double maxRay = Math.hypot(inW, inH) * 2.0;
                 double[] leftRay = trimRayAgainstWalls(anchorX - nx * pieceEffHalf, anchorY - ny * pieceEffHalf, ux, uy, maxRay, localWalls);
@@ -389,24 +450,41 @@ public class GeometryEngine {
                 double wallAnglePosDeg = centerRay[2];
                 double wallAngleNegDeg = centerRay[3];
 
+                // El poste nunca sale del espacio (celda conectada) donde se creo el grupo.
+                double[] lim = cell.limitAlong(anchorX, anchorY, ux, uy, posT, negT);
+                posT = lim[0];
+                negT = lim[1];
+                // Marco circular: los barrotes llegan al aro con corte recto.
+                if (curCircleR > 0.0) {
+                    if (Math.hypot(anchorX + ux * posT, anchorY + uy * posT) >= curCircleR - 3.0) wallAnglePosDeg = 90.0;
+                    if (Math.hypot(anchorX - ux * negT, anchorY - uy * negT) >= curCircleR - 3.0) wallAngleNegDeg = 90.0;
+                }
+
                 if (posT + negT < Math.max(pieceW * 0.5, 1.0)) continue;
 
                 if (shortPost) {
-                    // Largo pedido, repartido a los dos lados del centro; si un lado se topa, se compensa con el otro.
-                    double e = Math.min(posT, wantShort / 2.0);
-                    double sN = Math.min(negT, wantShort / 2.0);
-                    double rem = wantShort - (e + sN);
-                    if (rem > 0.0) {
-                        double add = Math.min(rem, posT - e);
-                        e += add;
-                        rem -= add;
-                        sN += Math.min(rem, negT - sN);
+                    // Poste corto: siempre queda PEGADO al marco o a un poste (el que esta mas cerca de donde
+                    // se empezo a dibujar con el dedo); el otro extremo queda libre con corte recto de 90 grados.
+                    double total = posT + negT;
+                    double len = Math.min(wantShort, total);
+                    if (attachSide == 0) {
+                        double hpx = anchorX + ux * posT, hpy = anchorY + uy * posT;
+                        double hnx = anchorX - ux * negT, hny = anchorY - uy * negT;
+                        attachSide = (Math.hypot(hpx - p0[0], hpy - p0[1]) <= Math.hypot(hnx - p0[0], hny - p0[1])) ? 1 : -1;
                     }
-                    // El extremo que no llega a una pared es corte recto de 90 grados.
-                    if (e < posT - 1e-6) wallAnglePosDeg = 90.0;
-                    if (sN < negT - 1e-6) wallAngleNegDeg = 90.0;
-                    posT = e;
-                    negT = sN;
+                    if (len < total - 1e-6) {
+                        if (attachSide > 0) {
+                            anchorX += ux * (posT - len);
+                            anchorY += uy * (posT - len);
+                            wallAngleNegDeg = 90.0;
+                        } else {
+                            anchorX -= ux * negT;
+                            anchorY -= uy * negT;
+                            wallAnglePosDeg = 90.0;
+                        }
+                        posT = len;
+                        negT = 0.0;
+                    }
                 }
 
                 double[] clipped = clipSegmentToBox(
@@ -430,7 +508,8 @@ public class GeometryEngine {
                         wallAnglePosDeg, Math.abs(90.0 - wallAnglePosDeg),
                         shortPost ? (modeLabel + " corta") : modeLabel, idx + 1);
 
-                ProjectModel.CutPiece piece = addPiece(m, idx, c, realCutLen, pieceDesc, sx, sy, ex, ey, pieceAlt);
+                ProjectModel.CutPiece piece = addPieceSpec(m, idx, c, realCutLen, pieceDesc, sx, sy, ex, ey, pieceAlt,
+                        pieceAlt ? spAlt : sp, shortPost, false);
                 strokeGenerated.add(piece);
                 localWalls.add(new double[]{sx, sy, ex, ey, pieceHalf});
                 totalPiecesAdded++;
@@ -449,6 +528,17 @@ public class GeometryEngine {
         }
 
         m.maxAllowedCopiesForActiveStroke = activeMaxCopies;
+        curPoly = null;
+        curCircleR = 0.0;
+        // Las soleras van DETRAS de los postes: se dibujan primero.
+        List<ProjectModel.CutPiece> soleras = new ArrayList<>();
+        for (ProjectModel.CutPiece sp0 : m.innerSegments) {
+            if (sp0.solera) soleras.add(sp0);
+        }
+        if (!soleras.isEmpty()) {
+            m.innerSegments.removeAll(soleras);
+            m.innerSegments.addAll(0, soleras);
+        }
         if (totalPiecesAdded > 0 && gapSamples > 0) {
             double avgGap = sumUniformGaps / gapSamples;
             // La luz que se muestra es la del grupo/espacio activo, no el promedio de todos
@@ -465,6 +555,250 @@ public class GeometryEngine {
         }
     }
 
+    // ------------------------------------------------------------------
+    // Marco poligonal (hexagono / octagono / circulo) y soleras
+    // ------------------------------------------------------------------
+
+    /** Poligono interior del marco durante el calculo del pincel (null = rectangulo / puerta). */
+    private static double[][] curPoly = null;
+    /** Radio interior del aro cuando el marco es circular (0 = no aplica). */
+    private static double curCircleR = 0.0;
+
+    private static double[][] innerPolygonOf(ProjectModel m) {
+        if (m.shape == ProjectModel.ShapeType.RECTANGLE || m.shape == ProjectModel.ShapeType.DOOR3) return null;
+        int n = m.shape.sides;
+        double f = m.frameFaceCm;
+        double spanOut = m.isOuterMeasure ? Math.max(15.0, m.widthCm) : Math.max(15.0, m.widthCm + 2.0 * f);
+        double apothemIn = Math.max(2.0, spanOut / 2.0 - f);
+        double radiusIn = apothemIn / Math.cos(Math.PI / n);
+        double startAngle = (n == 6) ? 0.0 : (Math.PI / n);
+        double[][] v = new double[n][2];
+        for (int i = 0; i < n; i++) {
+            double ang = startAngle + i * (2.0 * Math.PI / n);
+            v[i][0] = radiusIn * Math.cos(ang);
+            v[i][1] = radiusIn * Math.sin(ang);
+        }
+        return v;
+    }
+
+    private static boolean insidePoly(double px, double py) {
+        if (curPoly == null) return true;
+        int n = curPoly.length;
+        for (int i = 0; i < n; i++) {
+            double ax = curPoly[i][0], ay = curPoly[i][1];
+            double bx = curPoly[(i + 1) % n][0], by = curPoly[(i + 1) % n][1];
+            double len = Math.hypot(bx - ax, by - ay);
+            if (len < 1e-9) continue;
+            double cross = ((bx - ax) * (py - ay) - (by - ay) * (px - ax)) / len;
+            if (cross < -1e-6) return false;
+        }
+        return true;
+    }
+
+    private static double[] reflectAcross(double x, double y, double dux, double duy) {
+        double d = x * dux + y * duy;
+        return new double[]{x - 2.0 * d * dux, y - 2.0 * d * duy};
+    }
+
+    private static boolean nearPt(double x, double y, double[] p, double tol) {
+        return Math.hypot(x - p[0], y - p[1]) <= tol;
+    }
+
+    private static class SolHits {
+        final List<ProjectModel.CutPiece> group = new ArrayList<>();
+        double lo = 0.0;
+        double hi = 0.0;
+    }
+
+    /** Postes que cruza la linea de la solera: se toma el grupo (mismo trazo) del poste mas cercano al punto dibujado. */
+    private static SolHits solHits(ProjectModel m, double px, double py, double snx, double sny,
+                                   double sux, double suy, double face) {
+        List<ProjectModel.CutPiece> pcs = new ArrayList<>();
+        List<double[]> info = new ArrayList<>();
+        double bestAbs = Double.MAX_VALUE;
+        int bestStroke = -1;
+        double hf = face / 2.0;
+        for (ProjectModel.CutPiece q : m.innerSegments) {
+            if (q.solera || q.sourceStrokeIndex < 0) continue;
+            double qdx = q.x2 - q.x1, qdy = q.y2 - q.y1;
+            double ql = Math.hypot(qdx, qdy);
+            if (ql < 0.5) continue;
+            double d1 = snx * (q.x1 - px) + sny * (q.y1 - py);
+            double d2 = snx * (q.x2 - px) + sny * (q.y2 - py);
+            boolean cross = (d1 <= 0 && d2 >= 0) || (d1 >= 0 && d2 <= 0);
+            if (!cross && Math.min(Math.abs(d1), Math.abs(d2)) > hf) continue;
+            if (Math.abs(d1 - d2) < 1e-6) continue;
+            double t = clamp(d1 / (d1 - d2), 0.0, 1.0);
+            double ix = q.x1 + qdx * t, iy = q.y1 + qdy * t;
+            double proj = (ix - px) * sux + (iy - py) * suy;
+            double sinT = Math.abs((qdx / ql) * suy - (qdy / ql) * sux);
+            double halfExt = Math.max(0.25, m.faceOf(q) / 2.0) / Math.max(sinT, 0.35);
+            pcs.add(q);
+            info.add(new double[]{proj, halfExt});
+            if (Math.abs(proj) < bestAbs) {
+                bestAbs = Math.abs(proj);
+                bestStroke = q.sourceStrokeIndex;
+            }
+        }
+        SolHits r = new SolHits();
+        boolean first = true;
+        for (int i = 0; i < pcs.size(); i++) {
+            if (pcs.get(i).sourceStrokeIndex != bestStroke) continue;
+            r.group.add(pcs.get(i));
+            double lo = info.get(i)[0] - info.get(i)[1];
+            double hi = info.get(i)[0] + info.get(i)[1];
+            if (first) {
+                r.lo = lo;
+                r.hi = hi;
+                first = false;
+            } else {
+                r.lo = Math.min(r.lo, lo);
+                r.hi = Math.max(r.hi, hi);
+            }
+        }
+        return r;
+    }
+
+    /**
+     * Solera: UNA sola pieza entera, detras de los postes, en el punto exacto donde se dibujo.
+     * Cruza de lado a lado el grupo de postes que atraviesa. Si hay un grupo identico al otro extremo
+     * (arriba/abajo o izquierda/derecha), se coloca automaticamente una solera en espejo (pieza #2).
+     * stroke.distAdjCm acerca / aleja ambas del marco al mismo tiempo.
+     */
+    private static void appendSolera(ProjectModel m, int idx, ProjectModel.CustomStroke stroke,
+                                     ProjectModel.MatSpec sp, double hw, double hh, List<double[]> frameWalls) {
+        double[] p0 = stroke.pointsCm.get(0);
+        double[] p1 = stroke.pointsCm.get(stroke.pointsCm.size() - 1);
+        double dx = p1[0] - p0[0];
+        double dy = p1[1] - p0[1];
+        double[] cs = clipSegmentToBox(p0[0], p0[1], p1[0], p1[1], -hw + 0.1, hw - 0.1, -hh + 0.1, hh - 0.1);
+        double mx = (cs != null) ? 0.5 * (cs[0] + cs[2]) : 0.5 * (p0[0] + p1[0]);
+        double my = (cs != null) ? 0.5 * (cs[1] + cs[3]) : 0.5 * (p0[1] + p1[1]);
+        double snapped = snapToNearest45(Math.toDegrees(Math.atan2(dy, dx)));
+        double rad = Math.toRadians(snapped + stroke.angleOffsetDeg + m.brushTiltAdjustDeg);
+        double sux = Math.cos(rad), suy = Math.sin(rad);
+        double snx = -suy, sny = sux;
+        double face = Math.max(0.3, sp.faceCm);
+        double maxRay = Math.hypot(hw, hh) * 4.0;
+
+        double side = (mx * snx + my * sny) >= 0.0 ? 1.0 : -1.0;
+        double adj = stroke.distAdjCm;
+        // Limites del ajuste: no pasar del marco, no cruzar al lado opuesto y seguir cruzando el grupo de postes.
+        double[] fwd = trimRayAgainstWalls(mx, my, side * snx, side * sny, maxRay, frameWalls);
+        double adjMin = -Math.max(0.0, fwd[0] - face / 2.0);
+        double adjMax = Math.max(0.0, fwd[1] - face / 2.0);
+        SolHits h0 = solHits(m, mx, my, snx, sny, sux, suy, face);
+        if (!h0.group.isEmpty()) {
+            double cLo = -Double.MAX_VALUE, cHi = Double.MAX_VALUE;
+            for (ProjectModel.CutPiece g : h0.group) {
+                double c1 = snx * (g.x1 - mx) + sny * (g.y1 - my);
+                double c2 = snx * (g.x2 - mx) + sny * (g.y2 - my);
+                cLo = Math.max(cLo, Math.min(c1, c2));
+                cHi = Math.min(cHi, Math.max(c1, c2));
+            }
+            cLo += face / 2.0;
+            cHi -= face / 2.0;
+            if (cHi < cLo) {
+                cLo = 0.5 * (cLo + cHi);
+                cHi = cLo;
+            }
+            // p = m - side*n*adj  ->  coordenada c = -side*adj
+            double a1 = -side * cLo, a2 = -side * cHi;
+            double gMin = Math.min(a1, a2), gMax = Math.max(a1, a2);
+            adjMin = Math.max(adjMin, gMin);
+            adjMax = Math.min(adjMax, gMax);
+            if (adjMin > adjMax) adjMax = adjMin;
+        }
+        adj = Math.max(adjMin, Math.min(adjMax, adj));
+        double px = mx - snx * side * adj;
+        double py = my - sny * side * adj;
+        double dist = Math.max(0.0, fwd[0] - face / 2.0 + adj);
+
+        SolHits hits = solHits(m, px, py, snx, sny, sux, suy, face);
+
+        boolean mirror = false;
+        double dux = 0.0, duy = 0.0;
+        if (!hits.group.isEmpty()) {
+            boolean allShort = true;
+            for (ProjectModel.CutPiece g : hits.group) if (!g.shortPost) allShort = false;
+            ProjectModel.CutPiece g0 = hits.group.get(0);
+            double gl = Math.hypot(g0.x2 - g0.x1, g0.y2 - g0.y1);
+            if (allShort && gl > 0.1) {
+                dux = (g0.x2 - g0.x1) / gl;
+                duy = (g0.y2 - g0.y1) / gl;
+                mirror = true;
+                for (ProjectModel.CutPiece g : hits.group) {
+                    double[] r1 = reflectAcross(g.x1, g.y1, dux, duy);
+                    double[] r2 = reflectAcross(g.x2, g.y2, dux, duy);
+                    boolean found = false;
+                    for (ProjectModel.CutPiece h : m.innerSegments) {
+                        if (h == g || h.solera || h.sourceStrokeIndex < 0 || !h.shortPost) continue;
+                        if (Math.abs(m.faceOf(h) - m.faceOf(g)) > 0.05) continue;
+                        boolean a = nearPt(h.x1, h.y1, r1, 1.5) && nearPt(h.x2, h.y2, r2, 1.5);
+                        boolean b = nearPt(h.x1, h.y1, r2, 1.5) && nearPt(h.x2, h.y2, r1, 1.5);
+                        if (a || b) {
+                            found = true;
+                            break;
+                        }
+                    }
+                    if (!found) {
+                        mirror = false;
+                        break;
+                    }
+                }
+                if (mirror) {
+                    double need = face / 2.0 + 0.1;
+                    double sd = Math.abs(px * dux + py * duy);
+                    double ndot = Math.abs(snx * dux + sny * duy);
+                    if (sd < need) {
+                        if (ndot > 0.3) {
+                            adj -= (need - sd) / ndot;
+                            px = mx - snx * side * adj;
+                            py = my - sny * side * adj;
+                            hits = solHits(m, px, py, snx, sny, sux, suy, face);
+                        } else {
+                            mirror = false;
+                        }
+                    }
+                }
+            }
+        }
+
+        double[] ft = trimRayAgainstWalls(px, py, sux, suy, maxRay, frameWalls);
+        double lo, hi;
+        if (!hits.group.isEmpty()) {
+            lo = hits.lo;
+            hi = hits.hi;
+        } else {
+            lo = -ft[1];
+            hi = ft[0];
+        }
+        lo = Math.max(lo, -ft[1]);
+        hi = Math.min(hi, ft[0]);
+
+        double[] toFrame2 = trimRayAgainstWalls(px, py, side * snx, side * sny, maxRay, frameWalls);
+        dist = Math.max(0.0, toFrame2[0] - face / 2.0);
+        stroke.distAdjCm = adj;
+        m.soleraActiveIndex = idx;
+        m.soleraDistCm = dist;
+        m.soleraMirrored = mirror;
+
+        double len = hi - lo;
+        if (len < 0.8) return;
+        double ax = px + sux * lo, ay = py + suy * lo;
+        double bx = px + sux * hi, by = py + suy * hi;
+        String desc = String.format(Locale.US,
+                "Ext. A: 90.0 deg tubo (0.0 deg tronz.) | Ext. B: 90.0 deg tubo (0.0 deg tronz.) [Solera entera #%d]", idx + 1);
+        if (!stroke.skippedIndices.contains(1)) {
+            addPieceSpec(m, idx, 1, len, desc, ax, ay, bx, by, false, sp, false, true);
+        }
+        if (mirror && !stroke.skippedIndices.contains(2)) {
+            double[] ra = reflectAcross(ax, ay, dux, duy);
+            double[] rb = reflectAcross(bx, by, dux, duy);
+            addPieceSpec(m, idx, 2, len, desc, ra[0], ra[1], rb[0], rb[1], false, sp, false, true);
+        }
+    }
+
     private static class CellRegion {
         final double step;
         final List<double[]> openPoints = new ArrayList<>();
@@ -476,6 +810,57 @@ public class GeometryEngine {
             this.openPoints.addAll(pts);
             this.centroidX = cx;
             this.centroidY = cy;
+        }
+
+        boolean[][] grid;
+        int gCols, gRows;
+        double gDx, gDy, gHw, gHh;
+
+        void setGrid(boolean[][] g, int cols, int rows, double dx, double dy, double hw, double hh) {
+            grid = g;
+            gCols = cols;
+            gRows = rows;
+            gDx = dx;
+            gDy = dy;
+            gHw = hw;
+            gHh = hh;
+        }
+
+        /** true si el punto esta dentro del espacio libre conectado donde se creo el grupo. */
+        boolean contains(double px, double py) {
+            if (grid == null) return true;
+            int ix = (int) Math.floor((px + gHw) / gDx);
+            int iy = (int) Math.floor((py + gHh) / gDy);
+            if (ix < 0 || ix >= gCols || iy < 0 || iy >= gRows) return false;
+            return grid[ix][iy];
+        }
+
+        /** Recorta el largo (+/-) de un poste para que no se salga a un espacio vecino. Devuelve {posT, negT}. */
+        double[] limitAlong(double ax, double ay, double ux, double uy, double posT, double negT) {
+            if (grid == null) return new double[]{posT, negT};
+            double st = Math.max(0.2, Math.min(gDx, gDy) * 0.5);
+            double slack = Math.max(step, Math.max(gDx, gDy)) * 1.5;
+            double newPos = posT;
+            double newNeg = negT;
+            double t = 0.0;
+            while (t < posT) {
+                t += st;
+                if (!contains(ax + ux * t, ay + uy * t)) {
+                    double reach = Math.max(0.0, t - st);
+                    if (reach < posT - slack) newPos = reach + st * 0.5;
+                    break;
+                }
+            }
+            t = 0.0;
+            while (t < negT) {
+                t += st;
+                if (!contains(ax - ux * t, ay - uy * t)) {
+                    double reach = Math.max(0.0, t - st);
+                    if (reach < negT - slack) newNeg = reach + st * 0.5;
+                    break;
+                }
+            }
+            return new double[]{newPos, newNeg};
         }
 
         double[] projectBounds(double nx, double ny, double effHalfBar) {
@@ -521,7 +906,7 @@ public class GeometryEngine {
 
             double candX = nx * targetProj + ux * midAlong;
             double candY = ny * targetProj + uy * midAlong;
-            if (!hitsWallSegments(candX, candY, walls, probe)) {
+            if (contains(candX, candY) && !hitsWallSegments(candX, candY, walls, probe)) {
                 return new double[]{candX, candY};
             }
 
@@ -558,7 +943,7 @@ public class GeometryEngine {
             double px = -hw + (ix + 0.5) * dx;
             for (int iy = 0; iy < rows; iy++) {
                 double py = -hh + (iy + 0.5) * dy;
-                blocked[ix][iy] = hitsWallSegments(px, py, walls, wallBlockRadius);
+                blocked[ix][iy] = hitsWallSegments(px, py, walls, wallBlockRadius) || !insidePoly(px, py);
             }
         }
 
@@ -622,7 +1007,9 @@ public class GeometryEngine {
             pts.add(new double[]{seedX, seedY});
             return new CellRegion(cellStep, pts, seedX, seedY);
         }
-        return new CellRegion(cellStep, pts, sumX / pts.size(), sumY / pts.size());
+        CellRegion region = new CellRegion(cellStep, pts, sumX / pts.size(), sumY / pts.size());
+        region.setGrid(visited, cols, rows, dx, dy, hw, hh);
+        return region;
     }
 
     private static double[] trimRayAgainstWalls(double ox, double oy, double ux, double uy,
@@ -722,6 +1109,7 @@ public class GeometryEngine {
 
     private static boolean isFreeExact(double px, double py, double hw, double hh, List<double[]> walls) {
         if (Math.abs(px) > hw + 1e-9 || Math.abs(py) > hh + 1e-9) return false;
+        if (!insidePoly(px, py)) return false;
         for (double[] w : walls) {
             if (w.length <= 4) continue;
             double x1 = w[0], y1 = w[1], dx = w[2] - x1, dy = w[3] - y1;
@@ -837,6 +1225,28 @@ public class GeometryEngine {
         if (d > 180.0) d -= 360.0;
         if (d < -180.0) d += 360.0;
         return d;
+    }
+
+    private static ProjectModel.CutPiece addPieceSpec(ProjectModel m, int strokeIdx, int memberIdx, double len, String desc,
+                                                      double x1, double y1, double x2, double y2, boolean alt,
+                                                      ProjectModel.MatSpec spec, boolean shortPost, boolean solera) {
+        ProjectModel.CutPiece piece = newInterior(m, alt, len, desc, x1, y1, x2, y2);
+        piece.spec = spec;
+        piece.profileName = spec.profileName;
+        piece.shortPost = shortPost;
+        piece.solera = solera;
+        piece.sourceStrokeIndex = strokeIdx;
+        piece.generatedMemberIndex = memberIdx;
+        m.innerSegments.add(piece);
+
+        ProjectModel.CutPiece listPiece = newInterior(m, alt, len, desc, x1, y1, x2, y2);
+        listPiece.spec = spec;
+        listPiece.profileName = spec.profileName;
+        listPiece.solera = solera;
+        listPiece.sourceStrokeIndex = strokeIdx;
+        listPiece.generatedMemberIndex = memberIdx;
+        m.cutList.add(listPiece);
+        return piece;
     }
 
     private static ProjectModel.CutPiece addPiece(ProjectModel m, int strokeIdx, int memberIdx, double len, String desc,

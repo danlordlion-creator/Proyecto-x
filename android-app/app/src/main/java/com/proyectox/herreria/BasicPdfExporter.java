@@ -168,6 +168,10 @@ public class BasicPdfExporter {
                 c.drawText(PdfDesignPainter.fit("Alterno: " + m.altMaterialDesc, body, colW), colL, iy, body);
                 c.drawText(PdfDesignPainter.fit("Alterno: " + m.altGauge, body, colW), colR, iy, body);
             }
+            for (ProjectModel.StockResult xr : m.extraStockResults) {
+                iy += 14f;
+                c.drawText(PdfDesignPainter.fit("Otro: " + xr.profileDesc, body, 2 * colW), colL, iy, body);
+            }
         } else {
             c.drawText("Relleno: sin relleno (solo marco)", colL, iy, body);
         }

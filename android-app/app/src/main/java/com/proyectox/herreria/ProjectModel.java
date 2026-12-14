@@ -51,7 +51,60 @@ public class ProjectModel {
         }
     }
 
+    /** Material "congelado" de un grupo de pincel: lo ya dibujado no cambia si luego se elige otro material. */
+    public static class MatSpec {
+        public String profileName = "";
+        public String gauge = "";
+        public String desc = "";
+        public double sideAIn = 1.0;
+        public double sideBIn = 1.0;
+        public boolean edgeOn = true;
+        public boolean round = false;
+        /** true = solera (se dibuja plana: cara = ancho, fondo = grosor). */
+        public boolean solera = false;
+        public double stockPrice = 0.0;
+        public double stockLenM = 6.0;
+        public double faceCm = 2.54;
+        public double depthCm = 2.54;
+
+        public String key() {
+            return profileName + "|" + gauge;
+        }
+
+        public static MatSpec make(String profileName, String gauge, String desc, double sideAIn, double sideBIn,
+                                   boolean edgeOn, boolean round, boolean solera, double stockPrice, double stockLenM) {
+            MatSpec s = new MatSpec();
+            s.profileName = profileName;
+            s.gauge = gauge;
+            s.desc = desc;
+            s.sideAIn = sideAIn;
+            s.sideBIn = sideBIn;
+            s.edgeOn = edgeOn;
+            s.round = round;
+            s.solera = solera;
+            s.stockPrice = stockPrice;
+            s.stockLenM = stockLenM;
+            if (solera) {
+                // Solera: sideA = grosor, sideB = ancho. Plana detras de los postes: cara = ancho, fondo = grosor.
+                s.faceCm = sideBIn * 2.54;
+                s.depthCm = sideAIn * 2.54;
+            } else {
+                s.faceCm = (edgeOn ? sideBIn : sideAIn) * 2.54;
+                s.depthCm = (edgeOn ? sideAIn : sideBIn) * 2.54;
+            }
+            return s;
+        }
+    }
+
     public static class CustomStroke {
+        /** Material de este grupo (se fija al dibujarlo). null = el material de relleno vigente. */
+        public MatSpec spec = null;
+        /** Material alterno de este grupo (solo pincel intercalado). */
+        public MatSpec altSpec = null;
+        /** true = solera: una sola pieza entera, detras de los postes, en el punto exacto dibujado. */
+        public boolean solera = false;
+        /** Solera: cm que se aleja del marco (positivo) o se acerca (negativo) respecto al punto dibujado. */
+        public double distAdjCm = 0.0;
         public final List<double[]> pointsCm = new ArrayList<>();
         public int copies = 1;
         public double angleOffsetDeg = 0.0;
@@ -104,6 +157,12 @@ public class ProjectModel {
         public String sigKey = "";
         /** true = la pieza (grupo Interior) es del material alterno (intercalado redondo / cuadrado). */
         public boolean alt = false;
+        /** Material propio de la pieza (grupos de pincel). null = el material de relleno / alterno vigente. */
+        public MatSpec spec = null;
+        /** true = solera (pieza entera detras de los postes). */
+        public boolean solera = false;
+        /** true = poste corto de un grupo de pincel. */
+        public boolean shortPost = false;
 
         public CutPiece(String group, String profileName, int quantity, double lengthCm, String cutAngles,
                         double x1, double y1, double x2, double y2) {
@@ -170,6 +229,8 @@ public class ProjectModel {
     public double infillSideBIn = 1.0;
     public boolean infillEdgeOn = true;
     public boolean infillRound = false;
+    /** true si el material de relleno elegido es una solera. */
+    public boolean infillSolera = false;
     public double infillStockLenM = 6.0;
     public double infillStockPrice = 240.0;
 
@@ -183,6 +244,7 @@ public class ProjectModel {
     public double altSideBIn = 1.0;
     public boolean altEdgeOn = true;
     public boolean altRound = true;
+    public boolean altSolera = false;
     public double altStockPrice = 240.0;
     public double altFaceCm = 2.54;
     public double altDepthCm = 2.54;
@@ -226,21 +288,42 @@ public class ProjectModel {
     public StockResult infillStockResult;
     /** Tramos del material alterno (null si no hay piezas del material alterno). */
     public StockResult altStockResult;
+    /** Tramos de otros materiales de relleno (grupos dibujados con un material distinto al vigente). */
+    public final List<StockResult> extraStockResults = new ArrayList<>();
+    /** Solera "en turno" (la ultima dibujada): indice de su grupo, distancia al marco y si tiene espejo. */
+    public int soleraActiveIndex = -1;
+    public double soleraDistCm = 0.0;
+    public boolean soleraMirrored = false;
     public double totalPurchaseCost;
     public double totalExtrasCost;
     public double totalProjectQuote;
 
     /** Ancho de cara (cm) de una pieza interior: del material normal o del alterno. */
     public double faceOf(CutPiece p) {
+        if (p != null && p.spec != null) return p.spec.faceCm;
         return (p != null && p.alt) ? altFaceCm : infillFaceCm;
     }
 
     public double depthOf(CutPiece p) {
+        if (p != null && p.spec != null) return p.spec.depthCm;
         return (p != null && p.alt) ? altDepthCm : infillDepthCm;
     }
 
     public boolean roundOf(CutPiece p) {
+        if (p != null && p.spec != null) return p.spec.round;
         return (p != null && p.alt) ? altRound : infillRound;
+    }
+
+    /** Material de relleno vigente (el que se congela en cada grupo nuevo). */
+    public MatSpec infillSpec() {
+        return MatSpec.make(infillProfileName, infillGauge, infillMaterialDesc, infillSideAIn, infillSideBIn,
+                infillEdgeOn, infillRound, infillSolera, infillStockPrice, infillStockLenM);
+    }
+
+    /** Material alterno vigente. */
+    public MatSpec altSpec() {
+        return MatSpec.make(altProfileName, altGauge, altMaterialDesc, altSideAIn, altSideBIn,
+                altEdgeOn, altRound, altSolera, altStockPrice, infillStockLenM);
     }
 
     /**

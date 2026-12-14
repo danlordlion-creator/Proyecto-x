@@ -44,6 +44,8 @@ public final class MaterialCatalog {
         public String pdfDesc;
         /** true = tubo redondo (se dibuja como cilindro en la vista 3D). */
         public boolean round = false;
+        /** true = solera (sideAIn = grosor, sideBIn = ancho). */
+        public boolean solera = false;
         public final List<Gauge> gauges = new ArrayList<>();
 
         Size(String label, String profileName, double a, double b) {
@@ -170,6 +172,32 @@ public final class MaterialCatalog {
             {"Solera 1\" x 1/4\"", "1.0", "0.25"}
     };
 
+    /** Soleras: "grosor|mm|anchos disponibles". Ancho en pulgadas -> mm segun la lista del catalogo. */
+    private static final String[] SOLERA = {
+            "1/8|3.2|1/2,5/8,3/4,1,1 1/4,1 1/2,2,2 1/2,3,4",
+            "3/16|4.8|1/2,3/4,1,1 1/4,1 1/2,2,2 1/2,3,4",
+            "1/4|6.3|1/2,3/4,1,1 1/4,1 1/2,2,2 1/2,3,4,5,6",
+            "5/16|7.9|1 1/2,2,2 1/2,3,4,5,6",
+            "3/8|9.5|1,1 1/4,1 1/2,2,2 1/2,3,4,5,6,8,10,12",
+            "1/2|12.7|1,1 1/4,1 1/2,2,2 1/2,3,4,5,6,8,10,12",
+            "5/8|15.9|1 1/2,2,2 1/2,3,4,5,6,8,10,12",
+            "3/4|19.0|1 1/2,2,2 1/2,3,4,5,6,8,10,12",
+            "1|25.4|2,2 1/2,3,4,5,6,8,10,12"
+    };
+
+    private static final String[] SOLERA_ANCHO_MM = {
+            "1/2=12.7", "5/8=15.9", "3/4=19.0", "1=25.4", "1 1/4=31.7", "1 1/2=38.1", "2=50.8", "2 1/2=63.5",
+            "3=76.2", "4=101.6", "5=127.0", "6=152.4", "8=203.2", "10=254.0", "12=304.8"
+    };
+
+    private static String soleraAnchoMm(String w) {
+        for (String e : SOLERA_ANCHO_MM) {
+            String[] p = e.split("=");
+            if (p[0].equals(w)) return p[1];
+        }
+        return String.format(Locale.US, "%.1f", parseInches(w) * 25.4);
+    }
+
     private static final String LEGACY_GAUGES = "20:0.91,18:1.21,16:1.50,14:1.90,12:2.67,11:3.05";
 
     static {
@@ -229,6 +257,24 @@ public final class MaterialCatalog {
             c4.sizes.add(sz);
         }
         CATEGORIES.add(c4);
+
+        Category cSol = new Category("Solera", false);
+        for (String row : SOLERA) {
+            String[] p = row.split("\\|");
+            double gIn = parseInches(p[0]);
+            double gMm = Double.parseDouble(p[1]);
+            for (String w : p[2].split(",")) {
+                double wIn = parseInches(w);
+                String lbl = "Solera " + inchLabel(p[0]) + " \u00d7 " + inchLabel(w)
+                        + " (grosor " + p[1] + " mm \u00d7 ancho " + soleraAnchoMm(w) + " mm)";
+                Size sz = new Size(lbl, "Solera " + inchLabel(p[0]) + " x " + inchLabel(w), gIn, wIn);
+                sz.solera = true;
+                sz.gauges.add(new Gauge(String.format(Locale.US, "Grosor %s\" (%.1f mm)", p[0], gMm), gMm));
+                sz.pdfDesc = "Solera " + inchLabel(p[0]) + " \u00d7 " + inchLabel(w);
+                cSol.sizes.add(sz);
+            }
+        }
+        CATEGORIES.add(cSol);
 
         Category c5 = new Category("Otros perfiles (anteriores)", true);
         for (String[] l : LEGACY) {

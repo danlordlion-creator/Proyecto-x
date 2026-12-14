@@ -40,10 +40,40 @@ public final class MiterGeometry {
                 || m.shape == ProjectModel.ShapeType.DOOR3)
                 ? boxLines : polygonPlanes(m);
 
+        // Las soleras van detras de los postes: no se cortan contra ellos ni ellos contra ella.
+        List<ProjectModel.CutPiece> noSol = new ArrayList<>();
         for (ProjectModel.CutPiece p : pcs) {
-            List<Plane> frameLines = (p.sourceStrokeIndex >= 0) ? boxLines : shapeLines;
+            if (!p.solera) noSol.add(p);
+        }
+
+        for (ProjectModel.CutPiece p : pcs) {
             double h = Math.max(0.25, m.faceOf(p) / 2.0);
-            p.contour2D = buildOne(m, p, h, frameLines, pcs);
+            if (p.solera) {
+                double sdx = p.x2 - p.x1;
+                double sdy = p.y2 - p.y1;
+                double sl = Math.hypot(sdx, sdy);
+                if (sl < 0.1) continue;
+                double snx = -sdy / sl * h;
+                double sny = sdx / sl * h;
+                p.contour2D = new double[][]{
+                        {p.x1 + snx, p.y1 + sny}, {p.x2 + snx, p.y2 + sny},
+                        {p.x2 - snx, p.y2 - sny}, {p.x1 - snx, p.y1 - sny}};
+                continue;
+            }
+            List<Plane> frameLines;
+            if (p.sourceStrokeIndex >= 0) {
+                if (m.shape == ProjectModel.ShapeType.CIRCLE) {
+                    // Aro: los barrotes llegan con corte recto (se ajustan a la curva al soldar).
+                    frameLines = new ArrayList<>();
+                } else if (m.shape == ProjectModel.ShapeType.HEXAGON || m.shape == ProjectModel.ShapeType.OCTAGON) {
+                    frameLines = shapeLines;
+                } else {
+                    frameLines = boxLines;
+                }
+            } else {
+                frameLines = shapeLines;
+            }
+            p.contour2D = buildOne(m, p, h, frameLines, noSol);
         }
     }
 

@@ -163,6 +163,7 @@ public class Workshop3DView extends View {
             float[] pA = project3D(seg.x1, seg.y1, hz, lastRx, lastRy, lastScale, lastCx, lastCy);
             float[] pB = project3D(seg.x2, seg.y2, hz, lastRx, lastRy, lastScale, lastCx, lastCy);
             float d = distPointToSegmentPx(sx, sy, pA[0], pA[1], pB[0], pB[1]);
+            if (seg.solera) d += 10f; // si coinciden, se prefiere el poste sobre la solera de atras
             if (d < bestDist) {
                 bestDist = d;
                 bestPiece = seg;
@@ -210,8 +211,18 @@ public class Workshop3DView extends View {
                 currentStroke = new ProjectModel.CustomStroke();
                 currentStroke.postMode = model.brushPostMode;
                 currentStroke.altMaterial = model.brushAltOn;
+                // El grupo conserva el material con que se dibujo (aunque despues se elija otro).
+                currentStroke.spec = model.infillSpec();
+                currentStroke.altSpec = model.brushAltOn ? model.altSpec() : null;
                 // Pincel intercalado: arranca con el poste elegido y uno del otro material a cada lado.
                 currentStroke.copies = model.brushAltOn ? 3 : 1;
+                if (model.infillSolera) {
+                    // Solera: una sola pieza entera, detras de los postes.
+                    currentStroke.solera = true;
+                    currentStroke.altMaterial = false;
+                    currentStroke.altSpec = null;
+                    currentStroke.copies = 1;
+                }
                 currentStroke.angleOffsetDeg = 0.0;
                 currentStroke.pointsCm.add(pt);
                 model.customStrokes.add(currentStroke);
@@ -331,6 +342,12 @@ public class Workshop3DView extends View {
 
         List<Quad3D> angledQuads = new ArrayList<>();
         List<Quad3D> primaryPostQuads = new ArrayList<>();
+        List<Quad3D> soleraQuads = new ArrayList<>();
+
+        double maxPostDepth = 0.3;
+        for (ProjectModel.CutPiece seg : model.innerSegments) {
+            if (!seg.solera) maxPostDepth = Math.max(maxPostDepth, model.depthOf(seg));
+        }
 
         for (ProjectModel.CutPiece seg : model.innerSegments) {
             double dx = seg.x2 - seg.x1;
@@ -342,10 +359,22 @@ public class Workshop3DView extends View {
             boolean isAngled = (Math.abs(ux) > 0.08 && Math.abs(uy) > 0.08);
 
             boolean hasContour = seg.contour2D != null && seg.contour2D.length >= 3;
+            if (seg.solera) {
+                // Solera: plana, entera y DETRAS de los postes.
+                double sD = Math.max(model.depthOf(seg), 0.3);
+                double sF = Math.max(model.faceOf(seg), 0.3);
+                double zc = -(maxPostDepth / 2.0 + sD / 2.0);
+                double[][] spoly = hasContour ? seg.contour2D : new double[][]{
+                        {seg.x1 - uy * sF / 2.0, seg.y1 + ux * sF / 2.0}, {seg.x2 - uy * sF / 2.0, seg.y2 + ux * sF / 2.0},
+                        {seg.x2 + uy * sF / 2.0, seg.y2 - ux * sF / 2.0}, {seg.x1 + uy * sF / 2.0, seg.y1 - ux * sF / 2.0}};
+                addPrismFromPolyZ(soleraQuads, spoly, zc, sD / 2.0, rx, ry, scale, cx, cy,
+                        Color.parseColor("#A8A29E"), Color.parseColor("#57534E"), Color.parseColor("#292524"));
+                continue;
+            }
             // Cada poste usa su propio material (normal o alterno): forma, grosor y color.
             boolean pRound = model.roundOf(seg);
-            double pFace = seg.alt ? Math.max(model.altFaceCm, 0.3) : barFace;
-            double pDepth = seg.alt ? Math.max(model.altDepthCm, 0.3) : barDepth;
+            double pFace = Math.max(model.faceOf(seg), 0.3);
+            double pDepth = Math.max(model.depthOf(seg), 0.3);
             int cMain = Color.parseColor(seg.alt ? "#34D399" : (isAngled ? "#F59E0B" : "#FBBF24"));
             int cSide = Color.parseColor(seg.alt ? "#047857" : "#B45309");
             int cEdge = Color.parseColor(seg.alt ? "#022C22" : "#451A03");
@@ -375,6 +404,7 @@ public class Workshop3DView extends View {
             }
         }
 
+        drawSortedQuads(canvas, soleraQuads);
         drawSortedQuads(canvas, angledQuads);
         drawSortedQuads(canvas, primaryPostQuads);
         drawSortedQuads(canvas, outerQuads);
@@ -739,6 +769,33 @@ public class Workshop3DView extends View {
             bPts[i] = project3DWithZ(poly[i][0], poly[i][1], -hz, rx, ry, scale, cx, cy);
         }
 
+        if (n == 4) {
+            out.add(makeQuad(fPts[0], fPts[1], fPts[2], fPts[3], frontColor, edgeColor));
+            out.add(makeQuad(bPts[0], bPts[1], bPts[2], bPts[3], sideColor, edgeColor));
+        } else {
+            for (int i = 1; i + 1 < n; i++) {
+                out.add(makeQuad(fPts[0], fPts[i], fPts[i + 1], fPts[i + 1], frontColor, frontColor));
+                out.add(makeQuad(bPts[0], bPts[i], bPts[i + 1], bPts[i + 1], sideColor, sideColor));
+            }
+        }
+        for (int i = 0; i < n; i++) {
+            int next = (i + 1) % n;
+            out.add(makeQuad(fPts[i], fPts[next], bPts[next], bPts[i], sideColor, edgeColor));
+        }
+    }
+
+    /** Igual que addPrismFromPoly pero con el prisma centrado en la profundidad zc (para soleras detras de los postes). */
+    private void addPrismFromPolyZ(List<Quad3D> out, double[][] poly, double zc, double hz,
+                                   double rx, double ry, float scale, float cx, float cy,
+                                   int frontColor, int sideColor, int edgeColor) {
+        int n = poly.length;
+        if (n < 3) return;
+        double[][] fPts = new double[n][3];
+        double[][] bPts = new double[n][3];
+        for (int i = 0; i < n; i++) {
+            fPts[i] = project3DWithZ(poly[i][0], poly[i][1], zc + hz, rx, ry, scale, cx, cy);
+            bPts[i] = project3DWithZ(poly[i][0], poly[i][1], zc - hz, rx, ry, scale, cx, cy);
+        }
         if (n == 4) {
             out.add(makeQuad(fPts[0], fPts[1], fPts[2], fPts[3], frontColor, edgeColor));
             out.add(makeQuad(bPts[0], bPts[1], bPts[2], bPts[3], sideColor, edgeColor));
