@@ -17,6 +17,11 @@ public class GeometryEngine {
         m.cutList.clear();
         m.clearSpacingSecondCm = 0.0;
         m.countsClamped = false;
+        m.plates.clear();
+        m.shapeInnerPoly = null;
+        m.shapeInnerCurved = null;
+        m.shapeStraightWalls.clear();
+        m.railVertThickCm = 0.0;
 
         m.frameFaceCm = (m.frameEdgeOn ? m.frameSideBIn : m.frameSideAIn) * INCH_TO_CM;
         m.frameDepthCm = (m.frameEdgeOn ? m.frameSideAIn : m.frameSideBIn) * INCH_TO_CM;
@@ -37,7 +42,7 @@ public class GeometryEngine {
         m.soleraMirrored = false;
 
         double wOut, hOut;
-        if (m.shape == ProjectModel.ShapeType.RECTANGLE) {
+        if (m.shape == ProjectModel.ShapeType.RECTANGLE || m.shape == ProjectModel.ShapeType.STAIR_GUARD) {
             if (m.isOuterMeasure) {
                 wOut = Math.max(10.0, m.widthCm);
                 hOut = Math.max(10.0, m.heightCm);
@@ -57,6 +62,8 @@ public class GeometryEngine {
             m.innerWidthCm = Math.max(1.0, wOut - 2.0 * f);
             m.innerHeightCm = Math.max(1.0, hDoor - f);
             buildRectangle(m, wOut, hDoor + f, true);
+        } else if (m.shape.isCustomPoly()) {
+            buildCustomShape(m);
         } else {
             int n = m.shape.sides;
             double spanOut = m.isOuterMeasure
@@ -65,6 +72,12 @@ public class GeometryEngine {
             m.innerWidthCm = Math.max(2.0, spanOut - 2.0 * m.frameFaceCm);
             m.innerHeightCm = m.innerWidthCm;
             buildRegularPolygon(m, n, spanOut);
+        }
+
+        if (m.shape == ProjectModel.ShapeType.STAIR_GUARD) {
+            m.railVertThickCm = m.frameFaceCm;
+            m.cornerAngleSummary = "Barandal de protección (recto, sin inclinación) | "
+                    + (m.cornerAngleSummary == null ? "" : m.cornerAngleSummary);
         }
 
         appendCustomStrokes(m, m.innerWidthCm, m.innerHeightCm);
@@ -168,6 +181,7 @@ public class GeometryEngine {
         // Cortes reales (ingletes) de cada pieza y numeracion; no cambia largos ni costos.
         MiterGeometry.buildInnerContours(m);
         PieceNumbering.assign(m);
+        addPlateRows(m);
 
         if (m.shape == ProjectModel.ShapeType.CIRCLE && !m.outerSegments.isEmpty()) {
             // El aro es una sola pieza curvada: un unico numero "M1" en el dibujo y en la lista.
@@ -303,6 +317,7 @@ public class GeometryEngine {
         curPoly = innerPolygonOf(m);
         curCircleR = (m.shape == ProjectModel.ShapeType.CIRCLE && curPoly != null)
                 ? Math.hypot(curPoly[0][0], curPoly[0][1]) * Math.cos(Math.PI / m.shape.sides) : 0.0;
+        curPolyCurved = (m.shape.isCustomPoly() && curPoly != null) ? m.shapeInnerCurved : null;
         List<double[]> frameWalls = new ArrayList<>();
         frameWalls.add(new double[]{-hw, -hh, hw, -hh});
         frameWalls.add(new double[]{hw, -hh, hw, hh});
@@ -358,7 +373,9 @@ public class GeometryEngine {
             double snappedDeg = snapToNearest45(drawnDeg);
             boolean isStraight = (Math.abs(snappedDeg % 90.0) < 1.0);
 
-            double finalDeg = snappedDeg + stroke.angleOffsetDeg + m.brushTiltAdjustDeg;
+            // Poste de anclaje (solo barandal de escalera): siempre vertical, sin importar el trazo ni la inclinacion del pincel.
+            final boolean isAnchor = (stroke.postMode == 3) && m.shape.isStair();
+            double finalDeg = isAnchor ? 90.0 : (snappedDeg + stroke.angleOffsetDeg + m.brushTiltAdjustDeg);
             double rad = Math.toRadians(finalDeg);
 
             double ux = Math.cos(rad);
@@ -411,10 +428,10 @@ public class GeometryEngine {
             double totalClearForCopies = Math.max(0.0, rawClearSpan - prefixW[allowedCopies]);
             double uniformGap = totalClearForCopies / (allowedCopies + 1.0);
 
-            boolean shortGroup = stroke.postMode != 0;
+            boolean shortGroup = (stroke.postMode == 1 || stroke.postMode == 2);
             double wantShort = Math.max(1.0, stroke.shortLenCm > 0.0 ? stroke.shortLenCm : 1.0);
 
-            String modeLabel = isStraight ? "Recta" : "Diagonal";
+            String modeLabel = isAnchor ? "Anclaje" : (isStraight ? "Recta" : "Diagonal");
             List<ProjectModel.CutPiece> strokeGenerated = new ArrayList<>();
             List<double[]> localWalls = new ArrayList<>(baseWalls);
             int placedInStroke = 0;
@@ -462,6 +479,17 @@ public class GeometryEngine {
 
                 if (posT + negT < Math.max(pieceW * 0.5, 1.0)) continue;
 
+                if (isAnchor) {
+                    // Poste de anclaje: baja hasta el borde exterior del larguero de abajo y termina con corte recto (apoya en su placa).
+                    negT += Math.max(0.0, m.railVertThickCm);
+                    wallAngleNegDeg = 90.0;
+                }
+                // Marco con arco / esquinas redondeadas: donde el poste llega a la curva, corte recto.
+                if (curPolyCurved != null) {
+                    if (endOnCurve(anchorX + ux * posT, anchorY + uy * posT)) wallAnglePosDeg = 90.0;
+                    if (endOnCurve(anchorX - ux * negT, anchorY - uy * negT)) wallAngleNegDeg = 90.0;
+                }
+
                 if (shortPost) {
                     // Poste corto: siempre queda PEGADO al marco o a un poste (el que esta mas cerca de donde
                     // se empezo a dibujar con el dedo); el otro extremo queda libre con corte recto de 90 grados.
@@ -487,7 +515,9 @@ public class GeometryEngine {
                     }
                 }
 
-                double[] clipped = clipSegmentToBox(
+                double[] clipped = isAnchor
+                        ? new double[]{anchorX - ux * negT, anchorY - uy * negT, anchorX + ux * posT, anchorY + uy * posT}
+                        : clipSegmentToBox(
                         anchorX - ux * negT, anchorY - uy * negT,
                         anchorX + ux * posT, anchorY + uy * posT,
                         -hw, hw, -hh, hh
@@ -511,6 +541,10 @@ public class GeometryEngine {
                 ProjectModel.CutPiece piece = addPieceSpec(m, idx, c, realCutLen, pieceDesc, sx, sy, ex, ey, pieceAlt,
                         pieceAlt ? spAlt : sp, shortPost, false);
                 strokeGenerated.add(piece);
+                if (isAnchor) {
+                    piece.anchorPost = true;
+                    addAnchorPlate(m, piece, pieceAlt ? spAlt : sp);
+                }
                 localWalls.add(new double[]{sx, sy, ex, ey, pieceHalf});
                 totalPiecesAdded++;
                 placedInStroke++;
@@ -530,6 +564,7 @@ public class GeometryEngine {
         m.maxAllowedCopiesForActiveStroke = activeMaxCopies;
         curPoly = null;
         curCircleR = 0.0;
+        curPolyCurved = null;
         // Las soleras van DETRAS de los postes: se dibujan primero.
         List<ProjectModel.CutPiece> soleras = new ArrayList<>();
         for (ProjectModel.CutPiece sp0 : m.innerSegments) {
@@ -556,6 +591,682 @@ public class GeometryEngine {
     }
 
     // ------------------------------------------------------------------
+    // Marco con arco de medio punto, con esquinas redondeadas y pasamanos inclinado de escalera
+    // ------------------------------------------------------------------
+
+    /** Por arista del poligono interior (pincel): true = tramo curvo (arco / esquina redondeada). */
+    private static boolean[] curPolyCurved = null;
+
+    private static double distPointSeg(double px, double py, double[] a, double[] b) {
+        double dx = b[0] - a[0];
+        double dy = b[1] - a[1];
+        double l2 = dx * dx + dy * dy;
+        double t = l2 < 1e-12 ? 0.0 : Math.max(0.0, Math.min(1.0, ((px - a[0]) * dx + (py - a[1]) * dy) / l2));
+        return Math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy));
+    }
+
+    /** true si el punto esta (a menos de 3 cm) sobre un tramo CURVO del marco interior. */
+    private static boolean endOnCurve(double x, double y) {
+        if (curPoly == null || curPolyCurved == null) return false;
+        int n = curPoly.length;
+        double best = Double.MAX_VALUE;
+        boolean curved = false;
+        for (int i = 0; i < n && i < curPolyCurved.length; i++) {
+            double d = distPointSeg(x, y, curPoly[i], curPoly[(i + 1) % n]);
+            if (d < best) {
+                best = d;
+                curved = curPolyCurved[i];
+            }
+        }
+        return curved && best <= 3.0;
+    }
+
+    /** Angulo (0 a 90) entre una barra y la pared donde termina; 90 (corte recto) si termina en una curva. */
+    private static double endAngleAt(double[][] poly, boolean[] curved, double px, double py, double ux, double uy) {
+        int n = poly.length;
+        double best = Double.MAX_VALUE;
+        int bi = -1;
+        for (int i = 0; i < n; i++) {
+            double d = distPointSeg(px, py, poly[i], poly[(i + 1) % n]);
+            if (d < best) {
+                best = d;
+                bi = i;
+            }
+        }
+        if (bi < 0) return 90.0;
+        if (curved != null && bi < curved.length && curved[bi]) return 90.0;
+        double[] a = poly[bi];
+        double[] b = poly[(bi + 1) % n];
+        double ex = b[0] - a[0];
+        double ey = b[1] - a[1];
+        double el = Math.hypot(ex, ey);
+        if (el < 1e-9) return 90.0;
+        double ang = Math.toDegrees(Math.acos(clamp(Math.abs(ux * ex / el + uy * ey / el), 0.0, 1.0)));
+        return ang < 1.5 ? 90.0 : ang;
+    }
+
+    /** Distancia desde el centro (0,0) hasta el borde del poligono en la direccion (ux, uy). */
+    private static double rayHitDistance(double[][] poly, double ux, double uy) {
+        double best = 0.0;
+        int n = poly.length;
+        for (int i = 0; i < n; i++) {
+            double[] a = poly[i];
+            double[] b = poly[(i + 1) % n];
+            double ex = b[0] - a[0];
+            double ey = b[1] - a[1];
+            double d = ex * uy - ux * ey;
+            if (Math.abs(d) < 1e-12) continue;
+            double t = (ex * a[1] - ey * a[0]) / d;
+            double s = (ux * a[1] - uy * a[0]) / d;
+            if (t > 1e-6 && s >= -1e-9 && s <= 1.0 + 1e-9) best = Math.max(best, t);
+        }
+        return best;
+    }
+
+    private static double[] pol(double cx, double cy, double r, double deg) {
+        double a = Math.toRadians(deg);
+        return new double[]{cx + r * Math.cos(a), cy + r * Math.sin(a)};
+    }
+
+    private static String fmtLen(ProjectModel m, double cm) {
+        return LocalizationHelper.formatShortLength(cm, m.unitSystem);
+    }
+
+    private static String arcDesc(ProjectModel m, double sweep, double rc) {
+        return String.format(Locale.US,
+                "Arco %.0f° curvado (rolar) | Radio de rolado (eje) %s | Corte recto 90° en cada punta, soldar a tope",
+                sweep, fmtLen(m, rc));
+    }
+
+    /** Pieza curva del marco (tubo rolado) entre los angulos a0 y a1 (grados, a1 > a0) con centro (cx, cy). */
+    private static ProjectModel.CutPiece makeArcPiece(ProjectModel m, double cx, double cy, double rOut, double rIn,
+                                                      double a0, double a1, String desc, double[] labelDir) {
+        double rc = (rOut + rIn) / 2.0;
+        double sweep = a1 - a0;
+        int steps = Math.max(4, (int) Math.ceil(sweep / 7.5));
+        double[][] outer = new double[steps + 1][];
+        double[][] inner = new double[steps + 1][];
+        double[][] center = new double[steps + 1][];
+        for (int i = 0; i <= steps; i++) {
+            double a = a0 + sweep * i / steps;
+            outer[i] = pol(cx, cy, rOut, a);
+            inner[i] = pol(cx, cy, rIn, a);
+            center[i] = pol(cx, cy, rc, a);
+        }
+        double[][] contour = new double[2 * (steps + 1)][];
+        for (int i = 0; i <= steps; i++) {
+            contour[i] = outer[i];
+            contour[steps + 1 + i] = inner[steps - i];
+        }
+        double len = Math.toRadians(sweep) * rc;
+        ProjectModel.CutPiece p = new ProjectModel.CutPiece("Marco", m.frameProfileName, 1, len, desc,
+                center[0][0], center[0][1], center[steps][0], center[steps][1]);
+        p.contour2D = contour;
+        p.centerline = center;
+        p.arcRadiusCm = rc;
+        p.arcSweepDeg = sweep;
+        p.slices = new ArrayList<>();
+        for (int i = 0; i < steps; i++) {
+            p.slices.add(new double[][]{outer[i], outer[i + 1], inner[i + 1], inner[i]});
+        }
+        double[] mid = pol(cx, cy, rc, a0 + sweep / 2.0);
+        p.labelPt = new double[]{mid[0], mid[1], labelDir[0], labelDir[1]};
+        return p;
+    }
+
+    private static ProjectModel.CutPiece makeStraightPiece(ProjectModel m, double len, String desc,
+                                                           double x1, double y1, double x2, double y2,
+                                                           double[][] contour) {
+        ProjectModel.CutPiece p = new ProjectModel.CutPiece("Marco", m.frameProfileName, 1, len, desc, x1, y1, x2, y2);
+        p.contour2D = contour;
+        return p;
+    }
+
+    private static void addFrameRow(ProjectModel m, int qty, double len, String desc) {
+        if (qty <= 0) return;
+        m.cutList.add(new ProjectModel.CutPiece("Marco", m.frameProfileName, qty, len, desc, 0, 0, 0, 0));
+    }
+
+    /** Guarda el contorno interior (antihorario) y separa las aristas rectas (paredes) de las curvas. */
+    private static void finishPoly(ProjectModel m, List<double[]> verts, List<Boolean> curved) {
+        int n = verts.size();
+        m.shapeInnerPoly = verts.toArray(new double[0][]);
+        m.shapeInnerCurved = new boolean[n];
+        m.shapeStraightWalls.clear();
+        for (int i = 0; i < n; i++) {
+            m.shapeInnerCurved[i] = curved.get(i);
+            if (curved.get(i)) continue;
+            double[] a = verts.get(i);
+            double[] b = verts.get((i + 1) % n);
+            if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 0.05) continue;
+            m.shapeStraightWalls.add(new double[]{a[0], a[1], b[0], b[1]});
+        }
+    }
+
+    private static void buildCustomShape(ProjectModel m) {
+        double f = m.frameFaceCm;
+        if (m.shape == ProjectModel.ShapeType.ARCH) {
+            buildArchFrame(m, f);
+        } else if (m.shape == ProjectModel.ShapeType.ROUNDED) {
+            buildRoundedFrame(m, f);
+        } else {
+            buildInclinedFrame(m, f);
+        }
+        m.clearSpacingCm = 0.0;
+        m.centerToCenterSpacingCm = 0.0;
+        m.spacingAdvisory = "Nota: 'tubo' = ángulo respecto al eje del perfil; 'tronz.' = escala de la tronzadora.";
+        buildCustomInterior(m);
+    }
+
+    private static void buildArchFrame(ProjectModel m, double f) {
+        double wOut = m.isOuterMeasure ? Math.max(15.0, m.widthCm) : Math.max(15.0, m.widthCm + 2.0 * f);
+        wOut = Math.max(wOut, 2.0 * f + 4.0);
+        double ro = wOut / 2.0;
+        double ri = ro - f;
+        double hRaw = m.isOuterMeasure ? m.heightCm : (m.heightCm + 2.0 * f);
+        double hOut = Math.max(hRaw, ro + f + 2.0);
+        double yb = -hOut / 2.0;
+        double yc = hOut / 2.0 - ro;
+        double yIn = yb + f;
+        double cxm = ro - f / 2.0;
+        m.innerWidthCm = 2.0 * ri;
+        m.innerHeightCm = hOut - 2.0 * f;
+
+        boolean mitre = m.frameMitreCut;
+        double[][] cBottom;
+        double[][] cRight;
+        double[][] cLeft;
+        if (mitre) {
+            cBottom = new double[][]{{-ro, yb}, {ro, yb}, {ri, yIn}, {-ri, yIn}};
+            cRight = new double[][]{{ri, yIn}, {ro, yb}, {ro, yc}, {ri, yc}};
+            cLeft = new double[][]{{-ro, yb}, {-ri, yIn}, {-ri, yc}, {-ro, yc}};
+        } else {
+            cBottom = new double[][]{{-ro, yb}, {ro, yb}, {ro, yIn}, {-ro, yIn}};
+            cRight = new double[][]{{ri, yIn}, {ro, yIn}, {ro, yc}, {ri, yc}};
+            cLeft = new double[][]{{-ro, yIn}, {-ri, yIn}, {-ri, yc}, {-ro, yc}};
+        }
+        double sideLen = mitre ? (yc - yb) : (yc - yIn);
+        String descBase = mitre ? "Ext. A/B: 45° tubo (45° tronz.) [Base]" : "Ext. A/B: 90° tubo (0° tronz.) [Base]";
+        String descSide = mitre
+                ? "Ext. Inf: 45° tubo (45° tronz.) | Ext. Sup: 90° tubo (0° tronz.) [Laterales]"
+                : "Ext. A/B: 90° tubo (0° tronz.) [Laterales]";
+
+        ProjectModel.CutPiece sB = makeStraightPiece(m, wOut, descBase, -cxm, yb + f / 2.0, cxm, yb + f / 2.0, cBottom);
+        ProjectModel.CutPiece sR = makeStraightPiece(m, sideLen, descSide, cxm, yb + f / 2.0, cxm, yc, cRight);
+        ProjectModel.CutPiece sA = makeArcPiece(m, 0.0, yc, ro, ri, 0.0, 180.0, arcDesc(m, 180.0, ro - f / 2.0),
+                new double[]{0.0, 1.0});
+        ProjectModel.CutPiece sL = makeStraightPiece(m, sideLen, descSide, -cxm, yc, -cxm, yb + f / 2.0, cLeft);
+        m.outerSegments.add(sB);
+        m.outerSegments.add(sR);
+        m.outerSegments.add(sA);
+        m.outerSegments.add(sL);
+        addFrameRow(m, 1, wOut, descBase);
+        addFrameRow(m, 2, sideLen, descSide);
+        addFrameRow(m, 1, sA.lengthCm, sA.cutAngles);
+
+        m.cornerAngleSummary = String.format(Locale.US,
+                "Marco con arco de medio punto | Arco: radio del eje %s (tubo rolado) | %s",
+                fmtLen(m, ro - f / 2.0),
+                mitre ? "Esquinas de abajo: 45° tubo (Tronzadora: 45°)" : "Esquinas de abajo a tope: 90° (Tronzadora: 0°)");
+
+        List<double[]> v = new ArrayList<>();
+        List<Boolean> cv = new ArrayList<>();
+        v.add(new double[]{-ri, yIn});
+        cv.add(false);
+        v.add(new double[]{ri, yIn});
+        cv.add(false);
+        int steps = 36;
+        for (int k = 0; k <= steps; k++) {
+            v.add(pol(0.0, yc, ri, 180.0 * k / steps));
+            cv.add(k < steps);
+        }
+        finishPoly(m, v, cv);
+    }
+
+    private static void buildRoundedFrame(ProjectModel m, double f) {
+        double wOut = m.isOuterMeasure ? Math.max(10.0, m.widthCm) : Math.max(10.0, m.widthCm + 2.0 * f);
+        double hOut = m.isOuterMeasure ? Math.max(10.0, m.heightCm) : Math.max(10.0, m.heightCm + 2.0 * f);
+        wOut = Math.max(wOut, 2.0 * f + 2.0);
+        hOut = Math.max(hOut, 2.0 * f + 2.0);
+        double hwO = wOut / 2.0;
+        double hhO = hOut / 2.0;
+        double rMax = Math.min(hwO, hhO);
+        double rOut = Math.min(rMax, Math.max(f + 1.0, m.cornerRadiusCm));
+        double rIn = Math.max(0.5, rOut - f);
+        m.innerWidthCm = Math.max(1.0, wOut - 2.0 * f);
+        m.innerHeightCm = Math.max(1.0, hOut - 2.0 * f);
+        double ex = hwO - rOut;
+        double ey = hhO - rOut;
+        double lenH = wOut - 2.0 * rOut;
+        double lenV = hOut - 2.0 * rOut;
+        String descH = "Ext. A/B: 90° tubo (0° tronz.) [Cabezales]";
+        String descV = "Ext. A/B: 90° tubo (0° tronz.) [Laterales]";
+        boolean hasH = lenH > 0.5;
+        boolean hasV = lenV > 0.5;
+        double rcArc = (rOut + rIn) / 2.0;
+        String dArc = arcDesc(m, 90.0, rcArc);
+
+        List<ProjectModel.CutPiece> arcs = new ArrayList<>();
+        if (hasH) {
+            m.outerSegments.add(makeStraightPiece(m, lenH, descH, -ex, -hhO + f / 2.0, ex, -hhO + f / 2.0,
+                    new double[][]{{-ex, -hhO}, {ex, -hhO}, {ex, -hhO + f}, {-ex, -hhO + f}}));
+        }
+        arcs.add(makeArcPiece(m, ex, -ey, rOut, rIn, 270.0, 360.0, dArc, new double[]{1.0, -1.0}));
+        m.outerSegments.add(arcs.get(arcs.size() - 1));
+        if (hasV) {
+            m.outerSegments.add(makeStraightPiece(m, lenV, descV, hwO - f / 2.0, -ey, hwO - f / 2.0, ey,
+                    new double[][]{{hwO - f, -ey}, {hwO, -ey}, {hwO, ey}, {hwO - f, ey}}));
+        }
+        arcs.add(makeArcPiece(m, ex, ey, rOut, rIn, 0.0, 90.0, dArc, new double[]{1.0, 1.0}));
+        m.outerSegments.add(arcs.get(arcs.size() - 1));
+        if (hasH) {
+            m.outerSegments.add(makeStraightPiece(m, lenH, descH, ex, hhO - f / 2.0, -ex, hhO - f / 2.0,
+                    new double[][]{{-ex, hhO - f}, {ex, hhO - f}, {ex, hhO}, {-ex, hhO}}));
+        }
+        arcs.add(makeArcPiece(m, -ex, ey, rOut, rIn, 90.0, 180.0, dArc, new double[]{-1.0, 1.0}));
+        m.outerSegments.add(arcs.get(arcs.size() - 1));
+        if (hasV) {
+            m.outerSegments.add(makeStraightPiece(m, lenV, descV, -hwO + f / 2.0, ey, -hwO + f / 2.0, -ey,
+                    new double[][]{{-hwO, -ey}, {-hwO + f, -ey}, {-hwO + f, ey}, {-hwO, ey}}));
+        }
+        arcs.add(makeArcPiece(m, -ex, -ey, rOut, rIn, 180.0, 270.0, dArc, new double[]{-1.0, -1.0}));
+        m.outerSegments.add(arcs.get(arcs.size() - 1));
+
+        if (hasH) addFrameRow(m, 2, lenH, descH);
+        if (hasV) addFrameRow(m, 2, lenV, descV);
+        addFrameRow(m, 4, arcs.get(0).lengthCm, dArc);
+
+        m.cornerAngleSummary = String.format(Locale.US,
+                "Marco con esquinas redondeadas | Radio exterior %s | Radio del eje (rolado) %s | Cortes rectos 90° (Tronzadora: 0°)",
+                fmtLen(m, rOut), fmtLen(m, rcArc));
+
+        List<double[]> v = new ArrayList<>();
+        List<Boolean> cv = new ArrayList<>();
+        double[][] centers = {{ex, -ey}, {ex, ey}, {-ex, ey}, {-ex, -ey}};
+        double[] starts = {-90.0, 0.0, 90.0, 180.0};
+        int st = 10;
+        for (int k = 0; k < 4; k++) {
+            for (int i = 0; i <= st; i++) {
+                v.add(pol(centers[k][0], centers[k][1], rIn, starts[k] + 90.0 * i / st));
+                cv.add(i < st);
+            }
+        }
+        finishPoly(m, v, cv);
+    }
+
+    private static void buildInclinedFrame(ProjectModel m, double f) {
+        double th = Math.max(25.0, Math.min(45.0, m.stairTiltDeg));
+        m.stairTiltDeg = th;
+        double rad = Math.toRadians(th);
+        double cs = Math.cos(rad);
+        double sn = Math.sin(rad);
+        double tn = Math.tan(rad);
+        double e = f / cs;
+        m.railVertThickCm = e;
+        // Ancho = largo del pasamanos medido sobre la inclinacion; Alto = altura vertical (a plomo) del marco.
+        double len = m.isOuterMeasure ? m.widthCm : (m.widthCm + 2.0 * e);
+        double hv = m.isOuterMeasure ? m.heightCm : (m.heightCm + 2.0 * e);
+        len = Math.max(len, (2.0 * f + 6.0) / cs);
+        hv = Math.max(hv, 2.0 * e + 6.0);
+        double wx = len * cs;
+        double rise = len * sn;
+        double x0 = -wx / 2.0;
+        double y0 = -(hv + rise) / 2.0;
+        double[] A = {x0, y0};
+        double[] B = {x0 + wx, y0 + rise};
+        double[] C = {x0 + wx, y0 + rise + hv};
+        double[] D = {x0, y0 + hv};
+        double[] A2 = {x0 + f, y0 + f * tn + e};
+        double[] B2 = {x0 + wx - f, y0 + (wx - f) * tn + e};
+        double[] C2 = {x0 + wx - f, y0 + (wx - f) * tn + hv - e};
+        double[] D2 = {x0 + f, y0 + f * tn + hv - e};
+        m.innerWidthCm = wx - 2.0 * f;
+        m.innerHeightCm = C2[1] - A2[1];
+
+        boolean mitre = m.frameMitreCut;
+        double acute = (90.0 - th) / 2.0;
+        double obtuse = (90.0 + th) / 2.0;
+        double[][] cBottom;
+        double[][] cRight;
+        double[][] cTop;
+        double[][] cLeft;
+        double railLen = len;
+        double postLen;
+        String dRail;
+        String dPost;
+        if (mitre) {
+            cBottom = new double[][]{A, B, B2, A2};
+            cRight = new double[][]{B, C, C2, B2};
+            cTop = new double[][]{C, D, D2, C2};
+            cLeft = new double[][]{D, A, A2, D2};
+            postLen = hv;
+            String both = String.format(Locale.US,
+                    "Ext. A: %.1f° tubo (%.1f° tronz.) | Ext. B: %.1f° tubo (%.1f° tronz.)",
+                    acute, 90.0 - acute, obtuse, 90.0 - obtuse);
+            dRail = both + " [Largueros]";
+            dPost = both + " [Laterales]";
+        } else {
+            cBottom = new double[][]{A, B, {B[0], B[1] + e}, {A[0], A[1] + e}};
+            cTop = new double[][]{C, D, {D[0], D[1] - e}, {C[0], C[1] - e}};
+            cLeft = new double[][]{{A[0], A[1] + e}, {A[0] + f, A[1] + f * tn + e},
+                    {D[0] + f, D[1] + f * tn - e}, {D[0], D[1] - e}};
+            cRight = new double[][]{{B[0] - f, B[1] - f * tn + e}, {B[0], B[1] + e},
+                    {C[0], C[1] - e}, {C[0] - f, C[1] - f * tn - e}};
+            postLen = hv - 2.0 * e + f * tn;
+            String cut = String.format(Locale.US, "Ext. A/B: %.1f° tubo (%.1f° tronz.)", 90.0 - th, th);
+            dRail = cut + " [Largueros]";
+            dPost = cut + " [Laterales]";
+        }
+        m.outerSegments.add(makeStraightPiece(m, railLen, dRail, (A[0] + A2[0]) / 2.0, (A[1] + A2[1]) / 2.0,
+                (B[0] + B2[0]) / 2.0, (B[1] + B2[1]) / 2.0, cBottom));
+        m.outerSegments.add(makeStraightPiece(m, postLen, dPost, (B[0] + B2[0]) / 2.0, (B[1] + B2[1]) / 2.0,
+                (C[0] + C2[0]) / 2.0, (C[1] + C2[1]) / 2.0, cRight));
+        m.outerSegments.add(makeStraightPiece(m, railLen, dRail, (C[0] + C2[0]) / 2.0, (C[1] + C2[1]) / 2.0,
+                (D[0] + D2[0]) / 2.0, (D[1] + D2[1]) / 2.0, cTop));
+        m.outerSegments.add(makeStraightPiece(m, postLen, dPost, (D[0] + D2[0]) / 2.0, (D[1] + D2[1]) / 2.0,
+                (A[0] + A2[0]) / 2.0, (A[1] + A2[1]) / 2.0, cLeft));
+        addFrameRow(m, 2, railLen, dRail);
+        addFrameRow(m, 2, postLen, dPost);
+
+        m.cornerAngleSummary = String.format(Locale.US,
+                "Pasamanos inclinado %.0f° | Esquinas: %.1f° (agudas) y %.1f° (obtusas) | %s",
+                th, 90.0 - th, 90.0 + th,
+                mitre ? String.format(Locale.US, "Tubo: %.1f° / %.1f° (Tronzadora: %.1f° / %.1f°)",
+                        acute, obtuse, 90.0 - acute, 90.0 - obtuse)
+                        : String.format(Locale.US, "A tope | Tubo: %.1f° (Tronzadora: %.1f°)", 90.0 - th, th));
+
+        List<double[]> v = new ArrayList<>();
+        List<Boolean> cv = new ArrayList<>();
+        v.add(A2);
+        v.add(B2);
+        v.add(C2);
+        v.add(D2);
+        for (int i = 0; i < 4; i++) cv.add(false);
+        finishPoly(m, v, cv);
+    }
+
+    private static String tagForRot(double rotDeg) {
+        double a = Math.abs(rotDeg);
+        if (Math.abs(a - 90.0) < 0.1) return "Vertical";
+        if (a < 0.1) return "Horizontal";
+        return "Diagonal";
+    }
+
+    private static String endsDesc(double angA, double angB, String tag) {
+        if (Math.abs(angA - angB) < 0.05) {
+            return String.format(Locale.US, "Ext. A/B: %s° tubo (%s° tronz.) [%s]",
+                    angTxt(angA), angTxt(Math.abs(90.0 - angA)), tag);
+        }
+        return String.format(Locale.US, "Ext. A: %s° tubo (%s° tronz.) | Ext. B: %s° tubo (%s° tronz.) [%s]",
+                angTxt(angA), angTxt(Math.abs(90.0 - angA)), angTxt(angB), angTxt(Math.abs(90.0 - angB)), tag);
+    }
+
+    /** Barras paralelas a rotDeg repartidas con la misma luz libre dentro de un contorno cualquiera (convexo). */
+    private static double addGenBars(ProjectModel m, double[][] poly, boolean[] curved, double rotDeg,
+                                     int count, double barW, List<ProjectModel.CutPiece> against) {
+        double rad = Math.toRadians(rotDeg);
+        double cosR = Math.cos(rad);
+        double sinR = Math.sin(rad);
+        int n = poly.length;
+        double[][] rot = new double[n][2];
+        double minY = Double.MAX_VALUE;
+        double maxY = -Double.MAX_VALUE;
+        for (int i = 0; i < n; i++) {
+            rot[i][0] = poly[i][0] * cosR + poly[i][1] * sinR;
+            rot[i][1] = -poly[i][0] * sinR + poly[i][1] * cosR;
+            if (rot[i][1] < minY) minY = rot[i][1];
+            if (rot[i][1] > maxY) maxY = rot[i][1];
+        }
+        double stepY = (maxY - minY) / (count + 1);
+        boolean[] altP = templatePlan(m, count);
+        boolean mixedP = anyAlt(altP);
+        double[] centersP = null;
+        double mixedGap = 0.0;
+        if (mixedP) {
+            double[] gapBox = new double[1];
+            centersP = uniformCenters(0.0, maxY - minY, widthsOf(m, altP), gapBox);
+            mixedGap = gapBox[0];
+        }
+        String tag = tagForRot(rotDeg);
+        for (int i = 1; i <= count; i++) {
+            double yLine = mixedP ? (minY + centersP[i - 1]) : (minY + i * stepY);
+            boolean altPiece = altP[i - 1];
+            double pieceW = altPiece ? m.altFaceCm : barW;
+            double[] xr = intersectPolygonHorizontal(rot, yLine);
+            if (xr == null) continue;
+            double len = xr[1] - xr[0];
+            if (len <= 1.0) continue;
+            double x1 = xr[0] * cosR - yLine * sinR;
+            double y1 = xr[0] * sinR + yLine * cosR;
+            double x2 = xr[1] * cosR - yLine * sinR;
+            double y2 = xr[1] * sinR + yLine * cosR;
+            double angA = endAngleAt(poly, curved, x1, y1, cosR, sinR);
+            double angB = endAngleAt(poly, curved, x2, y2, cosR, sinR);
+            if (against != null) {
+                addSplitPiecesAB(m, x1, y1, x2, y2, against, barW / 2.0, angA, angB, "Tramo", altPiece);
+                continue;
+            }
+            double tipA = (angA < 89.0) ? (pieceW / 2.0) / Math.tan(Math.toRadians(angA)) : 0.0;
+            double tipB = (angB < 89.0) ? (pieceW / 2.0) / Math.tan(Math.toRadians(angB)) : 0.0;
+            double realLen = len + Math.max(0.0, tipA) + Math.max(0.0, tipB);
+            String desc = endsDesc(angA, angB, tag);
+            m.innerSegments.add(newInterior(m, altPiece, realLen, desc, x1, y1, x2, y2));
+            addListRow(m, altPiece, 1, realLen, desc);
+        }
+        return mixedP ? Math.max(0.0, mixedGap) : Math.max(0.0, stepY - barW);
+    }
+
+    /** Igual que addSplitPieces pero con un angulo distinto en cada punta de la barra (frente al marco). */
+    private static void addSplitPiecesAB(ProjectModel m, double x1, double y1, double x2, double y2,
+                                         List<ProjectModel.CutPiece> against, double halfBar,
+                                         double angStart, double angEnd, String tag, boolean alt) {
+        double dx = x2 - x1;
+        double dy = y2 - y1;
+        double len = Math.hypot(dx, dy);
+        if (len < 1.0) return;
+        double ux = dx / len;
+        double uy = dy / len;
+
+        List<double[]> cuts = new ArrayList<>();
+        for (ProjectModel.CutPiece q : against) {
+            double qdx = q.x2 - q.x1;
+            double qdy = q.y2 - q.y1;
+            double ql = Math.hypot(qdx, qdy);
+            if (ql < 0.1) continue;
+            double qux = qdx / ql;
+            double quy = qdy / ql;
+            double qnx = -quy;
+            double qny = qux;
+            double denom = qnx * ux + qny * uy;
+            if (Math.abs(denom) < 0.05) continue;
+            double tc = (qnx * (q.x1 - x1) + qny * (q.y1 - y1)) / denom;
+            double hx = x1 + ux * tc;
+            double hy = y1 + uy * tc;
+            double sQ = (hx - q.x1) * qux + (hy - q.y1) * quy;
+            double hq = (m.faceOf(q) > 0.0) ? m.faceOf(q) / 2.0 : halfBar;
+            if (sQ < -hq - 0.5 || sQ > ql + hq + 0.5) continue;
+            double w = hq / Math.abs(denom);
+            double ang = Math.toDegrees(Math.acos(Math.min(1.0, Math.abs(qux * ux + quy * uy))));
+            cuts.add(new double[]{tc - w, tc + w, ang});
+        }
+        Collections.sort(cuts, (a, b) -> Double.compare(a[0], b[0]));
+
+        int lid = 100000 + m.innerSegments.size();
+        double cursor = 0.0;
+        double startAng = angStart;
+        for (double[] c : cuts) {
+            if (c[1] <= cursor) continue;
+            if (c[0] > cursor + 0.5) {
+                emitSplit(m, x1, y1, ux, uy, cursor, c[0], startAng, c[2], tag, lid, alt);
+            }
+            cursor = c[1];
+            startAng = c[2];
+        }
+        if (len - cursor > 0.5) {
+            emitSplit(m, x1, y1, ux, uy, cursor, len, startAng, angEnd, tag, lid, alt);
+        }
+    }
+
+    /** Rayos desde el centro hasta el borde (equis / pizza) dentro de un contorno cualquiera. */
+    private static void addGenRays(ProjectModel m, double[][] poly, boolean[] curved, int rays, double startDeg,
+                                   double hubR, boolean pizza) {
+        double wedge = 360.0 / rays;
+        double centerCut = wedge / 2.0;
+        double centerSaw = 90.0 - centerCut;
+        for (int i = 0; i < rays; i++) {
+            double ang = startDeg + i * wedge;
+            double ux = Math.cos(Math.toRadians(ang));
+            double uy = Math.sin(Math.toRadians(ang));
+            double dist = rayHitDistance(poly, ux, uy);
+            if (dist <= hubR + 1.0) continue;
+            double x1 = ux * hubR;
+            double y1 = uy * hubR;
+            double x2 = ux * dist;
+            double y2 = uy * dist;
+            double outer = endAngleAt(poly, curved, x2, y2, ux, uy);
+            double len = dist - hubR;
+            String desc = String.format(Locale.US,
+                    "Centro: %s° tubo (%s° tronz.) | %s: %s° tubo (%s° tronz.)",
+                    angTxt(centerCut), angTxt(centerSaw), pizza ? "Punta" : "Borde",
+                    angTxt(outer), angTxt(Math.abs(90.0 - outer)));
+            m.innerSegments.add(newInterior(m, false, len, desc, x1, y1, x2, y2));
+            addListRow(m, false, 1, len, desc);
+        }
+    }
+
+    private static void buildCustomInterior(ProjectModel m) {
+        if (m.infillType == ProjectModel.InfillType.CUSTOM_BRUSH || m.infillType == ProjectModel.InfillType.NONE) return;
+        double[][] poly = m.shapeInnerPoly;
+        boolean[] curved = m.shapeInnerCurved;
+        if (poly == null) return;
+        int count = Math.max(0, m.infillCount);
+        double barW = m.infillFaceCm;
+
+        if (m.infillType == ProjectModel.InfillType.CROSS_HV) {
+            double extV = polyExtent(poly, 90.0);
+            double extH = polyExtent(poly, 0.0);
+            int nV;
+            int nH;
+            if (m.enableSecondDirection) {
+                nV = clampCountC(m, false, count, extV, fitWidth(m, barW));
+                nH = clampCountC(m, true, Math.max(0, m.secondCount), extH, fitWidth(m, barW));
+            } else {
+                nV = clampCountC(m, false, count, Math.min(extV, extH), fitWidth(m, barW));
+                nH = nV;
+            }
+            int s0 = m.innerSegments.size();
+            double gapV = nV > 0 ? addGenBars(m, poly, curved, 90.0, nV, barW, null) : -1.0;
+            List<ProjectModel.CutPiece> fullV = new ArrayList<>(m.innerSegments.subList(s0, m.innerSegments.size()));
+            double gapH = nH > 0 ? addGenBars(m, poly, curved, 0.0, nH, barW, fullV) : -1.0;
+            applyGridSpacing(m, nV, nH, gapV, gapH, barW);
+            if (nV == 1 && nH == 1) m.spacingAdvisory = "Cruz (+): 1 vertical entera y 1 horizontal en 2 tramos.";
+            return;
+        }
+        if (m.infillType == ProjectModel.InfillType.CROSS_X) {
+            addGenRays(m, poly, curved, Math.max(4, count), 45.0, 0.0, false);
+            m.spacingAdvisory = "Equis (X): piezas desde el centro hasta el marco.";
+            return;
+        }
+        if (m.infillType == ProjectModel.InfillType.PIZZA_RADIAL) {
+            double hubR = m.showCenterHubCircle ? Math.max(barW * 0.5, m.centerHubDiameterCm / 2.0) : 0.0;
+            addGenRays(m, poly, curved, Math.max(3, count), 90.0, hubR, true);
+            m.spacingAdvisory = "Radial (pizza): piezas desde el centro hasta el marco.";
+            return;
+        }
+
+        boolean s2On = m.enableSecondDirection && m.secondCount > 0;
+        boolean s2Capable = m.infillType == ProjectModel.InfillType.VERTICAL
+                || m.infillType == ProjectModel.InfillType.HORIZONTAL
+                || m.infillType == ProjectModel.InfillType.DIAGONAL;
+        if (!s2Capable) return;
+        if (count == 0 && !s2On) {
+            m.spacingAdvisory = "Agrega barrotes para calcular la separación.";
+            return;
+        }
+        double rotDeg = 0.0;
+        double otherRot = 90.0;
+        if (m.infillType == ProjectModel.InfillType.VERTICAL) {
+            rotDeg = 90.0;
+            otherRot = 0.0;
+        } else if (m.infillType == ProjectModel.InfillType.DIAGONAL) {
+            rotDeg = 45.0;
+            otherRot = -45.0;
+        }
+        count = clampCountC(m, false, count, polyExtent(poly, rotDeg), fitWidth(m, barW));
+        List<ProjectModel.CutPiece> full = new ArrayList<>();
+        if (count > 0) {
+            double span = polyExtent(poly, rotDeg);
+            double gap = addGenBars(m, poly, curved, rotDeg, count, barW, null);
+            m.clearSpacingCm = gap;
+            m.centerToCenterSpacingCm = gap + barW;
+            updateSpacingAdvisory(m, gap, span, barW);
+            full.addAll(m.innerSegments);
+        }
+        if (s2On) {
+            int c2 = clampCountC(m, true, m.secondCount, polyExtent(poly, otherRot), fitWidth(m, barW));
+            if (c2 > 0) {
+                double g2 = addGenBars(m, poly, curved, otherRot, c2, barW, full);
+                if (m.infillType != ProjectModel.InfillType.DIAGONAL) {
+                    m.clearSpacingSecondCm = g2;
+                    appendSecondAdvisory(m);
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Postes de anclaje (barandal de escalera) y sus placas
+    // ------------------------------------------------------------------
+
+    private static void addAnchorPlate(ProjectModel m, ProjectModel.CutPiece post, ProjectModel.MatSpec sp) {
+        double face = (sp != null) ? sp.faceCm : m.faceOf(post);
+        double depth = (sp != null) ? sp.depthCm : m.depthOf(post);
+        ProjectModel.Plate pl = new ProjectModel.Plate();
+        pl.cx = post.x1;
+        pl.cy = post.y1;
+        pl.widthCm = Math.max(0.3, face) + 2.0 * ProjectModel.PLATE_OVERHANG_CM;
+        pl.depthCm = Math.max(0.3, depth) + 2.0 * ProjectModel.PLATE_OVERHANG_CM;
+        pl.thickCm = ProjectModel.PLATE_THICK_CM;
+        m.plates.add(pl);
+    }
+
+    /** Una fila por tamano de placa en la lista de cortes (P1, P2...), sin tocar el resto de la lista. */
+    private static void addPlateRows(ProjectModel m) {
+        if (m.plates.isEmpty()) return;
+        List<double[]> kinds = new ArrayList<>();
+        for (ProjectModel.Plate p : m.plates) {
+            boolean found = false;
+            for (double[] k : kinds) {
+                if (Math.abs(k[0] - p.widthCm) < 0.05 && Math.abs(k[1] - p.depthCm) < 0.05) {
+                    k[2] += 1.0;
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) kinds.add(new double[]{p.widthCm, p.depthCm, 1.0});
+        }
+        Collections.sort(kinds, (a, b) -> {
+            int c = Double.compare(a[0] * a[1], b[0] * b[1]);
+            return c != 0 ? c : Double.compare(a[0], b[0]);
+        });
+        for (int i = 0; i < kinds.size(); i++) {
+            double[] k = kinds.get(i);
+            String label = "P" + (i + 1);
+            for (ProjectModel.Plate p : m.plates) {
+                if (Math.abs(k[0] - p.widthCm) < 0.05 && Math.abs(k[1] - p.depthCm) < 0.05) p.label = label;
+            }
+            String desc = String.format(Locale.US,
+                    "Placa de acero 1/4\" (6.35 mm): %s x %s | Sobresale 1\" (2.54 cm) a cada lado del poste | Corte recto, soldar al pie del poste",
+                    fmtLen(m, k[0]), fmtLen(m, k[1]));
+            ProjectModel.CutPiece row = new ProjectModel.CutPiece("Placa", "Placa acero 1/4\"",
+                    (int) Math.round(k[2]), Math.max(k[0], k[1]), desc, 0, 0, 0, 0);
+            row.number = i + 1;
+            row.label = label;
+            m.cutList.add(row);
+        }
+    }
+
+    // ------------------------------------------------------------------
     // Marco poligonal (hexagono / octagono / circulo) y soleras
     // ------------------------------------------------------------------
 
@@ -565,7 +1276,8 @@ public class GeometryEngine {
     private static double curCircleR = 0.0;
 
     private static double[][] innerPolygonOf(ProjectModel m) {
-        if (m.shape == ProjectModel.ShapeType.RECTANGLE || m.shape == ProjectModel.ShapeType.DOOR3) return null;
+        if (m.shape.isBoxShape()) return null;
+        if (m.shape.isCustomPoly()) return m.shapeInnerPoly;
         int n = m.shape.sides;
         double f = m.frameFaceCm;
         double spanOut = m.isOuterMeasure ? Math.max(15.0, m.widthCm) : Math.max(15.0, m.widthCm + 2.0 * f);

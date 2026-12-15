@@ -216,7 +216,7 @@ public class Workshop3DView extends View {
                 currentStroke.altSpec = model.brushAltOn ? model.altSpec() : null;
                 // Pincel intercalado: arranca con el poste elegido y uno del otro material a cada lado.
                 currentStroke.copies = model.brushAltOn ? 3 : 1;
-                if (model.infillSolera) {
+                if (model.infillSolera && !(model.brushPostMode == 3 && model.shape.isStair())) {
                     // Solera: una sola pieza entera, detras de los postes.
                     currentStroke.solera = true;
                     currentStroke.altMaterial = false;
@@ -294,6 +294,11 @@ public class Workshop3DView extends View {
         if (model == null) return;
 
         double maxDim = Math.max(40.0, Math.max(model.widthCm, model.heightCm));
+        if (model.shape.isCustomPoly() || model.shape.isStair()) {
+            // Arco / esquinas redondeadas / pasamanos inclinado: la escala sigue el tamano real del marco.
+            double[] ob = PdfDesignPainter.outerBounds(model);
+            maxDim = Math.max(40.0, Math.max(ob[2] - ob[0], ob[3] - ob[1]) + 8.0);
+        }
         float scale = (float) (Math.min(w, h) * 0.62 / maxDim);
         float cx = w / 2f;
         float cy = h / 2f + 12f;
@@ -323,6 +328,10 @@ public class Workshop3DView extends View {
         }
         for (ProjectModel.CutPiece seg : model.outerSegments) {
             if (circleRing) break;
+            if (seg.slices != null && !seg.slices.isEmpty()) {
+                addArcPiece3D(outerQuads, seg, frameDepth, model.frameRound, frameFace, rx, ry, scale, cx, cy);
+                continue;
+            }
             if (model.frameRound) {
                 // Tubo redondo: cilindro sombreado (con el mismo corte a inglete que la pieza).
                 addRoundBar(outerQuads, seg, Math.max(model.frameFaceCm, 0.6) / 2.0, rx, ry, scale, cx, cy,
@@ -409,7 +418,20 @@ public class Workshop3DView extends View {
         drawSortedQuads(canvas, primaryPostQuads);
         drawSortedQuads(canvas, outerQuads);
 
-        if ((model.shape == ProjectModel.ShapeType.RECTANGLE || model.shape == ProjectModel.ShapeType.DOOR3)
+        // Placas de anclaje (1/4") bajo los postes de anclaje.
+        List<Quad3D> plateQuads = new ArrayList<>();
+        if (model.plates != null) {
+            for (ProjectModel.Plate pl : model.plates) {
+                double[][] pp = new double[][]{
+                        {pl.cx - pl.widthCm / 2.0, pl.cy - pl.thickCm}, {pl.cx + pl.widthCm / 2.0, pl.cy - pl.thickCm},
+                        {pl.cx + pl.widthCm / 2.0, pl.cy}, {pl.cx - pl.widthCm / 2.0, pl.cy}};
+                addPrismFromPoly(plateQuads, pp, pl.depthCm / 2.0, rx, ry, scale, cx, cy,
+                        Color.parseColor("#94A3B8"), Color.parseColor("#475569"), Color.parseColor("#0F172A"));
+            }
+        }
+        drawSortedQuads(canvas, plateQuads);
+
+        if (model.shape.isBoxShape()
                 && model.frameMitreCut && !model.frameRound) {
             double hwIn = model.innerWidthCm / 2.0;
             double hhIn = model.innerHeightCm / 2.0;
@@ -731,6 +753,61 @@ public class Workshop3DView extends View {
             Quad3D qi = makeQuad(ia, ib, ic, id, side, edge);
             qi.edgeMask = new boolean[]{true, false, true, false};
             out.add(qi);
+        }
+    }
+
+    /** Pieza curva del marco (arco / esquina redondeada): tubo cuadrado en tramos o tubo redondo rolado. */
+    private void addArcPiece3D(List<Quad3D> out, ProjectModel.CutPiece seg, double depth, boolean round,
+                               double frameFace, double rx, double ry, float scale, float cx, float cy) {
+        if (round && seg.centerline != null) {
+            double r = Math.max(frameFace, 0.6) / 2.0;
+            for (int i = 0; i + 1 < seg.centerline.length; i++) {
+                double[] a = seg.centerline[i];
+                double[] b = seg.centerline[i + 1];
+                double dx = b[0] - a[0];
+                double dy = b[1] - a[1];
+                double l = Math.hypot(dx, dy);
+                if (l < 1e-6) continue;
+                double nx = -dy / l * r;
+                double ny = dx / l * r;
+                ProjectModel.CutPiece tmp = new ProjectModel.CutPiece("Marco", "", 1, l, "", a[0], a[1], b[0], b[1]);
+                tmp.contour2D = new double[][]{{a[0] + nx, a[1] + ny}, {b[0] + nx, b[1] + ny},
+                        {b[0] - nx, b[1] - ny}, {a[0] - nx, a[1] - ny}};
+                addRoundBar(out, tmp, r, rx, ry, scale, cx, cy, Color.parseColor("#CBD5E1"));
+            }
+            return;
+        }
+        double hz = depth / 2.0;
+        int front = Color.parseColor("#CBD5E1");
+        int side = Color.parseColor("#64748B");
+        int edge = Color.parseColor("#1E293B");
+        int n = seg.slices.size();
+        for (int i = 0; i < n; i++) {
+            double[][] q = seg.slices.get(i);
+            double[][] f = new double[4][];
+            double[][] b = new double[4][];
+            for (int k = 0; k < 4; k++) {
+                f[k] = project3DWithZ(q[k][0], q[k][1], hz, rx, ry, scale, cx, cy);
+                b[k] = project3DWithZ(q[k][0], q[k][1], -hz, rx, ry, scale, cx, cy);
+            }
+            Quad3D qf = makeQuad(f[0], f[1], f[2], f[3], front, edge);
+            qf.edgeMask = new boolean[]{true, false, true, false};
+            out.add(qf);
+            Quad3D qb = makeQuad(b[0], b[1], b[2], b[3], side, edge);
+            qb.edgeMask = new boolean[]{true, false, true, false};
+            out.add(qb);
+            Quad3D qo = makeQuad(f[0], f[1], b[1], b[0], side, edge);
+            qo.edgeMask = new boolean[]{true, false, true, false};
+            out.add(qo);
+            Quad3D qi = makeQuad(f[3], f[2], b[2], b[3], side, edge);
+            qi.edgeMask = new boolean[]{true, false, true, false};
+            out.add(qi);
+            if (i == 0) {
+                out.add(makeQuad(f[0], f[3], b[3], b[0], side, edge));
+            }
+            if (i == n - 1) {
+                out.add(makeQuad(f[1], f[2], b[2], b[1], side, edge));
+            }
         }
     }
 

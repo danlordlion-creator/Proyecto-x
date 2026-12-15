@@ -121,8 +121,30 @@ final class PdfDesignPainter {
             }
         }
 
+        drawPlates(c, m, sc, cx, cy);
+
         if (labels) drawLabels(c, m, sc, cx, cy);
         return new float[]{sc, cx, cy};
+    }
+
+    /** Placas de anclaje (1/4") bajo los postes de anclaje, vistas de frente. */
+    private static void drawPlates(Canvas c, ProjectModel m, float sc, float cx, float cy) {
+        if (m.plates == null || m.plates.isEmpty()) return;
+        Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        fill.setColor(Color.parseColor("#94A3B8"));
+        fill.setStyle(Paint.Style.FILL);
+        Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+        stroke.setColor(Color.parseColor("#1E293B"));
+        stroke.setStyle(Paint.Style.STROKE);
+        stroke.setStrokeWidth(0.9f);
+        for (ProjectModel.Plate pl : m.plates) {
+            float left = cx + (float) (pl.cx - pl.widthCm / 2.0) * sc;
+            float right = cx + (float) (pl.cx + pl.widthCm / 2.0) * sc;
+            float top = cy - (float) pl.cy * sc;
+            float bottom = top + Math.max(1.6f, (float) pl.thickCm * sc);
+            c.drawRect(left, top, right, bottom, fill);
+            c.drawRect(left, top, right, bottom, stroke);
+        }
     }
 
     /** Escala y centro del dibujo dentro del rectangulo: {pt por cm, cx, cy}. */
@@ -393,11 +415,19 @@ final class PdfDesignPainter {
             if (seg.number <= 0 || seg.label == null || seg.label.isEmpty()) continue;
             double mx = (seg.x1 + seg.x2) / 2.0;
             double my = (seg.y1 + seg.y2) / 2.0;
-            double ml = Math.hypot(mx, my);
+            double dxo = mx;
+            double dyo = my;
+            if (seg.labelPt != null && seg.labelPt.length >= 4) {
+                mx = seg.labelPt[0];
+                my = seg.labelPt[1];
+                dxo = seg.labelPt[2];
+                dyo = seg.labelPt[3];
+            }
+            double ml = Math.hypot(dxo, dyo);
             if (ml < 1e-6) continue;
             float off = (float) (m.frameFaceCm * sc / 2.0) + baseR + 3f;
-            float px = cx + (float) mx * sc + (float) (mx / ml) * off;
-            float py = cy - (float) my * sc - (float) (my / ml) * off;
+            float px = cx + (float) mx * sc + (float) (dxo / ml) * off;
+            float py = cy - (float) my * sc - (float) (dyo / ml) * off;
             drawOneLabel(c, px, py, seg.label, 6.4f, baseR, "#38BDF8", fill, ring, txt);
             fixed.add(new double[]{px, py});
         }
@@ -417,6 +447,15 @@ final class PdfDesignPainter {
         double[][] pos = LabelPlacer.place(segs, baseR * 2.0 + 1.5, fixed);
         for (int i = 0; i < posts.size(); i++) {
             drawOneLabel(c, (float) pos[i][0], (float) pos[i][1], posts.get(i).label, 7f, baseR, "#FFFFFF", fill, ring, txt);
+        }
+
+        if (m.plates != null) {
+            for (ProjectModel.Plate pl : m.plates) {
+                if (pl.label == null || pl.label.isEmpty()) continue;
+                float px = cx + (float) pl.cx * sc;
+                float py = cy - (float) pl.cy * sc + Math.max(1.6f, (float) pl.thickCm * sc) + baseR + 1.5f;
+                drawOneLabel(c, px, py, pl.label, 6.2f, baseR, "#FDBA74", fill, ring, txt);
+            }
         }
     }
 

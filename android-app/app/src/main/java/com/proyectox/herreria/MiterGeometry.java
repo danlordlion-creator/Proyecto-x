@@ -36,8 +36,7 @@ public final class MiterGeometry {
         if (pcs == null || pcs.isEmpty()) return;
 
         List<Plane> boxLines = boxPlanes(m.innerWidthCm / 2.0, m.innerHeightCm / 2.0);
-        List<Plane> shapeLines = (m.shape == ProjectModel.ShapeType.RECTANGLE
-                || m.shape == ProjectModel.ShapeType.DOOR3)
+        List<Plane> shapeLines = m.shape.isBoxShape()
                 ? boxLines : polygonPlanes(m);
 
         // Las soleras van detras de los postes: no se cortan contra ellos ni ellos contra ella.
@@ -60,12 +59,22 @@ public final class MiterGeometry {
                         {p.x2 - snx, p.y2 - sny}, {p.x1 - snx, p.y1 - sny}};
                 continue;
             }
+            if (p.anchorPost) {
+                // Poste de anclaje: solo se corta (a inglete) contra el larguero de arriba; abajo termina recto sobre su placa.
+                List<Plane> topOnly = new ArrayList<>();
+                for (Plane pl : shapeLines) {
+                    if (pl.ny > 0.3) topOnly.add(pl);
+                }
+                p.contour2D = buildOne(m, p, h, topOnly, noSol);
+                continue;
+            }
             List<Plane> frameLines;
             if (p.sourceStrokeIndex >= 0) {
                 if (m.shape == ProjectModel.ShapeType.CIRCLE) {
                     // Aro: los barrotes llegan con corte recto (se ajustan a la curva al soldar).
                     frameLines = new ArrayList<>();
-                } else if (m.shape == ProjectModel.ShapeType.HEXAGON || m.shape == ProjectModel.ShapeType.OCTAGON) {
+                } else if (m.shape == ProjectModel.ShapeType.HEXAGON || m.shape == ProjectModel.ShapeType.OCTAGON
+                        || m.shape.isCustomPoly()) {
                     frameLines = shapeLines;
                 } else {
                     frameLines = boxLines;
@@ -86,7 +95,23 @@ public final class MiterGeometry {
         return out;
     }
 
+    /** Planos de las paredes RECTAS del marco interior (arco, esquinas redondeadas, pasamanos inclinado). */
+    private static List<Plane> customPlanes(ProjectModel m) {
+        List<Plane> out = new ArrayList<>();
+        for (double[] w : m.shapeStraightWalls) {
+            double dx = w[2] - w[0];
+            double dy = w[3] - w[1];
+            double l = Math.hypot(dx, dy);
+            if (l < 1e-6) continue;
+            double nx = dy / l;
+            double ny = -dx / l;
+            out.add(new Plane(nx, ny, nx * w[0] + ny * w[1]));
+        }
+        return out;
+    }
+
     private static List<Plane> polygonPlanes(ProjectModel m) {
+        if (m.shape.isCustomPoly()) return customPlanes(m);
         int n = m.shape.sides;
         double apothemIn = Math.max(1.0, m.innerWidthCm / 2.0);
         double startAngle = (n == 6) ? 0.0 : (Math.PI / n);
@@ -266,6 +291,11 @@ public final class MiterGeometry {
      * un corte paralelo (mismo sentido) NO es igual a uno opuesto (trapecio).
      */
     public static String endSignature(ProjectModel.CutPiece p) {
+        // Pieza curva (arco rolado): igual radio y barrido = misma pieza.
+        if (p.arcRadiusCm > 0.0) {
+            return String.format(java.util.Locale.US, "ARC|%d|%d",
+                    Math.round(p.arcRadiusCm * 10.0), Math.round(p.arcSweepDeg));
+        }
         double[][] poly = p.contour2D;
         double dx = p.x2 - p.x1;
         double dy = p.y2 - p.y1;

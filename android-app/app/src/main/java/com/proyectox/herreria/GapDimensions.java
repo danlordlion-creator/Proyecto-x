@@ -503,8 +503,19 @@ public final class GapDimensions {
     private static List<double[]> wallDefinitions(ProjectModel m) {
         List<double[]> out = new ArrayList<>();
         boolean door = (m.shape == ProjectModel.ShapeType.DOOR3) && m.infillType != ProjectModel.InfillType.CUSTOM_BRUSH;
-        boolean box = (m.shape == ProjectModel.ShapeType.RECTANGLE) || (m.shape == ProjectModel.ShapeType.DOOR3)
+        boolean box = m.shape.isBoxShape()
                 || m.infillType == ProjectModel.InfillType.CUSTOM_BRUSH;
+        if (m.shape.isCustomPoly() && !m.shapeStraightWalls.isEmpty()) {
+            // Arco / esquinas redondeadas / pasamanos: solo las paredes RECTAS del marco cuentan como pared.
+            for (double[] w : m.shapeStraightWalls) {
+                double dx = w[2] - w[0];
+                double dy = w[3] - w[1];
+                double l = Math.hypot(dx, dy);
+                if (l < 1e-6) continue;
+                out.add(new double[]{(w[0] + w[2]) / 2.0, (w[1] + w[3]) / 2.0, dx / l, dy / l, w[0], w[1], w[2], w[3]});
+            }
+            return out;
+        }
         if (box) {
             double hw = m.innerWidthCm / 2.0;
             double hh = m.innerHeightCm / 2.0;

@@ -12,7 +12,15 @@ public class ProjectModel {
         /** Plantilla de puerta: 2 lados + parte superior (abierta abajo). */
         DOOR3("Plantilla 3 lados (puerta: 2 lados y parte superior)", 4),
         /** Marco circular (aro). Se calcula como un poligono de muchos lados para el relleno. */
-        CIRCLE("Marco circular (aro)", 64);
+        CIRCLE("Marco circular (aro)", 64),
+        /** Marco con arco de medio punto (rectangulo con medio circulo arriba). */
+        ARCH("Marco con arco de medio punto", 4),
+        /** Marco rectangular con esquinas redondeadas (radio editable). */
+        ROUNDED("Marco con esquinas redondeadas (radio editable)", 4),
+        /** Marco para barandal de escalera: barandal de proteccion (recto, sin inclinacion). */
+        STAIR_GUARD("Marco para barandal de escalera: Barandal de protección (recto)", 4),
+        /** Marco para barandal de escalera: pasamanos con inclinacion de 25 a 45 grados. */
+        STAIR_RAIL("Marco para barandal de escalera: Pasamanos (inclinado 25° a 45°)", 4);
 
         public final String label;
         public final int sides;
@@ -20,6 +28,21 @@ public class ProjectModel {
         ShapeType(String label, int sides) {
             this.label = label;
             this.sides = sides;
+        }
+
+        /** Figuras de esquinas a 90 grados cuyo hueco es una caja (rectangulo, puerta, barandal recto). */
+        public boolean isBoxShape() {
+            return this == RECTANGLE || this == DOOR3 || this == STAIR_GUARD;
+        }
+
+        /** Figuras con contorno propio (arco, esquinas redondeadas, pasamanos inclinado). */
+        public boolean isCustomPoly() {
+            return this == ARCH || this == ROUNDED || this == STAIR_RAIL;
+        }
+
+        /** Plantillas de barandal de escalera (las unicas que permiten postes de anclaje con placa). */
+        public boolean isStair() {
+            return this == STAIR_GUARD || this == STAIR_RAIL;
         }
     }
 
@@ -163,6 +186,17 @@ public class ProjectModel {
         public boolean solera = false;
         /** true = poste corto de un grupo de pincel. */
         public boolean shortPost = false;
+        /** true = poste de anclaje (barandal de escalera): baja hasta el borde exterior del marco y lleva placa. */
+        public boolean anchorPost = false;
+        /** Pieza curva rolada (arco): radio del eje (cm) y barrido (grados). 0 = pieza recta. */
+        public double arcRadiusCm = 0.0;
+        public double arcSweepDeg = 0.0;
+        /** Pieza curva: {x, y, dirX, dirY} donde se dibuja su numero; null = punto medio de la pieza. */
+        public double[] labelPt = null;
+        /** Pieza curva: tramos {ext_i, ext_i+1, int_i+1, int_i} para dibujarla en 3D sin lineas intermedias. */
+        public java.util.List<double[][]> slices = null;
+        /** Pieza curva: eje (polilinea) para dibujar el tubo redondo en 3D. */
+        public double[][] centerline = null;
 
         public CutPiece(String group, String profileName, int quantity, double lengthCm, String cutAngles,
                         double x1, double y1, double x2, double y2) {
@@ -176,6 +210,20 @@ public class ProjectModel {
             this.x2 = x2;
             this.y2 = y2;
         }
+    }
+
+    /** Espesor (1/4") y sobresalido (1") de la placa de anclaje, en cm. */
+    public static final double PLATE_THICK_CM = 0.635;
+    public static final double PLATE_OVERHANG_CM = 2.54;
+
+    /** Placa de anclaje bajo un poste de anclaje: (cx, cy) = centro de su cara de arriba (pie del poste), en cm. */
+    public static class Plate {
+        public double cx;
+        public double cy;
+        public double widthCm;
+        public double depthCm;
+        public double thickCm;
+        public String label = "";
     }
 
     public static class StockResult {
@@ -258,6 +306,20 @@ public class ProjectModel {
     public int activeStrokeIndex = -1;
     public double brushTiltAdjustDeg = 0.0;
     public int maxAllowedCopiesForActiveStroke = 40;
+
+    /** Radio exterior (cm) de las esquinas del marco con esquinas redondeadas. */
+    public double cornerRadiusCm = 10.0;
+    /** Inclinacion (grados, de 25 a 45) del pasamanos de escalera. */
+    public double stairTiltDeg = 30.0;
+    /** Contorno interior (sentido antihorario, centrado) de ARCH / ROUNDED / STAIR_RAIL y cuales aristas son curvas. */
+    public double[][] shapeInnerPoly = null;
+    public boolean[] shapeInnerCurved = null;
+    /** Aristas RECTAS del contorno interior: {x1, y1, x2, y2}. */
+    public final List<double[]> shapeStraightWalls = new ArrayList<>();
+    /** Espesor vertical (cm) del larguero de abajo: cuanto bajan los postes de anclaje bajo el hueco. */
+    public double railVertThickCm = 0.0;
+    /** Placas de anclaje (una por poste de anclaje). */
+    public final List<Plate> plates = new ArrayList<>();
 
     public double kerfMm = 2.5;
     public double minUsableScrapCm = 25.0;

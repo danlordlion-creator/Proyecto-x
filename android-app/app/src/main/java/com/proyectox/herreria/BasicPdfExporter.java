@@ -140,9 +140,12 @@ public class BasicPdfExporter {
 
         body.setTextSize(9.5f);
         float iy = infoTop + 58f;
-        if (m.shape != ProjectModel.ShapeType.RECTANGLE && m.shape != ProjectModel.ShapeType.DOOR3) {
+        if (!m.shape.isBoxShape() && !m.shape.isCustomPoly()) {
             double span = m.isOuterMeasure ? m.widthCm : (m.widthCm + 2.0 * m.frameFaceCm);
             c.drawText("Distancia exterior entre lados paralelos: " + lenText(span), 44f, iy, body);
+            iy += 16f;
+        } else if (m.shape == ProjectModel.ShapeType.STAIR_RAIL) {
+            c.drawText(String.format(Locale.US, "Inclinación del pasamanos: %.0f°", m.stairTiltDeg), 44f, iy, body);
             iy += 16f;
         } else {
             iy += 4f;

@@ -59,6 +59,7 @@ public class MainActivity extends AppCompatActivity {
     private Spinner spShape, spFrameMaterial, spFrameProfile, spFrameGauge;
     private Spinner spInfillType, spInfillMaterial, spInfillProfile, spInfillGauge;
     private EditText etWidthCm, etHeightCm, etFrameGauge, etFrameStockLen, etFrameStockPrice;
+    private EditText etCornerRadius;
     private EditText etInfillPrice, etHubDiameter, etKerfMm, etMinScrapCm, etConsumables, etLaborCost, etPaintCost;
     private CheckBox cbOuterMeasure, cbMitreCut, cbFrameEdgeOn, cbSecondDirection, cbShowCenterHub;
 
@@ -269,6 +270,7 @@ public class MainActivity extends AppCompatActivity {
 
         etWidthCm = findViewById(R.id.etWidthCm);
         etHeightCm = findViewById(R.id.etHeightCm);
+        etCornerRadius = findViewById(R.id.etCornerRadius);
         etFrameGauge = findViewById(R.id.etFrameGauge);
         etFrameStockLen = findViewById(R.id.etFrameStockLen);
         etFrameStockPrice = findViewById(R.id.etFrameStockPrice);
@@ -313,13 +315,18 @@ public class MainActivity extends AppCompatActivity {
             tvStrokeCount.setText(String.valueOf(Math.max(1, s.copies)));
             tvTiltAngle.setText(String.format(Locale.US, "%+.0f°", s.angleOffsetDeg));
         }
+        // Pasamanos de escalera: el boton de inclinacion mueve el marco (25° a 45°).
+        if (model.shape == ProjectModel.ShapeType.STAIR_RAIL) {
+            tvTiltAngle.setText(String.format(Locale.US, "%.0f°", model.stairTiltDeg));
+        }
         btnToggleBrush.setText(workshop3DView.isBrushMode() ? "Pincel: ON" : "Pincel: OFF");
         btnDeletePost.setText(workshop3DView.isDeletePostMode() ? "Borrando: ON" : "Borrar Poste");
 
         btnPostMode.setText(model.brushPostMode == 0 ? "Poste: Largo"
-                : (model.brushPostMode == 1 ? "Poste: Corto" : "Poste: Corto interc."));
+                : (model.brushPostMode == 1 ? "Poste: Corto"
+                : (model.brushPostMode == 2 ? "Poste: Corto interc." : "Poste: Anclaje")));
         btnBrushAlt.setText(model.brushAltOn ? "Interc. material: ON" : "Interc. material: OFF");
-        boolean shortActive = s != null && s.postMode != 0;
+        boolean shortActive = s != null && (s.postMode == 1 || s.postMode == 2);
         tvShortLen.setText(shortActive
                 ? LocalizationHelper.formatShortLength(shortLenOf(s), model.unitSystem) : "—");
         btnShortMinus.setAlpha(shortActive ? 1f : 0.4f);
@@ -408,6 +415,7 @@ public class MainActivity extends AppCompatActivity {
                 double hCm = LocalizationHelper.toCmFromInput(parseDouble(etHeightCm, 100.0), prev);
                 double hubCm = LocalizationHelper.toCmFromInput(parseDouble(etHubDiameter, 0.0), prev);
                 double scrapCm = LocalizationHelper.toCmFromInput(parseDouble(etMinScrapCm, 25.0), prev);
+                double cornerCm = LocalizationHelper.toCmFromInput(parseDouble(etCornerRadius, 10.0), prev);
 
                 model.unitSystem = next;
                 syncingInputs = true;
@@ -415,6 +423,7 @@ public class MainActivity extends AppCompatActivity {
                 etHeightCm.setText(String.format(Locale.US, "%.1f", LocalizationHelper.fromCmToInput(hCm, next)));
                 etHubDiameter.setText(String.format(Locale.US, "%.1f", LocalizationHelper.fromCmToInput(hubCm, next)));
                 etMinScrapCm.setText(String.format(Locale.US, "%.1f", LocalizationHelper.fromCmToInput(scrapCm, next)));
+                etCornerRadius.setText(String.format(Locale.US, "%.1f", LocalizationHelper.fromCmToInput(cornerCm, next)));
                 etFrameStockLen.setText(next == ProjectModel.UnitSystem.IMPERIAL ? "20.0" : "6.0");
                 syncingInputs = false;
                 recalculateAll();
@@ -459,6 +468,7 @@ public class MainActivity extends AppCompatActivity {
 
         etWidthCm.addTextChangedListener(liveWatcher);
         etHeightCm.addTextChangedListener(liveWatcher);
+        etCornerRadius.addTextChangedListener(liveWatcher);
         etLaborCost.addTextChangedListener(liveWatcher);
         etConsumables.addTextChangedListener(liveWatcher);
         etPaintCost.addTextChangedListener(liveWatcher);
@@ -473,7 +483,11 @@ public class MainActivity extends AppCompatActivity {
                 ProjectModel.ShapeType.HEXAGON.label,
                 ProjectModel.ShapeType.OCTAGON.label,
                 ProjectModel.ShapeType.DOOR3.label,
-                ProjectModel.ShapeType.CIRCLE.label
+                ProjectModel.ShapeType.CIRCLE.label,
+                ProjectModel.ShapeType.ARCH.label,
+                ProjectModel.ShapeType.ROUNDED.label,
+                ProjectModel.ShapeType.STAIR_GUARD.label,
+                ProjectModel.ShapeType.STAIR_RAIL.label
         };
         spShape.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, shapes));
 
@@ -670,6 +684,10 @@ public class MainActivity extends AppCompatActivity {
         });
 
         findViewById(R.id.btnTiltMinus).setOnClickListener(v -> {
+            if (model.shape == ProjectModel.ShapeType.STAIR_RAIL) {
+                changeStairTilt(-5.0);
+                return;
+            }
             ProjectModel.CustomStroke s = activeStroke();
             if (s != null) {
                 s.angleOffsetDeg = Math.max(-75.0, s.angleOffsetDeg - 5.0);
@@ -680,6 +698,10 @@ public class MainActivity extends AppCompatActivity {
         });
 
         findViewById(R.id.btnTiltPlus).setOnClickListener(v -> {
+            if (model.shape == ProjectModel.ShapeType.STAIR_RAIL) {
+                changeStairTilt(5.0);
+                return;
+            }
             ProjectModel.CustomStroke s = activeStroke();
             if (s != null) {
                 s.angleOffsetDeg = Math.min(75.0, s.angleOffsetDeg + 5.0);
@@ -758,14 +780,16 @@ public class MainActivity extends AppCompatActivity {
         });
 
         btnPostMode.setOnClickListener(v -> {
-            model.brushPostMode = (model.brushPostMode + 1) % 3;
+            model.brushPostMode = (model.brushPostMode + 1) % (model.shape.isStair() ? 4 : 3);
             if (!workshop3DView.isBrushMode()) enableBrush(true);
             else recalculateAll();
             String msg = model.brushPostMode == 0
                     ? "Postes largos (de pared a pared). Dibuja un trazo para definir orientación y distribución."
                     : (model.brushPostMode == 1
                     ? "Postes cortos: dibuja uno para definir orientación y distribución; el tamaño se ajusta con - / +."
-                    : "Cortos intercalados con largos: dibuja uno; el tamaño de los cortos se ajusta con - / +.");
+                    : (model.brushPostMode == 2
+                    ? "Cortos intercalados con largos: dibuja uno; el tamaño de los cortos se ajusta con - / +."
+                    : "Postes de anclaje (verticales, con placa de 1/4\" abajo): dibuja un trazo y sube o baja la cantidad con - / + de Grupo; quedan repartidos parejo."));
             Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
         });
 
@@ -800,10 +824,21 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.btnPdfWorkshop).setOnClickListener(v -> exportAndSharePdf(true));
     }
 
+    /** Pasamanos de escalera: sube o baja la inclinacion del marco (25° a 45°, de 5 en 5). El extremo de abajo-izquierda queda anclado al piso. */
+    private void changeStairTilt(double delta) {
+        double next = Math.max(25.0, Math.min(45.0, model.stairTiltDeg + delta));
+        if (Math.abs(next - model.stairTiltDeg) < 1e-9) {
+            Toast.makeText(this, "La inclinación del pasamanos va de 25° a 45°", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        model.stairTiltDeg = next;
+        recalculateAll();
+    }
+
     /** Aumenta (+1) o disminuye (-1) el tamano de los postes cortos del grupo activo. */
     private void changeShortLen(int dir) {
         ProjectModel.CustomStroke s = activeStroke();
-        if (s == null || s.postMode == 0) {
+        if (s == null || s.postMode == 0 || s.postMode == 3) {
             Toast.makeText(this, "Dibuja o elige un grupo de postes cortos para cambiar su tamaño",
                     Toast.LENGTH_SHORT).show();
             return;
@@ -828,7 +863,14 @@ public class MainActivity extends AppCompatActivity {
         else if (sIdx == 1) model.shape = ProjectModel.ShapeType.HEXAGON;
         else if (sIdx == 2) model.shape = ProjectModel.ShapeType.OCTAGON;
         else if (sIdx == 3) model.shape = ProjectModel.ShapeType.DOOR3;
-        else model.shape = ProjectModel.ShapeType.CIRCLE;
+        else if (sIdx == 4) model.shape = ProjectModel.ShapeType.CIRCLE;
+        else if (sIdx == 5) model.shape = ProjectModel.ShapeType.ARCH;
+        else if (sIdx == 6) model.shape = ProjectModel.ShapeType.ROUNDED;
+        else if (sIdx == 7) model.shape = ProjectModel.ShapeType.STAIR_GUARD;
+        else model.shape = ProjectModel.ShapeType.STAIR_RAIL;
+        // El poste de anclaje solo existe en las plantillas de barandal de escalera.
+        if (model.brushPostMode == 3 && !model.shape.isStair()) model.brushPostMode = 0;
+        etCornerRadius.setVisibility(model.shape == ProjectModel.ShapeType.ROUNDED ? View.VISIBLE : View.GONE);
 
         int iIdx = spInfillType.getSelectedItemPosition();
         if (iIdx == 0) model.infillType = ProjectModel.InfillType.VERTICAL;
@@ -880,6 +922,7 @@ public class MainActivity extends AppCompatActivity {
         double rawH = parseDouble(etHeightCm, 100.0);
         model.widthCm = LocalizationHelper.toCmFromInput(rawW, model.unitSystem);
         model.heightCm = LocalizationHelper.toCmFromInput(rawH, model.unitSystem);
+        model.cornerRadiusCm = Math.max(0.0, LocalizationHelper.toCmFromInput(parseDouble(etCornerRadius, 10.0), model.unitSystem));
 
         model.isOuterMeasure = cbOuterMeasure.isChecked();
         model.frameMitreCut = cbMitreCut.isChecked();
