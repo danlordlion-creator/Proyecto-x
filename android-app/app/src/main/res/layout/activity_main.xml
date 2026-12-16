@@ -61,11 +61,35 @@
                 android:background="#1E293B" />
         </LinearLayout>
 
-        <com.proyectox.herreria.Workshop3DView
-            android:id="@+id/workshop3DView"
+        <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="260dp"
-            android:layout_marginTop="8dp" />
+            android:layout_marginTop="8dp">
+
+            <com.proyectox.herreria.Workshop3DView
+                android:id="@+id/workshop3DView"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent" />
+
+            <Button
+                android:id="@+id/btnZoom3D"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:layout_gravity="top|end"
+                android:layout_marginTop="50dp"
+                android:layout_marginEnd="4dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:paddingTop="0dp"
+                android:paddingBottom="0dp"
+                android:backgroundTint="#334155"
+                android:maxLines="1"
+                android:text="🔍 Zoom"
+                android:textColor="#F8FAFC"
+                android:textSize="11sp" />
+        </FrameLayout>
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -659,7 +683,7 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Ángulo para el marco de los escalones (la cara más ancha va hacia arriba)"
+                android:text="Ángulo para el marco de los escalones (normal: la cara más ancha va hacia arriba)"
                 android:textColor="#E2E8F0"
                 android:textSize="12sp"
                 android:layout_marginTop="8dp" />
@@ -680,6 +704,29 @@
 
             <Spinner
                 android:id="@+id/spStairAngleGauge"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:background="#1E293B"
+                android:layout_marginTop="4dp" />
+
+            <CheckBox
+                android:id="@+id/cbHelInverted"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="Ángulo invertido (lado plano abajo, pestaña vertical hacia arriba)"
+                android:textColor="#E2E8F0" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Cara lateral del escalón (extremo más ancho)"
+                android:textColor="#E2E8F0"
+                android:textSize="12sp"
+                android:layout_marginTop="6dp" />
+
+            <Spinner
+                android:id="@+id/spHelFront"
                 android:layout_width="match_parent"
                 android:layout_height="44dp"
                 android:background="#1E293B"

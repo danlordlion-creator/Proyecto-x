@@ -166,8 +166,10 @@ final class HelicalOverview {
                         len(m, GeometryEngine.HEL_POLE_OD_CM + 2.0 * GeometryEngine.HEL_PLATE_OVERHANG_CM),
                         len(m, GeometryEngine.HEL_POLE_OD_CM + 2.0 * GeometryEngine.HEL_PLATE_OVERHANG_CM),
                         len(m, m.plateThickCm))},
-                {"Ángulo del marco (cara ancha arriba)", String.format(Locale.US, "%s x %s, grosor %s",
+                {m.helAngleInverted ? "Ángulo invertido (plano abajo)" : "Ángulo del marco (cara ancha arriba)",
+                        String.format(Locale.US, "%s x %s, grosor %s",
                         len(m, m.helFlangeCm), len(m, m.helLegCm), len(m, m.helThickCm))},
+                {"Frente del peldaño (extremo ancho)", m.helFrontCurved ? "Curva (sigue el diámetro)" : "Recta"},
                 {"Altura libre entre peldaños", len(m, Math.max(0.0, m.helRiseCm - m.helLegCm))},
         };
         for (String[] r : rows) {
@@ -313,7 +315,8 @@ final class HelicalOverview {
             double yTop = i * rise;
             float yT = floor - (float) yTop * sc;
             float yB = floor - (float) (yTop - leg) * sc;
-            float yF = floor - (float) (yTop - tl) * sc;
+            // Linea del espesor de la cara plana: arriba (angulo de siempre) o abajo (angulo invertido).
+            float yF = floor - (float) (m.helAngleInverted ? (yTop - leg + tl) : (yTop - tl)) * sc;
             topPx[i] = yT;
             float xl = cx + (float) minX * sc;
             leftPx[i] = xl;

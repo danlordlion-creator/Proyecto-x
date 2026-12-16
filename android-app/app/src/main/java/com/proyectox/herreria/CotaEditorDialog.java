@@ -459,7 +459,9 @@ final class CotaEditorDialog {
             final float B = BlueprintPdfExporter.DRAW_B;
             c.drawRect(L, T, R, B, boxFill);
             float pad = BlueprintPdfExporter.designPad(model, gaps);
-            tf = PdfDesignPainter.drawDesign(c, model, L, T, R, B, pad, true);
+            // En el editor NO se dibuja la numeracion de los postes (tapaba cotas); en el PDF si sale, y la cota
+            // que quede tapada por un numero se pasa por fuera del marco.
+            tf = PdfDesignPainter.drawDesign(c, model, L, T, R, B, pad, false);
             PdfDesignPainter.drawGapDims(c, model, gaps, tf, L, T, R, B);
             c.drawRect(L, T, R, B, boxStroke);
 

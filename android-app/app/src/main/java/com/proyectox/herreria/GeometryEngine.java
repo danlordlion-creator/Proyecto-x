@@ -22,6 +22,7 @@ public class GeometryEngine {
         m.shapeInnerCurved = null;
         m.shapeStraightWalls.clear();
         m.railVertThickCm = 0.0;
+        m.helOpenPoly = null;
 
         m.frameFaceCm = (m.frameEdgeOn ? m.frameSideBIn : m.frameSideAIn) * INCH_TO_CM;
         m.frameDepthCm = (m.frameEdgeOn ? m.frameSideAIn : m.frameSideBIn) * INCH_TO_CM;
@@ -565,24 +566,68 @@ public class GeometryEngine {
         double ix0 = hb + fl * nx;
         double iy0 = yB + fl * ny;
         // Esquinas del frente: inglete a la bisectriz (de la esquina exterior a donde se cruzan los bordes de adentro).
+        boolean curved = m.helFrontCurved;
         double xIn = ix0 + ((yi - iy0) / dyS) * dxS;
+        double yInC = yi;
+        if (curved) {
+            // Frente curvo: el borde de adentro de la pestaña es un arco de radio R - pestaña; la esquina de adentro
+            // es donde ese arco cruza el borde de adentro del lado.
+            double rIn = Math.max(1.0, R - fl);
+            double bq = ix0 * dxS + iy0 * dyS;
+            double cq = ix0 * ix0 + iy0 * iy0 - rIn * rIn;
+            double disc = bq * bq - cq;
+            if (disc > 0.0) {
+                double tq = -bq + Math.sqrt(disc);
+                xIn = ix0 + tq * dxS;
+                yInC = iy0 + tq * dyS;
+            }
+        }
         double ySeam = (dxS > 1e-6) ? iy0 + (-ix0 / dxS) * dyS : yi - 0.1;
-        ySeam = Math.max(yB + 0.05, Math.min(yi - 0.1, ySeam));
-        double[][] cFront = {{-xIn, yi}, {xIn, yi}, {R * s, yc}, {-R * s, yc}};
-        double[][] cRight = {{0.0, yB}, {hb, yB}, {R * s, yc}, {xIn, yi}, {0.0, ySeam}};
+        ySeam = Math.max(yB + 0.05, Math.min(Math.min(yi, yInC) - 0.1, ySeam));
+        double[][] cRight = {{0.0, yB}, {hb, yB}, {R * s, yc}, {xIn, yInC}, {0.0, ySeam}};
         double[][] cLeft = mirrorRev(cRight);
         double lenSide = Math.max(1.0, elF);
-        double lenFront = 2.0 * R * s;
         double sideDeg = Math.toDegrees(Math.asin(Math.max(0.0, Math.min(1.0, dxS))));
-        // Grado ideal de cada esquina = mitad del angulo de la esquina (frente: 90° - inclinacion del lado).
+        // Grado ideal de cada esquina = mitad del angulo de la esquina (frente recto: 90° - inclinacion del lado;
+        // frente curvo: angulo entre el lado y la tangente del arco en la esquina).
         double tubF = (90.0 - sideDeg) / 2.0;
+        double aInC = Math.atan2(xIn, yInC);
+        int arcK = Math.max(8, (int) Math.ceil(Math.toDegrees(2.0 * half) / 3.0));
+        double[][] arcOut = new double[arcK + 1][];
+        double[][] arcIn = new double[arcK + 1][];
+        double[][] cFront;
+        double lenFront;
+        if (curved) {
+            double dotC = (-dxS) * (-Math.cos(half)) + (-dyS) * Math.sin(half);
+            tubF = Math.toDegrees(Math.acos(Math.max(-1.0, Math.min(1.0, dotC)))) / 2.0;
+            double rInA = Math.hypot(xIn, yInC);
+            for (int k = 0; k <= arcK; k++) {
+                double ao = -half + 2.0 * half * k / arcK;
+                double ai = -aInC + 2.0 * aInC * k / arcK;
+                arcOut[k] = new double[]{R * Math.sin(ao), R * Math.cos(ao)};
+                arcIn[k] = new double[]{rInA * Math.sin(ai), rInA * Math.cos(ai)};
+            }
+            cFront = new double[2 * (arcK + 1)][];
+            for (int k = 0; k <= arcK; k++) {
+                cFront[k] = arcIn[k];
+                cFront[arcK + 1 + k] = arcOut[arcK - k];
+            }
+            lenFront = R * 2.0 * half;
+        } else {
+            cFront = new double[][]{{-xIn, yi}, {xIn, yi}, {R * s, yc}, {-R * s, yc}};
+            lenFront = 2.0 * R * s;
+        }
         // Punta plana: base recta (contra el tubo) y union con el otro lado sobre la linea de centro.
         double tubB = 90.0 - sideDeg;
         double tubC = sideDeg;
         String dSide = String.format(Locale.US,
                 "Ext. A (centro, punta plana contra el tubo): base recta %.1f° tubo (%.1f° tronz.) y unión con el otro lado sobre la línea de centro %.1f° tubo (%.1f° tronz.), juntos sin traslapar | Ext. B (esquina del frente): %.1f° tubo (%.1f° tronz.), inglete [Lados del peldaño]",
                 tubB, 90.0 - tubB, tubC, 90.0 - tubC, tubF, 90.0 - tubF);
-        String dFront = String.format(Locale.US,
+        String dFront = curved
+                ? String.format(Locale.US,
+                "Frente CURVO: ángulo rolado (curvado) a radio exterior %s, barrido %.1f°, con la pestaña ancha en el plano del peldaño | Largo por la orilla de afuera | Ext. A/B (esquinas): %.1f° tubo (%.1f° tronz.), inglete [Frente curvo del peldaño]",
+                fmtLen(m, R), Math.toDegrees(2.0 * half), tubF, 90.0 - tubF)
+                : String.format(Locale.US,
                 "Ext. A/B (esquinas): %.1f° tubo (%.1f° tronz.), inglete [Frente del peldaño]", tubF, 90.0 - tubF);
         double yMidF = yc - fl / 2.0;
         double xMidF = hb + (yMidF - yB) * dxS / dyS;
@@ -591,15 +636,39 @@ public class GeometryEngine {
         double axA = mx0 + ((yB - my0) / dyS) * dxS;
         double axB = mx0 + ((yMidF - my0) / dyS) * dxS;
         m.outerSegments.add(makeStraightPiece(m, lenSide, dSide, axA, yB, axB, yMidF, cRight));
-        m.outerSegments.add(makeStraightPiece(m, lenFront, dFront, -xMidF, yMidF, xMidF, yMidF, cFront));
+        ProjectModel.CutPiece front = makeStraightPiece(m, lenFront, dFront, -xMidF, yMidF, xMidF, yMidF, cFront);
+        if (curved) {
+            // Pieza curva: tramos para la vista 3D y su numero sobre el arco.
+            double rMid = R - fl / 2.0;
+            front.slices = new ArrayList<>();
+            for (int k = 0; k < arcK; k++) {
+                front.slices.add(new double[][]{arcIn[k], arcIn[k + 1], arcOut[k + 1], arcOut[k]});
+            }
+            front.arcRadiusCm = rMid;
+            front.arcSweepDeg = Math.toDegrees(2.0 * half);
+            front.labelPt = new double[]{0.0, rMid, 0.0, 1.0};
+        }
+        m.outerSegments.add(front);
         m.outerSegments.add(makeStraightPiece(m, lenSide, dSide, -axA, yB, -axB, yMidF, cLeft));
         addFrameRow(m, 2, lenSide, dSide);
         addFrameRow(m, 1, lenFront, dFront);
 
-        // Interior: debajo de la pestaña del angulo (los barrotes llegan hasta el ala que cuelga).
+        // Hueco que deja libre la pestaña vista desde arriba (entre los bordes interiores del marco).
+        List<double[]> open = new ArrayList<>();
+        open.add(new double[]{0.0, ySeam});
+        if (curved) {
+            for (int k = arcK; k >= 0; k--) open.add(arcIn[k]);
+        } else {
+            open.add(new double[]{xIn, yi});
+            open.add(new double[]{-xIn, yi});
+        }
+        m.helOpenPoly = open.toArray(new double[0][]);
+
+        // Interior (angulo de siempre): debajo de la pestaña del angulo (los barrotes llegan hasta el ala que cuelga).
         // Con solera de interior: la solera va por la cara interna de las pestañas (a ras con el angulo), asi que
         // llega solo hasta el borde interior de la pestaña (ancho del ala); con otros perfiles llega a la pared del ala colgante.
-        boolean solFlush = m.infillSolera || m.altSolera;
+        // Angulo invertido: el interior se apoya ARRIBA de la cara plana y llega hasta la pestaña vertical.
+        boolean solFlush = (m.infillSolera || m.altSolera) && !m.helAngleInverted;
         double dIn = solFlush ? fl : tl;
         double ytp = yc - dIn;
         // Orilla del interior: paralela al borde de afuera de cada lado, dIn hacia adentro (sigue la punta plana).
@@ -613,18 +682,113 @@ public class GeometryEngine {
         List<double[]> v = new ArrayList<>();
         List<Boolean> cv = new ArrayList<>();
         v.add(new double[]{-xbp, yp});
+        cv.add(false);
         v.add(new double[]{xbp, yp});
-        v.add(new double[]{xtp, ytp});
-        v.add(new double[]{-xtp, ytp});
-        for (int i = 0; i < 4; i++) cv.add(false);
+        cv.add(false);
+        double topY = ytp;
+        if (curved) {
+            // Frente curvo: el interior termina en un arco de radio R - dIn (paralelo al frente).
+            double rT = Math.max(1.0, R - dIn);
+            double a0 = x0In - yB * kx;
+            double qa = 1.0 + kx * kx;
+            double qb = 2.0 * a0 * kx;
+            double qc = a0 * a0 - rT * rT;
+            double qd = qb * qb - 4.0 * qa * qc;
+            double yt = (qd > 0.0) ? (-qb + Math.sqrt(qd)) / (2.0 * qa) : ytp;
+            yt = Math.max(yp + 1.0, yt);
+            double xt = Math.max(xbp + 0.1, x0In + (yt - yB) * kx);
+            double aT = Math.atan2(xt, yt);
+            double rr = Math.hypot(xt, yt);
+            int st = 12;
+            for (int k = 0; k <= st; k++) {
+                double a = aT - 2.0 * aT * k / st;
+                v.add(new double[]{rr * Math.sin(a), rr * Math.cos(a)});
+                cv.add(k < st);
+            }
+            xtp = xt;
+            topY = rr;
+        } else {
+            v.add(new double[]{xtp, ytp});
+            cv.add(false);
+            v.add(new double[]{-xtp, ytp});
+            cv.add(false);
+        }
         finishPoly(m, v, cv);
         m.innerWidthCm = 2.0 * xtp;
-        m.innerHeightCm = ytp - yp;
+        m.innerHeightCm = topY - yp;
 
+        String angDesc = m.helAngleInverted
+                ? String.format(Locale.US, "Ángulo INVERTIDO: cara plana (%s) abajo y pestaña vertical hacia arriba", fmtLen(m, fl))
+                : String.format(Locale.US, "Ángulo con la cara ancha (%s) hacia arriba", fmtLen(m, fl));
         m.cornerAngleSummary = String.format(Locale.US,
-                "Escalera helicoidal | %d peldaños, cada uno gira %.1f° y sube %s | Diámetro desde arriba %s | Ángulo con la cara ancha (%s) hacia arriba | Poste central: tubo 4\" ced. 40 de %s | Cortes: esquinas del frente %.1f° tubo (%.1f° tronz.), punta plana de %s contra el tubo: base %.1f° tubo (%.1f° tronz.) y unión al centro %.1f° tubo (%.1f° tronz.)",
-                m.helSteps, m.helStepAngleDeg, fmtLen(m, rise), fmtLen(m, diam), fmtLen(m, fl), fmtLen(m, poleLen),
+                "Escalera helicoidal | %d peldaños, cada uno gira %.1f° y sube %s | Diámetro desde arriba %s | %s | Frente del peldaño %s | Poste central: tubo 4\" ced. 40 de %s | Cortes: esquinas del frente %.1f° tubo (%.1f° tronz.), punta plana de %s contra el tubo: base %.1f° tubo (%.1f° tronz.) y unión al centro %.1f° tubo (%.1f° tronz.)",
+                m.helSteps, m.helStepAngleDeg, fmtLen(m, rise), fmtLen(m, diam), angDesc, curved ? "curvo" : "recto",
+                fmtLen(m, poleLen),
                 tubF, 90.0 - tubF, fmtLen(m, 2.0 * hb), tubB, 90.0 - tubB, tubC, 90.0 - tubC);
+    }
+
+    /**
+     * Escalera helicoidal (angulo de siempre, cara ancha arriba): quita las piezas del interior que quedan
+     * completamente tapadas por la pestaña del angulo (no se ven desde arriba). No salen en el dibujo, en la
+     * numeracion ni en la lista de cortes.
+     */
+    private static void removeHiddenUnderFlange(ProjectModel m) {
+        double[][] open = m.helOpenPoly;
+        if (open == null || open.length < 3) return;
+        for (int i = m.innerSegments.size() - 1; i >= 0; i--) {
+            ProjectModel.CutPiece p = m.innerSegments.get(i);
+            if (pieceSeenInside(p, Math.max(0.15, m.faceOf(p) / 2.0), open)) continue;
+            m.innerSegments.remove(i);
+            for (int k = m.cutList.size() - 1; k >= 0; k--) {
+                ProjectModel.CutPiece r = m.cutList.get(k);
+                if ("Interior".equals(r.group) && r.alt == p.alt && r.quantity > 0
+                        && Math.abs(r.lengthCm - p.lengthCm) < 0.06
+                        && (r.cutAngles == null ? p.cutAngles == null : r.cutAngles.equals(p.cutAngles))) {
+                    r.quantity--;
+                    if (r.quantity <= 0) m.cutList.remove(k);
+                    break;
+                }
+            }
+        }
+    }
+
+    /** true si alguna parte de la pieza (su eje y sus dos cantos) cae dentro del hueco, a mas de 2 mm del borde. */
+    private static boolean pieceSeenInside(ProjectModel.CutPiece p, double half, double[][] open) {
+        double dx = p.x2 - p.x1;
+        double dy = p.y2 - p.y1;
+        double len = Math.hypot(dx, dy);
+        if (len < 1e-6) return true;
+        double nx = -dy / len;
+        double ny = dx / len;
+        int steps = Math.max(8, (int) Math.ceil(len / 0.5));
+        for (int k = 0; k <= steps; k++) {
+            double t = (double) k / steps;
+            double bx = p.x1 + dx * t;
+            double by = p.y1 + dy * t;
+            for (int w = -1; w <= 1; w++) {
+                double px = bx + nx * half * w;
+                double py = by + ny * half * w;
+                if (insideOpen(open, px, py) && edgeDist(open, px, py) > 0.2) return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean insideOpen(double[][] poly, double x, double y) {
+        boolean in = false;
+        for (int i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+            double xi = poly[i][0], yi = poly[i][1], xj = poly[j][0], yj = poly[j][1];
+            if (((yi > y) != (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi)) in = !in;
+        }
+        return in;
+    }
+
+    private static double edgeDist(double[][] poly, double x, double y) {
+        double best = Double.MAX_VALUE;
+        for (int i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+            best = Math.min(best, distPointSeg(x, y, poly[j], poly[i]));
+        }
+        return best;
     }
 
     /** Multiplica las piezas de un peldaño por la cantidad de peldaños y agrega el poste central y su placa. */
@@ -1207,6 +1371,10 @@ public class GeometryEngine {
         m.centerToCenterSpacingCm = 0.0;
         m.spacingAdvisory = "Nota: 'tubo' = ángulo respecto al eje del perfil; 'tronz.' = escala de la tronzadora.";
         buildCustomInterior(m);
+        if (m.shape.isHelical() && !m.helAngleInverted) {
+            // Lo que queda completamente debajo de la pestaña del angulo no se ve: no se dibuja ni se lista.
+            removeHiddenUnderFlange(m);
+        }
     }
 
     private static void buildArchFrame(ProjectModel m, double f) {

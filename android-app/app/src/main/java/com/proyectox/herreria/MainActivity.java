@@ -237,6 +237,11 @@ public class MainActivity extends AppCompatActivity {
     /** true cuando ya se acepto el aviso de uso al abrir la app. */
     private boolean disclaimerOk = false;
     private TextView tvHelSteps;
+    /** Escalera helicoidal: angulo invertido del marco y cara del extremo ancho (recta / curva). */
+    private CheckBox cbHelInverted;
+    private Spinner spHelFront;
+    /** Boton pequeño de zoom de la vista 3D. */
+    private Button btnZoom3D;
     private boolean prevHelical = false;
     /** Postes de anclaje del barandal / pasamanos: cantidad y material propio. */
     private View llPostBlock, llPostMat;
@@ -354,6 +359,9 @@ public class MainActivity extends AppCompatActivity {
         etHelPolePrice = findViewById(R.id.etHelPolePrice);
         etHelPoleTop = findViewById(R.id.etHelPoleTop);
         tvHelSteps = findViewById(R.id.tvHelSteps);
+        cbHelInverted = findViewById(R.id.cbHelInverted);
+        spHelFront = findViewById(R.id.spHelFront);
+        btnZoom3D = findViewById(R.id.btnZoom3D);
         tvActiveProject = findViewById(R.id.tvActiveProject);
 
         setupLocaleAndUnitsSpinners();
@@ -398,6 +406,7 @@ public class MainActivity extends AppCompatActivity {
             tvTiltAngle.setText(String.format(Locale.US, "%+.0f°", model.helBarTiltDeg));
         }
         btnToggleBrush.setText(workshop3DView.isBrushMode() ? "Pincel: ON" : "Pincel: OFF");
+        syncZoomButton();
         btnDeletePost.setText(workshop3DView.isDeletePostMode() ? "Borrando: ON" : "Borrar Poste");
 
         btnPostMode.setText(model.brushPostMode == 0 ? "Poste: Largo"
@@ -749,6 +758,8 @@ public class MainActivity extends AppCompatActivity {
 
         spPlateThick.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
                 new String[]{"1/4\" (6.35 mm)", "1/2\" (12.70 mm)"}));
+        spHelFront.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
+                new String[]{"Cara recta", "Cara curva (sigue el diámetro de la escalera)"}));
 
         spAltTemplate.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, new String[]{
                 "Sin intercalar",
@@ -822,6 +833,7 @@ public class MainActivity extends AppCompatActivity {
         spShape.setOnItemSelectedListener(recalcListener);
         spInfillType.setOnItemSelectedListener(recalcListener);
         spPlateThick.setOnItemSelectedListener(recalcListener);
+        spHelFront.setOnItemSelectedListener(recalcListener);
     }
 
     /** Pone "Dibujo libre con Pincel" por codigo sin que el aviso diferido del Spinner cambie el modo activo. */
@@ -835,6 +847,8 @@ public class MainActivity extends AppCompatActivity {
     private void enableBrush(boolean on) {
         if (on) {
             selectBrushInfillSilently();
+            // Para dibujar se regresa a la vista general (sin zoom).
+            workshop3DView.setZoomMode(false);
         }
         workshop3DView.setBrushMode(on, this::recalculateAll);
         recalculateAll();
@@ -844,6 +858,7 @@ public class MainActivity extends AppCompatActivity {
         boolean next = !workshop3DView.isDeletePostMode();
         if (next) {
             selectBrushInfillSilently();
+            workshop3DView.setZoomMode(false);
         }
         workshop3DView.setDeletePostMode(next, this::recalculateAll);
         recalculateAll();
@@ -864,6 +879,16 @@ public class MainActivity extends AppCompatActivity {
             workshop3DView.setDeletePostMode(false, null);
             enableBrush(false);
             workshop3DView.setPresetView(-12f, 75f);
+        });
+
+        btnZoom3D.setOnClickListener(v -> {
+            boolean on = !workshop3DView.isZoomMode();
+            workshop3DView.setZoomMode(on);
+            syncZoomButton();
+            if (on) {
+                Toast.makeText(this, "Zoom: separa o junta dos dedos para acercar o alejar; desliza un dedo para moverte. "
+                        + "Toca otra vez el botón para volver a la vista general.", Toast.LENGTH_LONG).show();
+            }
         });
 
         btnToggleBrush.setOnClickListener(v -> enableBrush(!workshop3DView.isBrushMode()));
@@ -1075,6 +1100,7 @@ public class MainActivity extends AppCompatActivity {
         cbFrameEdgeOn.setOnCheckedChangeListener((b, c) -> recalculateAll());
         cbSecondDirection.setOnCheckedChangeListener((b, c) -> recalculateAll());
         cbShowCenterHub.setOnCheckedChangeListener((b, c) -> recalculateAll());
+        cbHelInverted.setOnCheckedChangeListener((b, c) -> recalculateAll());
 
         Button btnRecalc = findViewById(R.id.btnRecalculate);
         btnRecalc.setOnClickListener(v -> recalculateAll());
@@ -1093,6 +1119,14 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.btnDesignSave).setOnClickListener(v -> saveDesignToProject());
         findViewById(R.id.btnProjectExport).setOnClickListener(v ->
                 pickProjectDialog("PDFs del proyecto (Taller + Cliente)", this::exportProjectPdfs));
+    }
+
+    /** Texto y color del boton de zoom segun este encendido o apagado. */
+    private void syncZoomButton() {
+        boolean on = workshop3DView.isZoomMode();
+        btnZoom3D.setText(on ? "🔍 Zoom: ON" : "🔍 Zoom");
+        btnZoom3D.setBackgroundTintList(android.content.res.ColorStateList.valueOf(
+                android.graphics.Color.parseColor(on ? "#0EA5E9" : "#334155")));
     }
 
     /** Escalera helicoidal: inclina los barrotes de los peldaños (de 5 en 5, hasta 75°). */
@@ -1294,6 +1328,8 @@ public class MainActivity extends AppCompatActivity {
         model.helPoleInCm = model.helPoleLenCm;
         model.helPoleTopCm = Math.max(0.0, parseDouble(etHelPoleTop, 0.0));
         model.helPolePrice = Math.max(0.0, parseDouble(etHelPolePrice, 0.0));
+        model.helAngleInverted = cbHelInverted.isChecked();
+        model.helFrontCurved = spHelFront.getSelectedItemPosition() == 1;
 
         GeometryEngine.calculate(model);
         if (model.countsClamped) {
@@ -1679,6 +1715,9 @@ public class MainActivity extends AppCompatActivity {
                 pt = BlueprintPdfExporter.writePages(taller, pt, co, dm, true);
                 pc = BasicPdfExporter.writePages(cliente, pc, co, dm, true);
             }
+            // Hoja final del PDF de cliente: modificaciones en obra (a mano), firma del herrero y conformidad de entrega.
+            ProjectModel firstDm = (ProjectModel) designs.get(0)[1];
+            pc = BasicPdfExporter.writeChangesPage(cliente, pc, co, p.name, firstDm.workshopName);
             String base = ProjectStore.safeName(p.name);
             File fT = BasicPdfExporter.saveDoc(this, taller, "Proyecto_" + base + "_Taller_");
             File fC = BasicPdfExporter.saveDoc(this, cliente, "Proyecto_" + base + "_Cliente_");

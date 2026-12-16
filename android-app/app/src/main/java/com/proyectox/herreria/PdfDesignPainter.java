@@ -88,6 +88,11 @@ final class PdfDesignPainter {
         infillStroke.setStrokeJoin(Paint.Join.MITER);
         infillStroke.setStrokeWidth(0.9f);
 
+        // Escalera helicoidal con angulo invertido: el interior va ENCIMA de la cara plana del angulo,
+        // asi que visto desde arriba el marco se dibuja primero y el interior encima.
+        boolean frameUnder = m.shape.isHelical() && m.helAngleInverted;
+        if (frameUnder) drawFrame(c, m, sc, cx, cy, frameFill, frameStroke);
+
         for (ProjectModel.CutPiece seg : m.innerSegments) {
             if (!isAngled(seg)) continue;
             Path p = polygonPath(seg, m.faceOf(seg), sc, cx, cy);
@@ -100,6 +105,17 @@ final class PdfDesignPainter {
             c.drawPath(p, seg.alt ? altFill : postFill);
             c.drawPath(p, infillStroke);
         }
+        if (!frameUnder) drawFrame(c, m, sc, cx, cy, frameFill, frameStroke);
+
+        drawPlates(c, m, sc, cx, cy);
+
+        if (labels) drawLabels(c, m, sc, cx, cy);
+        return new float[]{sc, cx, cy};
+    }
+
+    /** Marco: aro continuo o piezas con su contorno real. */
+    private static void drawFrame(Canvas c, ProjectModel m, float sc, float cx, float cy,
+                                  Paint frameFill, Paint frameStroke) {
         if (m.shape == ProjectModel.ShapeType.CIRCLE && m.outerSegments != null && !m.outerSegments.isEmpty()) {
             // Aro: una sola curva continua (dos circulos), no 64 pedacitos.
             double[] rb = outerBounds(m);
@@ -120,11 +136,6 @@ final class PdfDesignPainter {
                 c.drawPath(p, frameStroke);
             }
         }
-
-        drawPlates(c, m, sc, cx, cy);
-
-        if (labels) drawLabels(c, m, sc, cx, cy);
-        return new float[]{sc, cx, cy};
     }
 
     /** Placas de anclaje (1/4") bajo los postes de anclaje, vistas de frente. */
@@ -204,8 +215,63 @@ final class PdfDesignPainter {
         return false;
     }
 
+    /** true si alguna cota que iria dentro de su espacio quedaria tapada por un numero de pieza. */
+    static boolean gapsBlocked(List<GapDimensions.Gap> gaps, float[] tf, List<float[]> obstacles) {
+        if (gaps == null || obstacles == null || obstacles.isEmpty()) return false;
+        Paint tp = gapTextPaint();
+        for (GapDimensions.Gap g : gaps) {
+            if (gapFitsInside(g, tf[0], tp) && gapBlocked(g, tf, tp, obstacles)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * true si un numero de pieza (circulo) cae encima de la linea de la cota o de su texto, dibujada dentro
+     * de su espacio. Entonces la cota se saca del marco (igual que las que no caben).
+     */
+    private static boolean gapBlocked(GapDimensions.Gap g, float[] tf, Paint tp, List<float[]> obstacles) {
+        if (obstacles == null || obstacles.isEmpty() || g.exterior) return false;
+        float sc = tf[0];
+        float x1 = tf[1] + (float) g.p1x * sc;
+        float y1 = tf[2] - (float) g.p1y * sc;
+        float x2 = tf[1] + (float) g.p2x * sc;
+        float y2 = tf[2] - (float) g.p2y * sc;
+        float tw = tp.measureText(g.label());
+        float tx = (x1 + x2) / 2f;
+        float ty = (y1 + y2) / 2f - 1.2f;
+        float hl = tx - tw / 2f - 1.5f;
+        float hr = tx + tw / 2f + 1.5f;
+        float ht = ty - GAP_TEXT_SIZE * 0.95f;
+        float hb = ty + GAP_TEXT_SIZE * 0.35f;
+        for (float[] o : obstacles) {
+            float r = o[2] + 0.6f;
+            if (distPtSeg(o[0], o[1], x1, y1, x2, y2) < r) return true;
+            float qx = Math.max(hl, Math.min(hr, o[0]));
+            float qy = Math.max(ht, Math.min(hb, o[1]));
+            if (Math.hypot(o[0] - qx, o[1] - qy) < r) return true;
+        }
+        return false;
+    }
+
+    private static float distPtSeg(float px, float py, float ax, float ay, float bx, float by) {
+        float vx = bx - ax;
+        float vy = by - ay;
+        float l2 = vx * vx + vy * vy;
+        float t = l2 < 1e-6f ? 0f : Math.max(0f, Math.min(1f, ((px - ax) * vx + (py - ay) * vy) / l2));
+        return (float) Math.hypot(px - (ax + t * vx), py - (ay + t * vy));
+    }
+
     static void drawGapDims(Canvas c, ProjectModel m, List<GapDimensions.Gap> gaps, float[] tf,
                             float aL, float aT, float aR, float aB) {
+        drawGapDims(c, m, gaps, tf, aL, aT, aR, aB, null);
+    }
+
+    /**
+     * Igual, pero las cotas que quedarian tapadas por un numero de pieza ('obstacles': {x, y, radio} en pt)
+     * se sacan del marco como las que no caben en su espacio.
+     */
+    static void drawGapDims(Canvas c, ProjectModel m, List<GapDimensions.Gap> gaps, float[] tf,
+                            float aL, float aT, float aR, float aB, List<float[]> obstacles) {
         if (gaps == null || gaps.isEmpty()) return;
         final float sc = tf[0];
         final float cx = tf[1];
@@ -259,7 +325,7 @@ final class PdfDesignPainter {
                 continue;
             }
 
-            if (gapFitsInside(g, sc, tp)) {
+            if (gapFitsInside(g, sc, tp) && !gapBlocked(g, tf, tp, obstacles)) {
                 dimLine(c, x1, y1, x2, y2, line);
                 drawHaloText(c, txt, (x1 + x2) / 2f, (y1 + y2) / 2f - 1.2f, tp, halo);
                 continue;
@@ -395,6 +461,22 @@ final class PdfDesignPainter {
         return path;
     }
 
+    /** Un numero ya acomodado en la hoja: posicion, texto, tamaño de letra, color y radio del circulo (pt). */
+    static final class LabelSpot {
+        float x, y, textSize, r;
+        String text, color;
+
+        LabelSpot(float x, float y, String text, float textSize, String color) {
+            this.x = x;
+            this.y = y;
+            this.text = text;
+            this.textSize = textSize;
+            this.color = color;
+        }
+    }
+
+    private static final float LABEL_BASE_R = 5.6f;
+
     /** Un solo numero por pieza: postes dentro del marco, piezas del marco (M1, M2...) afuera. */
     private static void drawLabels(Canvas c, ProjectModel m, float sc, float cx, float cy) {
         Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -407,8 +489,28 @@ final class PdfDesignPainter {
         txt.setColor(Color.parseColor("#0F172A"));
         txt.setTextAlign(Paint.Align.CENTER);
         txt.setFakeBoldText(true);
+        for (LabelSpot ls : layoutLabels(m, sc, cx, cy)) {
+            drawOneLabel(c, ls.x, ls.y, ls.text, ls.textSize, LABEL_BASE_R, ls.color, fill, ring, txt);
+        }
+    }
 
-        final float baseR = 5.6f;
+    /**
+     * Circulos de los numeros de pieza tal como salen en el PDF de taller: {x, y, radio} en pt.
+     * Sirve para que ninguna cota quede tapada por un numero.
+     */
+    static List<float[]> labelCircles(ProjectModel m, float[] tf) {
+        List<float[]> out = new ArrayList<>();
+        for (LabelSpot ls : layoutLabels(m, tf[0], tf[1], tf[2])) out.add(new float[]{ls.x, ls.y, ls.r});
+        return out;
+    }
+
+    /** Donde va cada numero (misma colocacion que siempre), sin dibujarlo. */
+    private static List<LabelSpot> layoutLabels(ProjectModel m, float sc, float cx, float cy) {
+        List<LabelSpot> spots = new ArrayList<>();
+        Paint txt = new Paint(Paint.ANTI_ALIAS_FLAG);
+        txt.setTextAlign(Paint.Align.CENTER);
+        txt.setFakeBoldText(true);
+        final float baseR = LABEL_BASE_R;
         List<double[]> fixed = new ArrayList<>();
 
         for (ProjectModel.CutPiece seg : m.outerSegments) {
@@ -428,7 +530,7 @@ final class PdfDesignPainter {
             float off = (float) (m.frameFaceCm * sc / 2.0) + baseR + 3f;
             float px = cx + (float) mx * sc + (float) (dxo / ml) * off;
             float py = cy - (float) my * sc - (float) (dyo / ml) * off;
-            drawOneLabel(c, px, py, seg.label, 6.4f, baseR, "#38BDF8", fill, ring, txt);
+            spots.add(new LabelSpot(px, py, seg.label, 6.4f, "#38BDF8"));
             fixed.add(new double[]{px, py});
         }
 
@@ -446,7 +548,7 @@ final class PdfDesignPainter {
         }
         double[][] pos = LabelPlacer.place(segs, baseR * 2.0 + 1.5, fixed);
         for (int i = 0; i < posts.size(); i++) {
-            drawOneLabel(c, (float) pos[i][0], (float) pos[i][1], posts.get(i).label, 7f, baseR, "#FFFFFF", fill, ring, txt);
+            spots.add(new LabelSpot((float) pos[i][0], (float) pos[i][1], posts.get(i).label, 7f, "#FFFFFF"));
         }
 
         if (m.plates != null) {
@@ -454,9 +556,14 @@ final class PdfDesignPainter {
                 if (pl.label == null || pl.label.isEmpty()) continue;
                 float px = cx + (float) pl.cx * sc;
                 float py = cy - (float) pl.cy * sc + Math.max(1.6f, (float) pl.thickCm * sc) + baseR + 1.5f;
-                drawOneLabel(c, px, py, pl.label, 6.2f, baseR, "#FDBA74", fill, ring, txt);
+                spots.add(new LabelSpot(px, py, pl.label, 6.2f, "#FDBA74"));
             }
         }
+        for (LabelSpot ls : spots) {
+            txt.setTextSize(ls.textSize);
+            ls.r = Math.max(baseR, txt.measureText(ls.text) / 2f + 2.2f);
+        }
+        return spots;
     }
 
     private static void drawOneLabel(Canvas c, float x, float y, String text, float textSize, float baseR,

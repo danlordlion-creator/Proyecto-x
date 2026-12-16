@@ -40,7 +40,12 @@ public class BlueprintPdfExporter {
         float pad = 18f;
         if (gaps != null && !gaps.isEmpty()) {
             float[] t0 = PdfDesignPainter.transform(m, DRAW_L, DRAW_T, DRAW_R, DRAW_B, 18f);
-            if (PdfDesignPainter.gapsNeedOutside(gaps, t0[0])) pad = 40f;
+            if (PdfDesignPainter.gapsNeedOutside(gaps, t0[0])) {
+                pad = 40f;
+            } else if (PdfDesignPainter.gapsBlocked(gaps, t0, PdfDesignPainter.labelCircles(m, t0))) {
+                // Alguna cota quedaria tapada por un numero de pieza: se deja lugar afuera para sacarla.
+                pad = 40f;
+            }
         }
         return pad;
     }
@@ -105,7 +110,10 @@ public class BlueprintPdfExporter {
         float designPad = designPad(m, gaps);
         float[] designTf = PdfDesignPainter.drawDesign(c, m, drawLeft, drawTop, drawRight, 326f, designPad, true);
         if (!gaps.isEmpty()) {
-            PdfDesignPainter.drawGapDims(c, m, gaps, designTf, drawLeft, drawTop, drawRight, 326f);
+            // Los numeros de las piezas si salen en el PDF: la cota que quede tapada por un numero se pasa
+            // por fuera del marco.
+            PdfDesignPainter.drawGapDims(c, m, gaps, designTf, drawLeft, drawTop, drawRight, 326f,
+                    PdfDesignPainter.labelCircles(m, designTf));
             boolean anyCenter = false;
             for (GapDimensions.Gap g : gaps) {
                 if (g.centerToCenter) anyCenter = true;

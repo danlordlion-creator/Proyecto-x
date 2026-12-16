@@ -376,6 +376,18 @@ public class ProjectModel {
     public double helPoleTopCm = 0.0;
     /** Escalera helicoidal (calculado): mitad del ancho de la punta plana del peldaño (union con el poste). */
     public double helEndHalfCm = 0.0;
+    /**
+     * Escalera helicoidal: angulo del marco INVERTIDO. false = de siempre (cara ancha arriba, ala angosta colgando);
+     * true = cara plana abajo y la pestaña en vertical hacia arriba por la orilla de afuera (forma una charola).
+     */
+    public boolean helAngleInverted = false;
+    /** Escalera helicoidal: el extremo mas ancho del peldaño (el frente) es curvo (siguiendo el diametro) en vez de recto. */
+    public boolean helFrontCurved = false;
+    /**
+     * Escalera helicoidal (calculado): hueco que deja libre la pestaña del angulo visto desde arriba (entre los bordes
+     * interiores del marco). Lo que queda debajo de la pestaña no se ve.
+     */
+    public double[][] helOpenPoly = null;
     /** Contorno interior (sentido antihorario, centrado) de ARCH / ROUNDED / STAIR_RAIL y cuales aristas son curvas. */
     public double[][] shapeInnerPoly = null;
     public boolean[] shapeInnerCurved = null;

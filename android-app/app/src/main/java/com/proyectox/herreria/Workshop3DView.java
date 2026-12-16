@@ -7,6 +7,7 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.util.AttributeSet;
 import android.view.MotionEvent;
+import android.view.ScaleGestureDetector;
 import android.view.View;
 
 import java.util.ArrayList;
@@ -40,6 +41,20 @@ public class Workshop3DView extends View {
     private final Paint labelFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint labelRingPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint labelTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+    /**
+     * Modo zoom: con dos dedos se acerca / aleja (pellizcar) y con un dedo se mueve el dibujo a cualquier lado.
+     * Mientras esta activo no se gira la vista ni se dibuja; al apagarlo regresa a la vista general.
+     */
+    private boolean zoomMode = false;
+    private float zoom = 1f;
+    private float panX = 0f;
+    private float panY = 0f;
+    private float zoomLastX;
+    private float zoomLastY;
+    private int zoomPointerId = -1;
+    private ScaleGestureDetector scaleDetector;
+    private static final float ZOOM_MAX = 12f;
 
     private float lastScale = 1f;
     private float lastCx = 0f;
@@ -90,6 +105,97 @@ public class Workshop3DView extends View {
         labelTextPaint.setColor(Color.parseColor("#0F172A"));
         labelTextPaint.setTextAlign(Paint.Align.CENTER);
         labelTextPaint.setFakeBoldText(true);
+
+        scaleDetector = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            @Override
+            public boolean onScale(ScaleGestureDetector d) {
+                float next = Math.max(1f, Math.min(ZOOM_MAX, zoom * d.getScaleFactor()));
+                if (Math.abs(next - zoom) < 1e-6f) return true;
+                // Se acerca hacia el punto entre los dos dedos (ese punto se queda quieto en la pantalla).
+                float c0x = getWidth() / 2f;
+                float c0y = getHeight() / 2f + 12f;
+                float k = next / zoom;
+                panX = d.getFocusX() - c0x - k * (d.getFocusX() - c0x - panX);
+                panY = d.getFocusY() - c0y - k * (d.getFocusY() - c0y - panY);
+                zoom = next;
+                clampPan();
+                invalidate();
+                return true;
+            }
+        });
+    }
+
+    /** Enciende o apaga el modo zoom. Al apagarlo regresa a la vista general (sin zoom ni desplazamiento). */
+    public void setZoomMode(boolean on) {
+        zoomMode = on;
+        if (!on) {
+            zoom = 1f;
+            panX = 0f;
+            panY = 0f;
+        }
+        zoomPointerId = -1;
+        invalidate();
+    }
+
+    public boolean isZoomMode() {
+        return zoomMode;
+    }
+
+    /** No deja que el dibujo se pierda por completo fuera de la pantalla. */
+    private void clampPan() {
+        float lim = Math.max(getWidth(), getHeight()) * zoom * 0.6f;
+        panX = Math.max(-lim, Math.min(lim, panX));
+        panY = Math.max(-lim, Math.min(lim, panY));
+    }
+
+    private boolean handleZoomTouch(MotionEvent e) {
+        scaleDetector.onTouchEvent(e);
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                getParent().requestDisallowInterceptTouchEvent(true);
+                zoomPointerId = e.getPointerId(0);
+                zoomLastX = e.getX();
+                zoomLastY = e.getY();
+                return true;
+            case MotionEvent.ACTION_MOVE: {
+                if (scaleDetector.isInProgress() || e.getPointerCount() > 1) return true;
+                int idx = e.findPointerIndex(zoomPointerId);
+                if (idx < 0) {
+                    idx = 0;
+                    zoomPointerId = e.getPointerId(0);
+                    zoomLastX = e.getX(0);
+                    zoomLastY = e.getY(0);
+                    return true;
+                }
+                float x = e.getX(idx);
+                float y = e.getY(idx);
+                panX += x - zoomLastX;
+                panY += y - zoomLastY;
+                zoomLastX = x;
+                zoomLastY = y;
+                clampPan();
+                invalidate();
+                return true;
+            }
+            case MotionEvent.ACTION_POINTER_UP: {
+                // El dedo que se queda sigue moviendo el dibujo sin brincos.
+                int up = e.getActionIndex();
+                int keep = (up == 0) ? 1 : 0;
+                if (keep < e.getPointerCount()) {
+                    zoomPointerId = e.getPointerId(keep);
+                    zoomLastX = e.getX(keep);
+                    zoomLastY = e.getY(keep);
+                }
+                return true;
+            }
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                getParent().requestDisallowInterceptTouchEvent(false);
+                zoomPointerId = -1;
+                return true;
+            default:
+                return true;
+        }
     }
 
     public void setModel(ProjectModel model) {
@@ -189,6 +295,9 @@ public class Workshop3DView extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
+        if (zoomMode) {
+            return handleZoomTouch(event);
+        }
         if (deletePostMode && model != null) {
             if (event.getAction() == MotionEvent.ACTION_DOWN) {
                 getParent().requestDisallowInterceptTouchEvent(true);
@@ -304,9 +413,9 @@ public class Workshop3DView extends View {
             double[] ob = PdfDesignPainter.outerBounds(model);
             maxDim = Math.max(40.0, Math.max(ob[2] - ob[0], ob[3] - ob[1]) + 8.0);
         }
-        float scale = (float) (Math.min(w, h) * 0.62 / maxDim);
-        float cx = w / 2f;
-        float cy = h / 2f + 12f;
+        float scale = (float) (Math.min(w, h) * 0.62 / maxDim) * zoom;
+        float cx = w / 2f + panX;
+        float cy = h / 2f + 12f + panY;
 
         double rx = Math.toRadians(rotX);
         double ry = Math.toRadians(rotY);
@@ -478,7 +587,9 @@ public class Workshop3DView extends View {
         String profDims = LocalizationHelper.formatProfileDims(
                 model.frameSideAIn, model.frameSideBIn, model.frameEdgeOn, model.unitSystem);
         String hud;
-        if (deletePostMode) {
+        if (zoomMode) {
+            hud = String.format(Locale.US, "ZOOM x%.1f · 2 dedos = zoom · 1 dedo = mover", zoom);
+        } else if (deletePostMode) {
             hud = "TOCA UN POSTE PARA BORRAR | " + profDims;
         } else if (brushMode) {
             hud = "PINCEL ACTIVO | " + profDims;
@@ -548,9 +659,9 @@ public class Workshop3DView extends View {
         int n = Math.max(1, model.helSteps);
         double yMid = (pt + L) / 2.0;
         double maxDim = Math.max(model.helDiamCm, L + 20.0);
-        float scale = (float) (Math.min(w, h) * 0.8 / maxDim);
-        float cx = w / 2f;
-        float cy = h / 2f + 12f;
+        float scale = (float) (Math.min(w, h) * 0.8 / maxDim) * zoom;
+        float cx = w / 2f + panX;
+        float cy = h / 2f + 12f + panY;
         double rx = Math.toRadians(rotX);
         double ry = Math.toRadians(rotY);
 
@@ -584,18 +695,30 @@ public class Workshop3DView extends View {
         addSolidXZ(quads, circ, pt, pt + L, yMid, rx, ry, scale, cx, cy,
                 Color.parseColor("#E2E8F0"), Color.parseColor("#94A3B8"), Color.parseColor("#334155"));
 
+        boolean inv = model.helAngleInverted;
         // Cada peldaño: mismo marco e interior, girado y subido.
         for (int i = 1; i <= n; i++) {
             double phi = Math.toRadians(-90.0) + (i - 1) * theta;
             double yTop = i * rise;
+            // Angulo de siempre: la cara ancha arriba y el ala angosta cuelga hacia abajo por el borde exterior.
+            // Angulo invertido: la cara plana abajo y el ala (pestaña) sube en vertical por el borde exterior.
+            double fB = inv ? yTop - leg : yTop - tl;
+            double fT = inv ? yTop - leg + tl : yTop;
+            double yL = inv ? yTop - leg + tl : yTop - leg;
+            double yLt = inv ? yTop : yTop - tl;
             for (ProjectModel.CutPiece seg : model.outerSegments) {
+                if (seg.slices != null && !seg.slices.isEmpty()) {
+                    // Pieza curva (frente curvo): por tramos, sin lineas intermedias raras.
+                    for (double[][] sl : seg.slices) {
+                        addSolidXZ(quads, stepPoly(sl, phi), fB, fT, yMid, rx, ry, scale, cx, cy,
+                                cFrameTop, cFrameSide, cFrameSide);
+                    }
+                    continue;
+                }
                 if (seg.contour2D == null || seg.contour2D.length < 3) continue;
-                addSolidXZ(quads, stepPoly(seg.contour2D, phi), yTop - tl, yTop, yMid, rx, ry, scale, cx, cy,
+                addSolidXZ(quads, stepPoly(seg.contour2D, phi), fB, fT, yMid, rx, ry, scale, cx, cy,
                         cFrameTop, cFrameSide, cFrameEdge);
             }
-            // Ala angosta del angulo: cuelga hacia abajo por el borde exterior del peldaño.
-            double yL = yTop - leg;
-            double yLt = yTop - tl;
             // Ala de cada lado: del frente hasta la punta plana (base del peldaño contra el tubo).
             double hbE = model.helEndHalfCm > 0.0 ? model.helEndHalfCm : rho * s;
             double ybE = model.helEndHalfCm > 0.0 ? rho : rho * c;
@@ -608,14 +731,27 @@ public class Workshop3DView extends View {
                     {hbE + tl * lnx, ybE + tl * lny}, {R * s + tl * lnx, R * c + tl * lny}};
             double[][] leftLeg = {{-R * s, R * c}, {-(R * s + tl * lnx), R * c + tl * lny},
                     {-(hbE + tl * lnx), ybE + tl * lny}, {-hbE, ybE}};
-            double[][] frontLeg = {{-R * s, R * c}, {R * s, R * c}, {R * s, R * c - tl}, {-R * s, R * c - tl}};
             addSolidXZ(quads, stepPoly(rightLeg, phi), yL, yLt, yMid, rx, ry, scale, cx, cy,
                     cFrameTop, cFrameSide, cFrameEdge);
             addSolidXZ(quads, stepPoly(leftLeg, phi), yL, yLt, yMid, rx, ry, scale, cx, cy,
                     cFrameTop, cFrameSide, cFrameEdge);
-            addSolidXZ(quads, stepPoly(frontLeg, phi), yL, yLt, yMid, rx, ry, scale, cx, cy,
-                    cFrameTop, cFrameSide, cFrameEdge);
-            // Interior: por debajo de la pestaña del angulo.
+            if (model.helFrontCurved) {
+                // Frente curvo: el ala sigue el arco del diametro.
+                int kk = 16;
+                for (int k = 0; k < kk; k++) {
+                    double a0 = -half + 2.0 * half * k / kk;
+                    double a1 = -half + 2.0 * half * (k + 1) / kk;
+                    double[][] q = {{R * Math.sin(a0), R * Math.cos(a0)}, {R * Math.sin(a1), R * Math.cos(a1)},
+                            {(R - tl) * Math.sin(a1), (R - tl) * Math.cos(a1)}, {(R - tl) * Math.sin(a0), (R - tl) * Math.cos(a0)}};
+                    addSolidXZ(quads, stepPoly(q, phi), yL, yLt, yMid, rx, ry, scale, cx, cy,
+                            cFrameTop, cFrameSide, cFrameSide);
+                }
+            } else {
+                double[][] frontLeg = {{-R * s, R * c}, {R * s, R * c}, {R * s, R * c - tl}, {-R * s, R * c - tl}};
+                addSolidXZ(quads, stepPoly(frontLeg, phi), yL, yLt, yMid, rx, ry, scale, cx, cy,
+                        cFrameTop, cFrameSide, cFrameEdge);
+            }
+            // Interior: por debajo de la pestaña del angulo (o, con el angulo invertido, apoyado sobre la cara plana).
             for (ProjectModel.CutPiece seg : model.innerSegments) {
                 double bd = Math.max(model.depthOf(seg), 0.3);
                 double[][] poly = seg.contour2D;
@@ -632,6 +768,12 @@ public class Workshop3DView extends View {
                 }
                 // Solera: va en el mismo plano de la pestaña del angulo (a ras por arriba); los demas perfiles, debajo de ella.
                 boolean flat = (seg.spec != null) ? seg.spec.solera : (seg.alt ? model.altSolera : model.infillSolera);
+                if (inv) {
+                    // Angulo invertido: el interior se apoya sobre la cara plana del angulo.
+                    addSolidXZ(quads, stepPoly(poly, phi), fT, fT + bd, yMid, rx, ry, scale, cx, cy,
+                            cBarTop, cBarSide, cBarEdge);
+                    continue;
+                }
                 double zTop = flat ? yTop : yLt;
                 addSolidXZ(quads, stepPoly(poly, phi), zTop - bd, zTop, yMid, rx, ry, scale, cx, cy,
                         cBarTop, cBarSide, cBarEdge);
@@ -640,7 +782,9 @@ public class Workshop3DView extends View {
 
         drawSortedQuads(canvas, quads);
 
-        String hud = String.format(Locale.US, "Escalera helicoidal | %d peldaños | giro %.1f° c/u | 3D (%.0f°, %.0f°)",
+        String hud = zoomMode
+                ? String.format(Locale.US, "ZOOM x%.1f · 2 dedos = zoom · 1 dedo = mover", zoom)
+                : String.format(Locale.US, "Escalera helicoidal | %d peldaños | giro %.1f° c/u | 3D (%.0f°, %.0f°)",
                 n, model.helStepAngleDeg, rotX, rotY);
         canvas.drawText(hud, 18f, 42f, textPaint);
         Paint hp = new Paint(Paint.ANTI_ALIAS_FLAG);

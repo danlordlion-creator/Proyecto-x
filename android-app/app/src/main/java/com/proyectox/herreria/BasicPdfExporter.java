@@ -23,7 +23,8 @@ public class BasicPdfExporter {
     public static File exportBasic(Context context, ProjectModel m) throws Exception {
         CompanyProfile co = CompanyProfile.load(context);
         PdfDocument doc = new PdfDocument();
-        writePages(doc, 1, co, m, false);
+        int next = writePages(doc, 1, co, m, false);
+        writeChangesPage(doc, next, co, m.projectName, m.workshopName);
         return saveDoc(context, doc, "Diseno_ProyectoX_");
     }
 
@@ -231,6 +232,197 @@ public class BasicPdfExporter {
             next++;
         }
         return next;
+    }
+
+    /**
+     * Hoja final del PDF de cliente, para llenar A MANO en taller, planta u obra:
+     *  1) Modificaciones al diseño original (cambio de material, de medida o cualquier otra alteracion), en renglones.
+     *  2) Firma del herrero / encargado que hizo los cambios.
+     *  3) Conformidad de entrega: lo plasmado en este PDF (diseño + modificaciones anotadas) es el proyecto que se
+     *     entrega, con la firma del cliente.
+     * Regresa el siguiente numero de hoja.
+     */
+    static int writeChangesPage(PdfDocument doc, int pageNo, CompanyProfile co, String projectName, String workshopName) {
+        PdfDocument.Page page = doc.startPage(new PdfDocument.PageInfo.Builder(612, 792, pageNo).create());
+        Canvas c = page.getCanvas();
+
+        Paint border = new Paint(Paint.ANTI_ALIAS_FLAG);
+        border.setStyle(Paint.Style.STROKE);
+        border.setColor(Color.BLACK);
+        border.setStrokeWidth(1.5f);
+        Paint grid = new Paint(Paint.ANTI_ALIAS_FLAG);
+        grid.setStyle(Paint.Style.STROKE);
+        grid.setColor(Color.parseColor("#94A3B8"));
+        grid.setStrokeWidth(0.6f);
+        Paint ln = new Paint(Paint.ANTI_ALIAS_FLAG);
+        ln.setStyle(Paint.Style.STROKE);
+        ln.setColor(Color.BLACK);
+        ln.setStrokeWidth(0.8f);
+        Paint head = new Paint(Paint.ANTI_ALIAS_FLAG);
+        head.setColor(Color.BLACK);
+        head.setFakeBoldText(true);
+        head.setTextSize(10.5f);
+        Paint txt = new Paint(Paint.ANTI_ALIAS_FLAG);
+        txt.setColor(Color.DKGRAY);
+        txt.setTextSize(8.3f);
+        Paint colP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        colP.setColor(Color.BLACK);
+        colP.setFakeBoldText(true);
+        colP.setTextSize(7.8f);
+        colP.setTextAlign(Paint.Align.CENTER);
+        Paint lab = new Paint(Paint.ANTI_ALIAS_FLAG);
+        lab.setColor(Color.BLACK);
+        lab.setFakeBoldText(true);
+        lab.setTextSize(8.5f);
+        lab.setTextAlign(Paint.Align.CENTER);
+        Paint sm = new Paint(Paint.ANTI_ALIAS_FLAG);
+        sm.setColor(Color.GRAY);
+        sm.setTextSize(7.2f);
+        sm.setTextAlign(Paint.Align.CENTER);
+
+        // ---------------- Marco y membrete (igual que las otras hojas de cliente) ----------------
+        c.drawRect(24, 24, 588, 768, border);
+        c.drawRect(24, 24, 588, 100, border);
+        float textLeft = 34f;
+        if (co.logo != null) {
+            PdfDesignPainter.drawLogoFit(c, co.logo, 30f, 30f, 96f, 94f);
+            textLeft = 106f;
+        }
+        Paint bold = new Paint(Paint.ANTI_ALIAS_FLAG);
+        bold.setColor(Color.BLACK);
+        bold.setFakeBoldText(true);
+        bold.setTextSize(16f);
+        String shownName = co.name.isEmpty() ? workshopName : co.name;
+        c.drawText(PdfDesignPainter.fitShrink(shownName, bold, 250f, 9f), textLeft, 52, bold);
+        if (!co.slogan.isEmpty()) {
+            Paint sl = new Paint(Paint.ANTI_ALIAS_FLAG);
+            sl.setColor(Color.DKGRAY);
+            sl.setTextSize(9.5f);
+            sl.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.ITALIC));
+            c.drawText(PdfDesignPainter.fitShrink(co.slogan, sl, 250f, 6.5f), textLeft, 67, sl);
+        }
+        if (!co.phone.isEmpty()) {
+            Paint ph = new Paint(Paint.ANTI_ALIAS_FLAG);
+            ph.setColor(Color.DKGRAY);
+            ph.setTextSize(9.5f);
+            c.drawText(PdfDesignPainter.fit("Tel: " + co.phone, ph, 250f), textLeft, 82, ph);
+        }
+        Paint right = new Paint(Paint.ANTI_ALIAS_FLAG);
+        right.setTextAlign(Paint.Align.RIGHT);
+        right.setColor(Color.BLACK);
+        right.setFakeBoldText(true);
+        right.setTextSize(11.5f);
+        c.drawText("MODIFICACIONES Y ENTREGA", 580, 48, right);
+        right.setFakeBoldText(false);
+        right.setColor(Color.DKGRAY);
+        right.setTextSize(9f);
+        c.drawText(PdfDesignPainter.fit("Proyecto: " + projectName, right, 260f), 580, 64, right);
+        c.drawText("Hoja para llenar a mano en taller / obra", 580, 78, right);
+
+        // ---------------- 1) Modificaciones al diseño original ----------------
+        // Alturas: lo que sobra de la hoja es para los renglones de modificaciones.
+        final float h2 = 86f;
+        final float h3 = 120f;
+        float top = 110f;
+        float boxB = 756f - h3 - 8f - h2 - 8f;
+        c.drawRect(34f, top, 578f, boxB, border);
+        float y = top + 16f;
+        c.drawText("1. MODIFICACIONES EN TALLER, PLANTA U OBRA", 44f, y, head);
+        y += 13f;
+        String help = "Anote a mano todo cambio al diseño original que se haga al fabricar o al instalar: un material que se "
+                + "cambió por otro, una medida distinta, piezas de más o de menos, otro acabado o cualquier otra alteración. "
+                + "Si no hubo ningún cambio, marque la casilla \"Sin modificaciones\".";
+        for (String line : wrap(help, txt, 524f)) {
+            c.drawText(line, 44f, y, txt);
+            y += 10.5f;
+        }
+        y += 4f;
+        c.drawRect(44f, y - 8f, 53f, y + 1f, ln);
+        Paint chk = new Paint(txt);
+        chk.setColor(Color.BLACK);
+        chk.setFakeBoldText(true);
+        c.drawText("Sin modificaciones", 58f, y, chk);
+        y += 10f;
+
+        // Tabla de renglones vacios para escribir con pluma.
+        final float[] cols = {44f, 66f, 168f, 290f, 412f, 568f};
+        final String[] heads = {"Nº", "Pieza o zona", "Decía el diseño", "Se cambió a", "Motivo / observaciones"};
+        float tTop = y;
+        float headH = 15f;
+        float rowH = 21f;
+        int rows = (int) Math.floor((boxB - 10f - (tTop + headH)) / rowH);
+        float tBot = tTop + headH + rows * rowH;
+        Paint headFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        headFill.setColor(Color.parseColor("#E2E8F0"));
+        headFill.setStyle(Paint.Style.FILL);
+        c.drawRect(cols[0], tTop, cols[cols.length - 1], tTop + headH, headFill);
+        for (int i = 0; i < heads.length; i++) {
+            c.drawText(PdfDesignPainter.fitShrink(heads[i], colP, cols[i + 1] - cols[i] - 4f, 5.5f),
+                    (cols[i] + cols[i + 1]) / 2f, tTop + 10.5f, colP);
+            colP.setTextSize(7.8f);
+        }
+        Paint numP = new Paint(sm);
+        numP.setColor(Color.DKGRAY);
+        for (int r = 0; r <= rows; r++) {
+            float ry = tTop + headH + r * rowH;
+            c.drawLine(cols[0], ry, cols[cols.length - 1], ry, grid);
+            if (r < rows) c.drawText(String.valueOf(r + 1), (cols[0] + cols[1]) / 2f, ry + 13.5f, numP);
+        }
+        for (float cx : cols) c.drawLine(cx, tTop, cx, tBot, grid);
+        c.drawRect(cols[0], tTop, cols[cols.length - 1], tBot, ln);
+
+        // ---------------- 2) Firma del herrero / encargado ----------------
+        float t2 = boxB + 8f;
+        float b2 = t2 + h2;
+        c.drawRect(34f, t2, 578f, b2, border);
+        y = t2 + 16f;
+        c.drawText("2. RESPONSABLE DE LOS CAMBIOS (HERRERO / ENCARGADO DE LA OBRA)", 44f, y, head);
+        y += 12f;
+        c.drawText(PdfDesignPainter.fit("Confirmo que las modificaciones anotadas arriba son las que se hicieron al fabricar o instalar este proyecto.",
+                txt, 524f), 44f, y, txt);
+        float sigY = b2 - 22f;
+        c.drawLine(60f, sigY, 300f, sigY, ln);
+        c.drawLine(332f, sigY, 552f, sigY, ln);
+        c.drawText("NOMBRE Y FIRMA DEL HERRERO / ENCARGADO", 180f, sigY + 10f, lab);
+        c.drawText("FECHA", 442f, sigY + 10f, lab);
+
+        // ---------------- 3) Conformidad de entrega y firma del cliente ----------------
+        float t3 = b2 + 8f;
+        float b3 = 756f;
+        c.drawRect(34f, t3, 578f, b3, border);
+        y = t3 + 16f;
+        c.drawText("3. CONFORMIDAD Y RECEPCIÓN DEL CLIENTE", 44f, y, head);
+        y += 13f;
+        String legend = "El cliente declara que lo plasmado en este documento —el diseño de las hojas anteriores junto con "
+                + "las modificaciones anotadas en esta hoja— es el proyecto que se le entrega. Manifiesta que lo revisó y que "
+                + "lo recibe completo, conforme y a su entera satisfacción. Cualquier cambio que no esté anotado en esta hoja "
+                + "no forma parte de lo acordado ni de lo entregado.";
+        for (String line : wrap(legend, txt, 524f)) {
+            c.drawText(line, 44f, y, txt);
+            y += 10.5f;
+        }
+        float cY = b3 - 26f;
+        c.drawLine(60f, cY, 300f, cY, ln);
+        c.drawLine(332f, cY, 552f, cY, ln);
+        c.drawText("NOMBRE Y FIRMA DEL CLIENTE", 180f, cY + 10f, lab);
+        c.drawText("FECHA DE ENTREGA", 442f, cY + 10f, lab);
+        c.drawText("Recibí de conformidad", 180f, cY + 19f, sm);
+
+        // ---------------- Pie con datos de la empresa ----------------
+        if (co.hasText()) {
+            StringBuilder foot = new StringBuilder();
+            if (!co.name.isEmpty()) foot.append(co.name);
+            if (!co.slogan.isEmpty()) foot.append(foot.length() > 0 ? "  ·  " : "").append(co.slogan);
+            if (!co.phone.isEmpty()) foot.append(foot.length() > 0 ? "  ·  " : "").append("Tel: ").append(co.phone);
+            Paint fp = new Paint(Paint.ANTI_ALIAS_FLAG);
+            fp.setColor(Color.GRAY);
+            fp.setTextSize(8.5f);
+            fp.setTextAlign(Paint.Align.CENTER);
+            c.drawText(PdfDesignPainter.fitShrink(foot.toString(), fp, 540f, 6f), 306f, 764f, fp);
+        }
+
+        doc.finishPage(page);
+        return pageNo + 1;
     }
 
     /** Leyenda de conformidad del cliente y dos espacios de firma lado a lado (cliente y contratista / empresa). */
