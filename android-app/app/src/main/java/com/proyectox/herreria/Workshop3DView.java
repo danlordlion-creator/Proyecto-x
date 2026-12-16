@@ -293,6 +293,11 @@ public class Workshop3DView extends View {
 
         if (model == null) return;
 
+        if (model.shape.isHelical()) {
+            drawHelicalStair(canvas, w, h);
+            return;
+        }
+
         double maxDim = Math.max(40.0, Math.max(model.widthCm, model.heightCm));
         if (model.shape.isCustomPoly() || model.shape.isStair()) {
             // Arco / esquinas redondeadas / pasamanos inclinado: la escala sigue el tamano real del marco.
@@ -489,6 +494,151 @@ public class Workshop3DView extends View {
             String spText = "Luz libre: " + LocalizationHelper.formatShortLength(model.clearSpacingCm, model.unitSystem);
             canvas.drawText(spText, 18f, h - 22f, spPaint);
         }
+    }
+
+    // ------------------------------------------------------------------
+    // Escalera helicoidal: peldaños de angulo alrededor del poste central
+    // ------------------------------------------------------------------
+
+    /** Prisma vertical cuya base es un poligono en planta (X, Z), desde la altura y0 hasta y1. */
+    private void addSolidXZ(List<Quad3D> out, double[][] poly, double y0, double y1, double yMid,
+                            double rx, double ry, float scale, float cx, float cy,
+                            int topColor, int sideColor, int edgeColor) {
+        int n = poly.length;
+        if (n < 3) return;
+        double[][] t = new double[n][];
+        double[][] b = new double[n][];
+        for (int i = 0; i < n; i++) {
+            t[i] = project3DWithZ(poly[i][0], y1 - yMid, poly[i][1], rx, ry, scale, cx, cy);
+            b[i] = project3DWithZ(poly[i][0], y0 - yMid, poly[i][1], rx, ry, scale, cx, cy);
+        }
+        if (n == 4) {
+            out.add(makeQuad(t[0], t[1], t[2], t[3], topColor, edgeColor));
+            out.add(makeQuad(b[0], b[1], b[2], b[3], sideColor, edgeColor));
+        } else {
+            for (int i = 1; i + 1 < n; i++) {
+                out.add(makeQuad(t[0], t[i], t[i + 1], t[i + 1], topColor, topColor));
+                out.add(makeQuad(b[0], b[i], b[i + 1], b[i + 1], sideColor, sideColor));
+            }
+        }
+        for (int i = 0; i < n; i++) {
+            int nx = (i + 1) % n;
+            out.add(makeQuad(t[i], t[nx], b[nx], b[i], sideColor, edgeColor));
+        }
+    }
+
+    /** Pasa un punto del peldaño (x ancho, y hacia afuera) a planta (X, Z) girado phi radianes. */
+    private static double[] stepToPlan(double x, double y, double phi) {
+        double sp = Math.sin(phi);
+        double cp = Math.cos(phi);
+        return new double[]{x * sp + y * cp, -x * cp + y * sp};
+    }
+
+    private static double[][] stepPoly(double[][] c, double phi) {
+        double[][] o = new double[c.length][];
+        for (int i = 0; i < c.length; i++) o[i] = stepToPlan(c[i][0], c[i][1], phi);
+        return o;
+    }
+
+    private void drawHelicalStair(Canvas canvas, int w, int h) {
+        double R = model.helDiamCm / 2.0;
+        double L = model.helPoleLenCm;
+        double pt = model.plateThickCm;
+        double rise = model.helRiseCm;
+        int n = Math.max(1, model.helSteps);
+        double yMid = (pt + L) / 2.0;
+        double maxDim = Math.max(model.helDiamCm, L + 20.0);
+        float scale = (float) (Math.min(w, h) * 0.8 / maxDim);
+        float cx = w / 2f;
+        float cy = h / 2f + 12f;
+        double rx = Math.toRadians(rotX);
+        double ry = Math.toRadians(rotY);
+
+        double tl = Math.max(model.helThickCm, 0.15);
+        double leg = Math.max(model.helLegCm, tl + 0.2);
+        double half = Math.toRadians(model.helStepAngleDeg / 2.0);
+        double s = Math.sin(half);
+        double c = Math.cos(half);
+        double rho = GeometryEngine.HEL_POLE_OD_CM / 2.0;
+        double theta = Math.toRadians(model.helStepAngleDeg);
+
+        int cFrameTop = Color.parseColor("#CBD5E1");
+        int cFrameSide = Color.parseColor("#64748B");
+        int cFrameEdge = Color.parseColor("#1E293B");
+        int cBarTop = Color.parseColor("#FBBF24");
+        int cBarSide = Color.parseColor("#B45309");
+        int cBarEdge = Color.parseColor("#451A03");
+
+        List<Quad3D> quads = new ArrayList<>();
+
+        // Placa de anclaje y poste central.
+        double pw = rho + GeometryEngine.HEL_PLATE_OVERHANG_CM;
+        addSolidXZ(quads, new double[][]{{-pw, -pw}, {pw, -pw}, {pw, pw}, {-pw, pw}}, 0.0, pt, yMid,
+                rx, ry, scale, cx, cy, Color.parseColor("#94A3B8"), Color.parseColor("#475569"), Color.parseColor("#0F172A"));
+        int facets = 16;
+        double[][] circ = new double[facets][];
+        for (int i = 0; i < facets; i++) {
+            double a = 2.0 * Math.PI * i / facets;
+            circ[i] = new double[]{rho * Math.cos(a), rho * Math.sin(a)};
+        }
+        addSolidXZ(quads, circ, pt, pt + L, yMid, rx, ry, scale, cx, cy,
+                Color.parseColor("#E2E8F0"), Color.parseColor("#94A3B8"), Color.parseColor("#334155"));
+
+        // Cada peldaño: mismo marco e interior, girado y subido.
+        for (int i = 1; i <= n; i++) {
+            double phi = Math.toRadians(-90.0) + (i - 1) * theta;
+            double yTop = i * rise;
+            for (ProjectModel.CutPiece seg : model.outerSegments) {
+                if (seg.contour2D == null || seg.contour2D.length < 3) continue;
+                addSolidXZ(quads, stepPoly(seg.contour2D, phi), yTop - tl, yTop, yMid, rx, ry, scale, cx, cy,
+                        cFrameTop, cFrameSide, cFrameEdge);
+            }
+            // Ala angosta del angulo: cuelga hacia abajo por el borde exterior del peldaño.
+            double yL = yTop - leg;
+            double yLt = yTop - tl;
+            double[][] rightLeg = {{R * s, R * c}, {rho * s, rho * c},
+                    {rho * s - tl * c, rho * c + tl * s}, {R * s - tl * c, R * c + tl * s}};
+            double[][] leftLeg = {{-R * s, R * c}, {-R * s + tl * c, R * c + tl * s},
+                    {-rho * s + tl * c, rho * c + tl * s}, {-rho * s, rho * c}};
+            double[][] frontLeg = {{-R * s, R * c}, {R * s, R * c}, {R * s, R * c - tl}, {-R * s, R * c - tl}};
+            addSolidXZ(quads, stepPoly(rightLeg, phi), yL, yLt, yMid, rx, ry, scale, cx, cy,
+                    cFrameTop, cFrameSide, cFrameEdge);
+            addSolidXZ(quads, stepPoly(leftLeg, phi), yL, yLt, yMid, rx, ry, scale, cx, cy,
+                    cFrameTop, cFrameSide, cFrameEdge);
+            addSolidXZ(quads, stepPoly(frontLeg, phi), yL, yLt, yMid, rx, ry, scale, cx, cy,
+                    cFrameTop, cFrameSide, cFrameEdge);
+            // Interior: por debajo de la pestaña del angulo.
+            for (ProjectModel.CutPiece seg : model.innerSegments) {
+                double bd = Math.max(model.depthOf(seg), 0.3);
+                double[][] poly = seg.contour2D;
+                if (poly == null || poly.length < 3) {
+                    double dx = seg.x2 - seg.x1;
+                    double dy = seg.y2 - seg.y1;
+                    double len = Math.hypot(dx, dy);
+                    if (len < 0.1) continue;
+                    double hf = Math.max(model.faceOf(seg), 0.3) / 2.0;
+                    double nx = -dy / len * hf;
+                    double ny = dx / len * hf;
+                    poly = new double[][]{{seg.x1 + nx, seg.y1 + ny}, {seg.x2 + nx, seg.y2 + ny},
+                            {seg.x2 - nx, seg.y2 - ny}, {seg.x1 - nx, seg.y1 - ny}};
+                }
+                addSolidXZ(quads, stepPoly(poly, phi), yLt - bd, yLt, yMid, rx, ry, scale, cx, cy,
+                        cBarTop, cBarSide, cBarEdge);
+            }
+        }
+
+        drawSortedQuads(canvas, quads);
+
+        String hud = String.format(Locale.US, "Escalera helicoidal | %d peldaños | giro %.1f° c/u | 3D (%.0f°, %.0f°)",
+                n, model.helStepAngleDeg, rotX, rotY);
+        canvas.drawText(hud, 18f, 42f, textPaint);
+        Paint hp = new Paint(Paint.ANTI_ALIAS_FLAG);
+        hp.setColor(Color.parseColor("#38BDF8"));
+        hp.setTextSize(26f);
+        String low = "Poste " + LocalizationHelper.formatShortLength(L, model.unitSystem)
+                + " | Ø " + LocalizationHelper.formatShortLength(model.helDiamCm, model.unitSystem)
+                + " | Sube " + LocalizationHelper.formatShortLength(rise, model.unitSystem) + " por peldaño";
+        canvas.drawText(low, 18f, h - 22f, hp);
     }
 
     /** Un solo numero por pieza: postes dentro (1,2,3...), marco afuera (M1, M2...), sin encimarse. */

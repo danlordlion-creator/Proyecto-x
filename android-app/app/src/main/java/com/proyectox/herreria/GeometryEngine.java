@@ -53,6 +53,7 @@ public class GeometryEngine {
             m.innerWidthCm = Math.max(1.0, wOut - 2.0 * m.frameFaceCm);
             m.innerHeightCm = Math.max(1.0, hOut - 2.0 * m.frameFaceCm);
             buildRectangle(m, wOut, hOut, false);
+            if (m.shape == ProjectModel.ShapeType.STAIR_GUARD) buildGuardEndPosts(m, wOut, hOut);
         } else if (m.shape == ProjectModel.ShapeType.DOOR3) {
             // Puerta: 2 lados + parte superior. Se calcula como un rectangulo al que se le quita la pieza de abajo;
             // el "alto" capturado es el alto real de la puerta (de piso a la parte alta del travesano).
@@ -80,7 +81,14 @@ public class GeometryEngine {
                     + (m.cornerAngleSummary == null ? "" : m.cornerAngleSummary);
         }
 
-        appendCustomStrokes(m, m.innerWidthCm, m.innerHeightCm);
+        if (m.shape.isHelical()) {
+            // Escalera helicoidal: un peldaño dibujado; se numera y luego se multiplica por la cantidad de peldaños.
+            MiterGeometry.buildInnerContours(m);
+            PieceNumbering.assign(m);
+            finishHelical(m);
+        } else {
+            appendCustomStrokes(m, m.innerWidthCm, m.innerHeightCm);
+        }
 
         List<Double> frameCuts = new ArrayList<>();
         for (ProjectModel.CutPiece cp : m.cutList) {
@@ -169,6 +177,20 @@ public class GeometryEngine {
                     m.minUsableScrapCm
             ));
         }
+        if (m.shape.isHelical()) {
+            List<Double> poleCuts = new ArrayList<>();
+            poleCuts.add(m.helPoleLenCm);
+            m.extraStockResults.add(optimizeStock(
+                    m,
+                    "Poste central (tubo)",
+                    "Tubo Red. Ced. 4\" (Cédula 40, Ø ext. 4.500\")",
+                    poleCuts,
+                    m.frameStockLenM * 100.0,
+                    m.helPolePrice,
+                    m.kerfMm / 10.0,
+                    m.minUsableScrapCm
+            ));
+        }
         double extraCost = 0.0;
         for (ProjectModel.StockResult xr : m.extraStockResults) extraCost += xr.purchaseCost;
 
@@ -179,9 +201,11 @@ public class GeometryEngine {
         m.totalProjectQuote = m.totalPurchaseCost + m.totalExtrasCost;
 
         // Cortes reales (ingletes) de cada pieza y numeracion; no cambia largos ni costos.
-        MiterGeometry.buildInnerContours(m);
-        PieceNumbering.assign(m);
-        addPlateRows(m);
+        if (!m.shape.isHelical()) {
+            MiterGeometry.buildInnerContours(m);
+            PieceNumbering.assign(m);
+            addPlateRows(m);
+        }
 
         if (m.shape == ProjectModel.ShapeType.CIRCLE && !m.outerSegments.isEmpty()) {
             // El aro es una sola pieza curvada: un unico numero "M1" en el dibujo y en la lista.
@@ -199,6 +223,211 @@ public class GeometryEngine {
     // ------------------------------------------------------------------
     // Material alterno: piezas por material, plantillas A / B y alternancia desde el centro
     // ------------------------------------------------------------------
+
+    // ------------------------------------------------------------------
+    // Barandal de escalera: postes de anclaje de inicio y final (reemplazan los lados del marco)
+    // ------------------------------------------------------------------
+
+    private static String plateThickLabel(ProjectModel m) {
+        return m.plateThickCm > 1.0 ? "1/2\" (12.70 mm)" : "1/4\" (6.35 mm)";
+    }
+
+    private static String plateThickName(ProjectModel m) {
+        return m.plateThickCm > 1.0 ? "1/2\"" : "1/4\"";
+    }
+
+    /** Placa bajo un poste del marco (poste de inicio / final): x1,y1 del poste = pie del poste. */
+    private static void addFramePostPlate(ProjectModel m, ProjectModel.CutPiece post) {
+        ProjectModel.Plate pl = new ProjectModel.Plate();
+        pl.cx = post.x1;
+        pl.cy = post.y1;
+        pl.widthCm = Math.max(0.3, m.frameFaceCm) + 2.0 * ProjectModel.PLATE_OVERHANG_CM;
+        pl.depthCm = Math.max(0.3, m.frameDepthCm) + 2.0 * ProjectModel.PLATE_OVERHANG_CM;
+        pl.thickCm = m.plateThickCm;
+        m.plates.add(pl);
+    }
+
+    /**
+     * Barandal de proteccion recto: el poste de anclaje del inicio y el del final reemplazan los lados del marco;
+     * el larguero de arriba y el de abajo llegan a ellos (a tope). Los postes sobresalen por abajo "anchorDropCm"
+     * junto con su placa.
+     */
+    private static void buildGuardEndPosts(ProjectModel m, double wOut, double hOut) {
+        double f = m.frameFaceCm;
+        double d = Math.max(0.0, m.anchorDropCm);
+        double hwO = wOut / 2.0;
+        double hhO = hOut / 2.0;
+        double hwI = hwO - f;
+        double hhI = hhO - f;
+        m.outerSegments.clear();
+        for (int i = m.cutList.size() - 1; i >= 0; i--) {
+            if ("Marco".equals(m.cutList.get(i).group)) m.cutList.remove(i);
+        }
+        String dRail = "Ext. A/B: 90° tubo (0° tronz.) [Largueros entre postes]";
+        String dPost = "Ext. A/B: 90° tubo (0° tronz.) [Poste de anclaje de inicio / final]";
+        double railLen = Math.max(1.0, wOut - 2.0 * f);
+        double postLen = hOut + d;
+        m.outerSegments.add(makeStraightPiece(m, railLen, dRail, -hwI, -hhO + f / 2.0, hwI, -hhO + f / 2.0,
+                new double[][]{{-hwI, -hhO}, {hwI, -hhO}, {hwI, -hhI}, {-hwI, -hhI}}));
+        ProjectModel.CutPiece pR = makeStraightPiece(m, postLen, dPost, hwO - f / 2.0, -hhO - d, hwO - f / 2.0, hhO,
+                new double[][]{{hwI, -hhO - d}, {hwO, -hhO - d}, {hwO, hhO}, {hwI, hhO}});
+        pR.anchorPost = true;
+        m.outerSegments.add(pR);
+        m.outerSegments.add(makeStraightPiece(m, railLen, dRail, hwI, hhO - f / 2.0, -hwI, hhO - f / 2.0,
+                new double[][]{{-hwI, hhI}, {hwI, hhI}, {hwI, hhO}, {-hwI, hhO}}));
+        ProjectModel.CutPiece pL = makeStraightPiece(m, postLen, dPost, -hwO + f / 2.0, -hhO - d, -hwO + f / 2.0, hhO,
+                new double[][]{{-hwO, -hhO - d}, {-hwI, -hhO - d}, {-hwI, hhO}, {-hwO, hhO}});
+        pL.anchorPost = true;
+        m.outerSegments.add(pL);
+        m.cutList.add(0, new ProjectModel.CutPiece("Marco", m.frameProfileName, 2, railLen, dRail, 0, 0, 0, 0));
+        m.cutList.add(1, new ProjectModel.CutPiece("Marco", m.frameProfileName, 2, postLen, dPost, 0, 0, 0, 0));
+        addFramePostPlate(m, pL);
+        addFramePostPlate(m, pR);
+        m.cornerAngleSummary = String.format(Locale.US,
+                "Postes de anclaje al inicio y al final (reemplazan los lados del marco) y sobresalen %s por debajo | Largueros arriba y abajo a tope entre los postes: 90° (Tronzadora: 0°)",
+                fmtLen(m, d));
+    }
+
+    // ------------------------------------------------------------------
+    // Escalera helicoidal: un peldaño (marco de angulo + interior) x N peldaños, poste central y placa
+    // ------------------------------------------------------------------
+
+    /** Poste central: tubo de 4" cedula 40 (diametro exterior 4.500"). */
+    public static final double HEL_POLE_OD_CM = 11.43;
+    public static final double HEL_POLE_WALL_MM = 6.02;
+    /** La placa de anclaje del poste sobresale 4" a cada lado del tubo. */
+    public static final double HEL_PLATE_OVERHANG_CM = 10.16;
+
+    private static double gaugeMm(String gauge, double def) {
+        if (gauge != null) {
+            java.util.regex.Matcher mt = java.util.regex.Pattern.compile("\\(([0-9]+(?:\\.[0-9]+)?) mm\\)").matcher(gauge);
+            if (mt.find()) {
+                try {
+                    return Double.parseDouble(mt.group(1));
+                } catch (Exception ignored) {
+                    // se usa el valor por defecto
+                }
+            }
+        }
+        return def;
+    }
+
+    private static double[][] mirrorRev(double[][] c) {
+        int n = c.length;
+        double[][] o = new double[n][];
+        for (int i = 0; i < n; i++) o[i] = new double[]{-c[n - 1 - i][0], c[n - 1 - i][1]};
+        return o;
+    }
+
+    /** Dibuja UN peldaño en planta (centro del giro = origen, radio hacia +Y). */
+    private static void buildHelicalStep(ProjectModel m) {
+        double rise = Math.max(16.0, Math.min(22.0, m.helRiseCm));
+        double diam = Math.max(150.0, Math.min(170.0, m.helDiamCm));
+        double R = diam / 2.0;
+        double wide = Math.max(35.0, m.helTreadWideCm);
+        wide = Math.min(wide, R);
+        m.helRiseCm = rise;
+        m.helDiamCm = diam;
+        m.helTreadWideCm = Math.max(35.0, m.helTreadWideCm);
+        double half = Math.asin(Math.min(0.9, wide / (2.0 * R)));
+        double s = Math.sin(half);
+        double c = Math.cos(half);
+        double tn = Math.tan(half);
+        m.helStepAngleDeg = Math.toDegrees(2.0 * half);
+        double poleLen = Math.max(rise, m.helPoleLenCm);
+        m.helPoleLenCm = poleLen;
+        m.helSteps = Math.max(1, (int) Math.floor(poleLen / rise + 1e-9));
+        double rho = HEL_POLE_OD_CM / 2.0;
+
+        // Angulo del marco: el lado mas ancho va hacia arriba (para pisar); el angosto cuelga hacia abajo.
+        double fl = Math.max(m.frameSideAIn, m.frameSideBIn) * INCH_TO_CM;
+        double leg = Math.min(m.frameSideAIn, m.frameSideBIn) * INCH_TO_CM;
+        double tl = gaugeMm(m.frameGauge, 3.0) / 10.0;
+        m.helFlangeCm = fl;
+        m.helLegCm = leg;
+        m.helThickCm = tl;
+        m.frameFaceCm = fl;
+        m.frameDepthCm = leg;
+
+        double yc = R * c;
+        double yi = yc - fl;
+        double xb = yi * tn;
+        double tOut = yi / c;
+        double tIn = (yi - fl * s) / c;
+        double ux = s;
+        double uy = c;
+        double nx = -c;
+        double ny = s;
+        double[][] cFront = {{-xb, yi}, {xb, yi}, {R * s, yc}, {-R * s, yc}};
+        double[][] cRight = {
+                {rho * ux, rho * uy},
+                {tOut * ux, tOut * uy},
+                {tIn * ux + fl * nx, tIn * uy + fl * ny},
+                {rho * ux + fl * nx, rho * uy + fl * ny}};
+        double[][] cLeft = mirrorRev(cRight);
+        double lenSide = Math.max(1.0, tOut - rho);
+        double lenFront = 2.0 * R * s;
+        double tub = 90.0 - Math.toDegrees(half);
+        String dSide = String.format(Locale.US,
+                "Ext. A (al poste): 90.0° tubo (0.0° tronz.), ajustar al tubo central | Ext. B (frente): %.1f° tubo (%.1f° tronz.) [Lados del peldaño]",
+                tub, 90.0 - tub);
+        String dFront = String.format(Locale.US,
+                "Ext. A/B: %.1f° tubo (%.1f° tronz.) [Frente del peldaño]", tub, 90.0 - tub);
+        double yMidF = yc - fl / 2.0;
+        double xMidF = yMidF * tn;
+        double tMid = (tOut + tIn) / 2.0;
+        m.outerSegments.add(makeStraightPiece(m, lenSide, dSide,
+                rho * ux + (fl / 2.0) * nx, rho * uy + (fl / 2.0) * ny,
+                tMid * ux + (fl / 2.0) * nx, tMid * uy + (fl / 2.0) * ny, cRight));
+        m.outerSegments.add(makeStraightPiece(m, lenFront, dFront, -xMidF, yMidF, xMidF, yMidF, cFront));
+        m.outerSegments.add(makeStraightPiece(m, lenSide, dSide,
+                -(rho * ux + (fl / 2.0) * nx), rho * uy + (fl / 2.0) * ny,
+                -(tMid * ux + (fl / 2.0) * nx), tMid * uy + (fl / 2.0) * ny, cLeft));
+        addFrameRow(m, 2, lenSide, dSide);
+        addFrameRow(m, 1, lenFront, dFront);
+
+        // Interior: debajo de la pestaña del angulo (los barrotes llegan hasta el ala que cuelga).
+        double yp = rho + 0.5;
+        double ytp = yc - tl;
+        double xbp = Math.max(0.05, (s * yp - tl) / c);
+        double xtp = Math.max(xbp + 0.1, (s * ytp - tl) / c);
+        List<double[]> v = new ArrayList<>();
+        List<Boolean> cv = new ArrayList<>();
+        v.add(new double[]{-xbp, yp});
+        v.add(new double[]{xbp, yp});
+        v.add(new double[]{xtp, ytp});
+        v.add(new double[]{-xtp, ytp});
+        for (int i = 0; i < 4; i++) cv.add(false);
+        finishPoly(m, v, cv);
+        m.innerWidthCm = 2.0 * xtp;
+        m.innerHeightCm = ytp - yp;
+
+        m.cornerAngleSummary = String.format(Locale.US,
+                "Escalera helicoidal | %d peldaños, cada uno gira %.1f° y sube %s | Diámetro desde arriba %s | Ángulo con la cara ancha (%s) hacia arriba | Poste central: tubo 4\" ced. 40 de %s",
+                m.helSteps, m.helStepAngleDeg, fmtLen(m, rise), fmtLen(m, diam), fmtLen(m, fl), fmtLen(m, poleLen));
+    }
+
+    /** Multiplica las piezas de un peldaño por la cantidad de peldaños y agrega el poste central y su placa. */
+    private static void finishHelical(ProjectModel m) {
+        int n = Math.max(1, m.helSteps);
+        for (ProjectModel.CutPiece cp : m.cutList) cp.quantity *= n;
+        double len = m.helPoleLenCm;
+        String dPole = String.format(Locale.US,
+                "Tubo Ø4\" cédula 40 (Ø ext. 4.500\", pared 6.02 mm): largo %s | Corte recto 90° en ambos extremos | Soldar sobre su placa y recibir los peldaños",
+                fmtLen(m, len));
+        ProjectModel.CutPiece pole = new ProjectModel.CutPiece("Poste central", "Tubo Red. Ced. 4\"", 1, len, dPole, 0, 0, 0, 0);
+        pole.number = 1;
+        pole.label = "T1";
+        m.cutList.add(pole);
+        double side = HEL_POLE_OD_CM + 2.0 * HEL_PLATE_OVERHANG_CM;
+        String dPlate = String.format(Locale.US,
+                "Placa de acero %s: %s x %s | Sobresale 4\" (10.16 cm) a cada lado del tubo | Corte recto, soldar al pie del poste",
+                plateThickLabel(m), fmtLen(m, side), fmtLen(m, side));
+        ProjectModel.CutPiece plate = new ProjectModel.CutPiece("Placa", "Placa acero " + plateThickName(m), 1, side, dPlate, 0, 0, 0, 0);
+        plate.number = 1;
+        plate.label = "P1";
+        m.cutList.add(plate);
+    }
 
     private static ProjectModel.CutPiece newInterior(ProjectModel m, boolean alt, double len, String desc,
                                                      double x1, double y1, double x2, double y2) {
@@ -481,7 +710,7 @@ public class GeometryEngine {
 
                 if (isAnchor) {
                     // Poste de anclaje: baja hasta el borde exterior del larguero de abajo y termina con corte recto (apoya en su placa).
-                    negT += Math.max(0.0, m.railVertThickCm);
+                    negT += Math.max(0.0, m.railVertThickCm) + Math.max(0.0, m.anchorDropCm);
                     wallAngleNegDeg = 90.0;
                 }
                 // Marco con arco / esquinas redondeadas: donde el poste llega a la curva, corte recto.
@@ -749,6 +978,8 @@ public class GeometryEngine {
             buildArchFrame(m, f);
         } else if (m.shape == ProjectModel.ShapeType.ROUNDED) {
             buildRoundedFrame(m, f);
+        } else if (m.shape.isHelical()) {
+            buildHelicalStep(m);
         } else {
             buildInclinedFrame(m, f);
         }
@@ -923,57 +1154,46 @@ public class GeometryEngine {
         m.innerWidthCm = wx - 2.0 * f;
         m.innerHeightCm = C2[1] - A2[1];
 
-        boolean mitre = m.frameMitreCut;
-        double acute = (90.0 - th) / 2.0;
-        double obtuse = (90.0 + th) / 2.0;
-        double[][] cBottom;
-        double[][] cRight;
-        double[][] cTop;
-        double[][] cLeft;
-        double railLen = len;
-        double postLen;
-        String dRail;
-        String dPost;
-        if (mitre) {
-            cBottom = new double[][]{A, B, B2, A2};
-            cRight = new double[][]{B, C, C2, B2};
-            cTop = new double[][]{C, D, D2, C2};
-            cLeft = new double[][]{D, A, A2, D2};
-            postLen = hv;
-            String both = String.format(Locale.US,
-                    "Ext. A: %.1f° tubo (%.1f° tronz.) | Ext. B: %.1f° tubo (%.1f° tronz.)",
-                    acute, 90.0 - acute, obtuse, 90.0 - obtuse);
-            dRail = both + " [Largueros]";
-            dPost = both + " [Laterales]";
-        } else {
-            cBottom = new double[][]{A, B, {B[0], B[1] + e}, {A[0], A[1] + e}};
-            cTop = new double[][]{C, D, {D[0], D[1] - e}, {C[0], C[1] - e}};
-            cLeft = new double[][]{{A[0], A[1] + e}, {A[0] + f, A[1] + f * tn + e},
-                    {D[0] + f, D[1] + f * tn - e}, {D[0], D[1] - e}};
-            cRight = new double[][]{{B[0] - f, B[1] - f * tn + e}, {B[0], B[1] + e},
-                    {C[0], C[1] - e}, {C[0] - f, C[1] - f * tn - e}};
-            postLen = hv - 2.0 * e + f * tn;
-            String cut = String.format(Locale.US, "Ext. A/B: %.1f° tubo (%.1f° tronz.)", 90.0 - th, th);
-            dRail = cut + " [Largueros]";
-            dPost = cut + " [Laterales]";
-        }
-        m.outerSegments.add(makeStraightPiece(m, railLen, dRail, (A[0] + A2[0]) / 2.0, (A[1] + A2[1]) / 2.0,
-                (B[0] + B2[0]) / 2.0, (B[1] + B2[1]) / 2.0, cBottom));
-        m.outerSegments.add(makeStraightPiece(m, postLen, dPost, (B[0] + B2[0]) / 2.0, (B[1] + B2[1]) / 2.0,
-                (C[0] + C2[0]) / 2.0, (C[1] + C2[1]) / 2.0, cRight));
-        m.outerSegments.add(makeStraightPiece(m, railLen, dRail, (C[0] + C2[0]) / 2.0, (C[1] + C2[1]) / 2.0,
-                (D[0] + D2[0]) / 2.0, (D[1] + D2[1]) / 2.0, cTop));
-        m.outerSegments.add(makeStraightPiece(m, postLen, dPost, (D[0] + D2[0]) / 2.0, (D[1] + D2[1]) / 2.0,
-                (A[0] + A2[0]) / 2.0, (A[1] + A2[1]) / 2.0, cLeft));
+        double d = Math.max(0.0, m.anchorDropCm);
+        double xr0 = x0 + wx - f;
+        double yB = y0 + rise;
+        double[][] cBottom = {{x0 + f, y0 + f * tn}, {xr0, y0 + (wx - f) * tn},
+                {xr0, y0 + (wx - f) * tn + e}, {x0 + f, y0 + f * tn + e}};
+        double[][] cTop = {{x0 + f, D[1] + f * tn}, {xr0, D[1] + (wx - f) * tn},
+                {xr0, D[1] + (wx - f) * tn - e}, {x0 + f, D[1] + f * tn - e}};
+        double[][] cLeft = {{x0, y0 - d}, {x0 + f, y0 - d}, {x0 + f, D[1] + f * tn}, {x0, D[1]}};
+        double[][] cRight = {{xr0, yB - d}, {x0 + wx, yB - d}, {C[0], C[1]}, {xr0, C[1] - f * tn}};
+        double railLen = (wx - 2.0 * f) / cs;
+        double postLenL = hv + d + f * tn;
+        double postLenR = hv + d;
+        String dRail = String.format(Locale.US, "Ext. A/B: %.1f° tubo (%.1f° tronz.) [Largueros entre postes]", 90.0 - th, th);
+        String dPostL = String.format(Locale.US,
+                "Ext. inf.: 90.0° tubo (0.0° tronz.), apoya en su placa | Ext. sup.: %.1f° tubo (%.1f° tronz.) [Poste de anclaje de inicio]",
+                90.0 - th, th);
+        String dPostR = String.format(Locale.US,
+                "Ext. inf.: 90.0° tubo (0.0° tronz.), apoya en su placa | Ext. sup.: %.1f° tubo (%.1f° tronz.) [Poste de anclaje del final]",
+                90.0 - th, th);
+        m.outerSegments.add(makeStraightPiece(m, railLen, dRail, x0 + f, y0 + f * tn + e / 2.0,
+                xr0, y0 + (wx - f) * tn + e / 2.0, cBottom));
+        ProjectModel.CutPiece pR = makeStraightPiece(m, postLenR, dPostR, xr0 + f / 2.0, yB - d,
+                xr0 + f / 2.0, C[1] - (f / 2.0) * tn, cRight);
+        pR.anchorPost = true;
+        m.outerSegments.add(pR);
+        m.outerSegments.add(makeStraightPiece(m, railLen, dRail, xr0, D[1] + (wx - f) * tn - e / 2.0,
+                x0 + f, D[1] + f * tn - e / 2.0, cTop));
+        ProjectModel.CutPiece pL = makeStraightPiece(m, postLenL, dPostL, x0 + f / 2.0, y0 - d,
+                x0 + f / 2.0, D[1] + (f / 2.0) * tn, cLeft);
+        pL.anchorPost = true;
+        m.outerSegments.add(pL);
         addFrameRow(m, 2, railLen, dRail);
-        addFrameRow(m, 2, postLen, dPost);
+        addFrameRow(m, 1, postLenL, dPostL);
+        addFrameRow(m, 1, postLenR, dPostR);
+        addFramePostPlate(m, pL);
+        addFramePostPlate(m, pR);
 
         m.cornerAngleSummary = String.format(Locale.US,
-                "Pasamanos inclinado %.0f° | Esquinas: %.1f° (agudas) y %.1f° (obtusas) | %s",
-                th, 90.0 - th, 90.0 + th,
-                mitre ? String.format(Locale.US, "Tubo: %.1f° / %.1f° (Tronzadora: %.1f° / %.1f°)",
-                        acute, obtuse, 90.0 - acute, 90.0 - obtuse)
-                        : String.format(Locale.US, "A tope | Tubo: %.1f° (Tronzadora: %.1f°)", 90.0 - th, th));
+                "Pasamanos inclinado %.0f° | Postes de anclaje al inicio y al final (reemplazan los lados del marco) y sobresalen %s por debajo | Largueros a tope entre los postes | Tubo: %.1f° (Tronzadora: %.1f°)",
+                th, fmtLen(m, d), 90.0 - th, th);
 
         List<double[]> v = new ArrayList<>();
         List<Boolean> cv = new ArrayList<>();
@@ -1192,6 +1412,11 @@ public class GeometryEngine {
             rotDeg = 45.0;
             otherRot = -45.0;
         }
+        if (m.shape.isHelical()) {
+            // Escalera helicoidal: el boton de inclinacion gira los barrotes del peldaño.
+            rotDeg += m.helBarTiltDeg;
+            otherRot += m.helBarTiltDeg;
+        }
         count = clampCountC(m, false, count, polyExtent(poly, rotDeg), fitWidth(m, barW));
         List<ProjectModel.CutPiece> full = new ArrayList<>();
         if (count > 0) {
@@ -1226,7 +1451,7 @@ public class GeometryEngine {
         pl.cy = post.y1;
         pl.widthCm = Math.max(0.3, face) + 2.0 * ProjectModel.PLATE_OVERHANG_CM;
         pl.depthCm = Math.max(0.3, depth) + 2.0 * ProjectModel.PLATE_OVERHANG_CM;
-        pl.thickCm = ProjectModel.PLATE_THICK_CM;
+        pl.thickCm = m.plateThickCm;
         m.plates.add(pl);
     }
 
@@ -1256,9 +1481,9 @@ public class GeometryEngine {
                 if (Math.abs(k[0] - p.widthCm) < 0.05 && Math.abs(k[1] - p.depthCm) < 0.05) p.label = label;
             }
             String desc = String.format(Locale.US,
-                    "Placa de acero 1/4\" (6.35 mm): %s x %s | Sobresale 1\" (2.54 cm) a cada lado del poste | Corte recto, soldar al pie del poste",
-                    fmtLen(m, k[0]), fmtLen(m, k[1]));
-            ProjectModel.CutPiece row = new ProjectModel.CutPiece("Placa", "Placa acero 1/4\"",
+                    "Placa de acero %s: %s x %s | Sobresale 1\" (2.54 cm) a cada lado del poste | Corte recto, soldar al pie del poste",
+                    plateThickLabel(m), fmtLen(m, k[0]), fmtLen(m, k[1]));
+            ProjectModel.CutPiece row = new ProjectModel.CutPiece("Placa", "Placa acero " + plateThickName(m),
                     (int) Math.round(k[2]), Math.max(k[0], k[1]), desc, 0, 0, 0, 0);
             row.number = i + 1;
             row.label = label;

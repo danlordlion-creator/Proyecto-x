@@ -20,7 +20,9 @@ public class ProjectModel {
         /** Marco para barandal de escalera: barandal de proteccion (recto, sin inclinacion). */
         STAIR_GUARD("Marco para barandal de escalera: Barandal de protección (recto)", 4),
         /** Marco para barandal de escalera: pasamanos con inclinacion de 25 a 45 grados. */
-        STAIR_RAIL("Marco para barandal de escalera: Pasamanos (inclinado 25° a 45°)", 4);
+        STAIR_RAIL("Marco para barandal de escalera: Pasamanos (inclinado 25° a 45°)", 4),
+        /** Escalera helicoidal: poste central, peldaños de ángulo con interior y placa de anclaje. */
+        STAIR_HELICAL("Escalera helicoidal", 4);
 
         public final String label;
         public final int sides;
@@ -37,12 +39,17 @@ public class ProjectModel {
 
         /** Figuras con contorno propio (arco, esquinas redondeadas, pasamanos inclinado). */
         public boolean isCustomPoly() {
-            return this == ARCH || this == ROUNDED || this == STAIR_RAIL;
+            return this == ARCH || this == ROUNDED || this == STAIR_RAIL || this == STAIR_HELICAL;
         }
 
         /** Plantillas de barandal de escalera (las unicas que permiten postes de anclaje con placa). */
         public boolean isStair() {
             return this == STAIR_GUARD || this == STAIR_RAIL;
+        }
+
+        /** Escalera helicoidal (se dibuja un peldaño y se repite alrededor del poste central). */
+        public boolean isHelical() {
+            return this == STAIR_HELICAL;
         }
     }
 
@@ -311,6 +318,28 @@ public class ProjectModel {
     public double cornerRadiusCm = 10.0;
     /** Inclinacion (grados, de 25 a 45) del pasamanos de escalera. */
     public double stairTiltDeg = 30.0;
+    /** Barandal de escalera: cuanto (cm) sobresale hacia abajo el poste de anclaje (con su placa) bajo el marco principal. */
+    public double anchorDropCm = 5.0;
+    /** Espesor (cm) de la placa de anclaje: 0.635 = 1/4", 1.27 = 1/2". */
+    public double plateThickCm = PLATE_THICK_CM;
+    /** Escalera helicoidal: altura de cada escalon (16 a 22 cm). */
+    public double helRiseCm = 19.0;
+    /** Escalera helicoidal: parte mas ancha del peldaño (minimo 35 cm). */
+    public double helTreadWideCm = 35.0;
+    /** Escalera helicoidal: diametro visto desde arriba (150 a 170 cm). */
+    public double helDiamCm = 160.0;
+    /** Escalera helicoidal: largo del poste central (tubo 4" ced. 40). */
+    public double helPoleLenCm = 300.0;
+    /** Escalera helicoidal: precio de un tramo del tubo del poste. */
+    public double helPolePrice = 0.0;
+    /** Escalera helicoidal: inclinacion extra (grados) de los barrotes del peldaño. */
+    public double helBarTiltDeg = 0.0;
+    /** Escalera helicoidal (calculado): cantidad de peldaños, giro de cada uno y medidas del angulo. */
+    public int helSteps = 0;
+    public double helStepAngleDeg = 0.0;
+    public double helFlangeCm = 0.0;
+    public double helLegCm = 0.0;
+    public double helThickCm = 0.0;
     /** Contorno interior (sentido antihorario, centrado) de ARCH / ROUNDED / STAIR_RAIL y cuales aristas son curvas. */
     public double[][] shapeInnerPoly = null;
     public boolean[] shapeInnerCurved = null;

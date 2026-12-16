@@ -104,6 +104,7 @@
         </LinearLayout>
 
         <LinearLayout
+            android:id="@+id/llBrushRow"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
@@ -215,6 +216,7 @@
         </LinearLayout>
 
         <LinearLayout
+            android:id="@+id/llPostRow"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
@@ -247,6 +249,7 @@
         </LinearLayout>
 
         <LinearLayout
+            android:id="@+id/llShortRow"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
@@ -358,6 +361,7 @@
             android:layout_marginTop="4dp" />
 
         <LinearLayout
+            android:id="@+id/llSizeRow"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
@@ -406,6 +410,7 @@
             android:visibility="gone" />
 
         <LinearLayout
+            android:id="@+id/llMeasureRow"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
@@ -428,6 +433,149 @@
                 android:checked="true"
                 android:text="Corte Inglete (45°)"
                 android:textColor="#E2E8F0" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/llPlateBlock"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Placa de anclaje (espesor)"
+                android:textColor="#E2E8F0"
+                android:textSize="12sp"
+                android:layout_marginTop="8dp" />
+
+            <Spinner
+                android:id="@+id/spPlateThick"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:background="#1E293B"
+                android:layout_marginTop="4dp" />
+
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/llHelicalBlock"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Escalera helicoidal: medidas (en cm)"
+                android:textColor="#E2E8F0"
+                android:textSize="12sp"
+                android:layout_marginTop="8dp" />
+
+            <EditText
+                android:id="@+id/etHelRise"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="4dp"
+                android:background="#1E293B"
+                android:hint="Altura de cada escalón (16 a 22 cm)"
+                android:inputType="numberDecimal"
+                android:padding="8dp"
+                android:text="19"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#64748B" />
+
+            <EditText
+                android:id="@+id/etHelTreadWide"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="4dp"
+                android:background="#1E293B"
+                android:hint="Parte más ancha del peldaño (mínimo 35 cm)"
+                android:inputType="numberDecimal"
+                android:padding="8dp"
+                android:text="35"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#64748B" />
+
+            <EditText
+                android:id="@+id/etHelDiam"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="4dp"
+                android:background="#1E293B"
+                android:hint="Diámetro visto desde arriba (150 a 170 cm)"
+                android:inputType="numberDecimal"
+                android:padding="8dp"
+                android:text="160"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#64748B" />
+
+            <EditText
+                android:id="@+id/etHelPoleLen"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="4dp"
+                android:background="#1E293B"
+                android:hint="Largo del poste central: tubo 4 pulg. cédula 40 (cm)"
+                android:inputType="numberDecimal"
+                android:padding="8dp"
+                android:text="300"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#64748B" />
+
+            <EditText
+                android:id="@+id/etHelPolePrice"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="4dp"
+                android:background="#1E293B"
+                android:hint="Precio de un tramo del tubo del poste"
+                android:inputType="numberDecimal"
+                android:padding="8dp"
+                android:text="0"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#64748B" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Ángulo para el marco de los escalones (la cara más ancha va hacia arriba)"
+                android:textColor="#E2E8F0"
+                android:textSize="12sp"
+                android:layout_marginTop="8dp" />
+
+            <Spinner
+                android:id="@+id/spStairAngleType"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:background="#1E293B"
+                android:layout_marginTop="4dp" />
+
+            <Spinner
+                android:id="@+id/spStairAngleSize"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:background="#1E293B"
+                android:layout_marginTop="4dp" />
+
+            <Spinner
+                android:id="@+id/spStairAngleGauge"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:background="#1E293B"
+                android:layout_marginTop="4dp" />
+
+            <TextView
+                android:id="@+id/tvHelSteps"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text=""
+                android:textColor="#38BDF8"
+                android:textSize="12sp"
+                android:layout_marginTop="6dp" />
         </LinearLayout>
 
         <TextView
@@ -549,6 +697,7 @@
             android:layout_marginTop="6dp" />
 
         <TextView
+            android:id="@+id/tvAltLabel"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="Intercalar tubo redondo y cuadrado (barrotes)"

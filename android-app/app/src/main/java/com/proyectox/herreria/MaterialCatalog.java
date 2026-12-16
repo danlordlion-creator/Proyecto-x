@@ -46,6 +46,8 @@ public final class MaterialCatalog {
         public boolean round = false;
         /** true = solera (sideAIn = grosor, sideBIn = ancho). */
         public boolean solera = false;
+        /** true = angulo (sideAIn y sideBIn = los dos lados; el lado mas ancho es el que va hacia arriba al pisar). */
+        public boolean angle = false;
         public final List<Gauge> gauges = new ArrayList<>();
 
         Size(String label, String profileName, double a, double b) {
@@ -83,6 +85,34 @@ public final class MaterialCatalog {
     // ------------------------------------------------------------------
     // Datos. Formato de calibre: "numero:espesor_mm"  (1/4:6.35 = solera de 1/4")
     // ------------------------------------------------------------------
+
+    /** Angulo de acero lados iguales A-36: "lado|calibres/espesores". */
+    private static final String[] ANGULO_IGUAL = {
+            "3/4|12:2.67,1/8:3.18",
+            "1|12:2.67,1/8:3.18,3/16:4.76,1/4:6.35",
+            "1 1/4|12:2.67,1/8:3.18,3/16:4.76,1/4:6.35",
+            "1 1/2|12:2.67,1/8:3.18,5/32:3.97,3/16:4.76,1/4:6.35",
+            "2|1/8:3.18,5/32:3.97,3/16:4.76,1/4:6.35,5/16:7.94,3/8:9.53",
+            "2 1/2|3/16:4.76,1/4:6.35,5/16:7.94,3/8:9.53",
+            "3|3/16:4.76,1/4:6.35,5/16:7.94,3/8:9.53,1/2:12.70",
+            "3 1/2|1/4:6.35,5/16:7.94,3/8:9.53,1/2:12.70",
+            "4|1/4:6.35,5/16:7.94,3/8:9.53,1/2:12.70,5/8:15.88,3/4:19.05"
+    };
+
+    /** Angulo de acero lados desiguales A-36: "ladoA|ladoB|espesores". */
+    private static final String[] ANGULO_DESIGUAL = {
+            "3|2|3/16:4.76,1/4:6.35",
+            "4|3|1/4:6.35,3/8:9.53",
+            "6|4|5/16:7.94,3/8:9.53,1/2:12.70"
+    };
+
+    /** Angulo de lamina ligera (doblado en frio): "lado|calibres". */
+    private static final String[] ANGULO_LAMINA = {
+            "3/4|14:1.90,16:1.50,18:1.21,20:0.91",
+            "1|14:1.90,16:1.50,18:1.21,20:0.91",
+            "1 1/4|14:1.90,16:1.50,18:1.21,20:0.91",
+            "1 1/2|14:1.90,16:1.50,18:1.21,20:0.91"
+    };
 
     private static final String[] PTR_CUADRADO = {
             "1/2|20:0.91",
@@ -275,6 +305,45 @@ public final class MaterialCatalog {
             }
         }
         CATEGORIES.add(cSol);
+
+        Category cAngI = new Category("Ángulo de Acero Lados Iguales (A-36)", false);
+        for (String row : ANGULO_IGUAL) {
+            String[] p = row.split("\\|");
+            Size sz = new Size(inchLabel(p[0]) + " x " + inchLabel(p[0]),
+                    "Áng. A-36 " + inchLabel(p[0]) + " x " + inchLabel(p[0]),
+                    parseInches(p[0]), parseInches(p[0]));
+            sz.angle = true;
+            sz.pdfDesc = "Ángulo de acero lados iguales A-36 " + inchLabel(p[0]) + " x " + inchLabel(p[0]);
+            addGauges(sz, p[1]);
+            cAngI.sizes.add(sz);
+        }
+        CATEGORIES.add(cAngI);
+
+        Category cAngD = new Category("Ángulo de Acero Lados Desiguales (A-36)", false);
+        for (String row : ANGULO_DESIGUAL) {
+            String[] p = row.split("\\|");
+            Size sz = new Size(inchLabel(p[0]) + " x " + inchLabel(p[1]),
+                    "Áng. A-36 " + inchLabel(p[0]) + " x " + inchLabel(p[1]),
+                    parseInches(p[0]), parseInches(p[1]));
+            sz.angle = true;
+            sz.pdfDesc = "Ángulo de acero lados desiguales A-36 " + inchLabel(p[0]) + " x " + inchLabel(p[1]);
+            addGauges(sz, p[2]);
+            cAngD.sizes.add(sz);
+        }
+        CATEGORIES.add(cAngD);
+
+        Category cAngL = new Category("Ángulo de Lámina Ligera (doblado en frío)", false);
+        for (String row : ANGULO_LAMINA) {
+            String[] p = row.split("\\|");
+            Size sz = new Size(inchLabel(p[0]) + " x " + inchLabel(p[0]),
+                    "Áng. Lám. " + inchLabel(p[0]) + " x " + inchLabel(p[0]),
+                    parseInches(p[0]), parseInches(p[0]));
+            sz.angle = true;
+            sz.pdfDesc = "Ángulo de lámina ligera (doblado en frío) " + inchLabel(p[0]) + " x " + inchLabel(p[0]);
+            addGauges(sz, p[1]);
+            cAngL.sizes.add(sz);
+        }
+        CATEGORIES.add(cAngL);
 
         Category c5 = new Category("Otros perfiles (anteriores)", true);
         for (String[] l : LEGACY) {
