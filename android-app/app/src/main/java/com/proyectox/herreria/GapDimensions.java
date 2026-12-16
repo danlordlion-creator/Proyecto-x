@@ -44,6 +44,11 @@ public final class GapDimensions {
         public boolean exterior;
         /** Lado donde se dibuja la cota exterior: 0 = arriba, 1 = abajo, 2 = izquierda, 3 = derecha. */
         public int extSide;
+        /**
+         * Como se mide el espacio: 0 = perpendicular a los postes (de siempre; en diagonal si los postes van
+         * inclinados), 1 = en vertical, 2 = en horizontal.
+         */
+        public int measure;
         // uso interno
         int aId, bId;
         boolean aWall, bWall;
@@ -62,7 +67,50 @@ public final class GapDimensions {
             g.aId = aId; g.bId = bId; g.aWall = aWall; g.bWall = bWall;
             g.bucket = bucket; g.sLo = sLo; g.sHi = sHi; g.sCur = sCur;
             g.exterior = exterior; g.extSide = extSide;
+            g.measure = measure;
             return g;
+        }
+
+        /** Direccion de medida (de la cara A a la cara B) y su componente sobre la normal; null si no aplica. */
+        double[] measureDir() {
+            if (measure == 0) return new double[]{sgn * nx, sgn * ny, 1.0};
+            double dx = (measure == 1) ? 0.0 : 1.0;
+            double dy = (measure == 1) ? 1.0 : 0.0;
+            double dn = (nx * dx + ny * dy) * sgn;
+            if (dn < 0) {
+                dx = -dx;
+                dy = -dy;
+                dn = -dn;
+            }
+            if (dn < 0.15) return null;
+            return new double[]{dx, dy, dn};
+        }
+
+        /**
+         * La misma cota (de luz, entre caras) pero medida en vertical (vertical = true) u horizontal, en el lugar
+         * de su espacio donde las dos puntas quedan sobre las caras; null si no cabe.
+         */
+        Gap axisAligned(boolean vertical) {
+            if (exterior || centerToCenter || measure != 0) return null;
+            Gap v = copy();
+            v.measure = vertical ? 1 : 2;
+            double[] d = v.measureDir();
+            if (d == null) return null;
+            double len = sizeCm / d[2];
+            double along = (ux * d[0] + uy * d[1]) * len;
+            double lo = Math.max(sLo, sLo - along) + 0.5;
+            double hi = Math.min(sHi, sHi - along) - 0.5;
+            if (hi < lo) return null;
+            double s1 = (lo + hi) / 2.0;
+            v.p1x = p1x + ux * (s1 - sCur);
+            v.p1y = p1y + uy * (s1 - sCur);
+            v.p2x = v.p1x + d[0] * len;
+            v.p2y = v.p1y + d[1] * len;
+            v.sizeCm = len;
+            v.sLo = lo - 0.5;
+            v.sHi = hi + 0.5;
+            v.sCur = s1;
+            return v;
         }
 
         /**
@@ -105,18 +153,22 @@ public final class GapDimensions {
             if (exterior) return copy();
             Gap g = copy();
             if (center == centerToCenter) return g;
+            double[] md = measureDir();
+            if (md == null) return g;
+            double ka = aHalf / md[2];
+            double kb = bHalf / md[2];
             if (center) {
-                g.p1x -= sgn * aHalf * nx;
-                g.p1y -= sgn * aHalf * ny;
-                g.p2x += sgn * bHalf * nx;
-                g.p2y += sgn * bHalf * ny;
-                g.sizeCm = sizeCm + aHalf + bHalf;
+                g.p1x -= ka * md[0];
+                g.p1y -= ka * md[1];
+                g.p2x += kb * md[0];
+                g.p2y += kb * md[1];
+                g.sizeCm = sizeCm + ka + kb;
             } else {
-                g.p1x += sgn * aHalf * nx;
-                g.p1y += sgn * aHalf * ny;
-                g.p2x -= sgn * bHalf * nx;
-                g.p2y -= sgn * bHalf * ny;
-                g.sizeCm = sizeCm - aHalf - bHalf;
+                g.p1x += ka * md[0];
+                g.p1y += ka * md[1];
+                g.p2x -= kb * md[0];
+                g.p2y -= kb * md[1];
+                g.sizeCm = sizeCm - ka - kb;
             }
             g.centerToCenter = center;
             return g;
@@ -149,7 +201,7 @@ public final class GapDimensions {
                 return exterior == o.exterior && extSide == o.extSide;
             }
             return o != null && aId == o.aId && bId == o.bId && bucket == o.bucket
-                    && centerToCenter == o.centerToCenter;
+                    && centerToCenter == o.centerToCenter && measure == o.measure;
         }
 
         /** Punto medio de la cota en cm. */
@@ -425,6 +477,25 @@ public final class GapDimensions {
                 if (best < 0 || all.get(j).overlapCm > all.get(best).overlapCm + 1e-9) best = j;
             }
             result.add(all.get(best));
+
+            // Espacios no cuadrados (postes inclinados) y varios iguales: uno lleva la cota en diagonal (la de arriba)
+            // y otro la lleva en vertical (u horizontal si los postes estan casi parados y en vertical no se puede).
+            Gap bg = all.get(best);
+            if (Math.abs(bg.ux) > 0.08 && Math.abs(bg.uy) > 0.08) {
+                List<Integer> others = new ArrayList<>();
+                for (int j = 0; j < all.size(); j++) {
+                    if (j != best && find(parent, j) == root) others.add(j);
+                }
+                java.util.Collections.sort(others, (x, y) -> Double.compare(all.get(y).overlapCm, all.get(x).overlapCm));
+                Gap axisGap = null;
+                for (int pass = 0; pass < 2 && axisGap == null; pass++) {
+                    for (int j : others) {
+                        axisGap = all.get(j).axisAligned(pass == 0);
+                        if (axisGap != null) break;
+                    }
+                }
+                if (axisGap != null) result.add(axisGap);
+            }
         }
         spreadOut(result);
         return result;

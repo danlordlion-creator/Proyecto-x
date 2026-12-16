@@ -393,8 +393,7 @@ public class BlueprintPdfExporter {
         if (includePrices) buy += "  |  " + LocalizationHelper.formatMoney(sr.purchaseCost, m);
         c.drawText(PdfDesignPainter.fitShrink(buy, smallBold, maxW, 5.5f), x, y, smallBold);
         y += 10f;
-        c.drawText(PdfDesignPainter.fitShrink(String.format(Locale.US, "Sobran: %.1f cm (%d de 10 cm o más)",
-                sr.leftoverCm, sr.leftoverPieces), small, maxW, 5.5f), x, y, small);
+        c.drawText(PdfDesignPainter.fitShrink(sr.leftoverText, small, maxW, 5.5f), x, y, small);
         return y + 10f;
     }
 
@@ -407,7 +406,8 @@ public class BlueprintPdfExporter {
         y += 12f;
         c.drawText(String.format(Locale.US, "Comprar: %d tramo(s) enteros de %.2f m", sr.stockBarsNeeded, sr.stockLengthCm / 100.0), x, y, dimP);
         y += 12f;
-        c.drawText(String.format(Locale.US, "Sobran: %.1f cm (%d de 10 cm o más)", sr.leftoverCm, sr.leftoverPieces), x, y, bodyP);
+        Paint leftP = new Paint(bodyP);
+        c.drawText(PdfDesignPainter.fitShrink(sr.leftoverText, leftP, maxW, 5.5f), x, y, leftP);
         if (includePrices) {
             y += 12f;
             c.drawText("Costo tramos: " + LocalizationHelper.formatMoney(sr.purchaseCost, m), x, y, bodyP);

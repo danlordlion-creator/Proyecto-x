@@ -377,8 +377,9 @@ public class MainActivity extends AppCompatActivity {
             tvStrokeCount.setText(String.valueOf(Math.max(1, s.copies)));
             tvTiltAngle.setText(String.format(Locale.US, "%+.0f°", s.angleOffsetDeg));
         }
-        // Pasamanos de escalera: el boton de inclinacion mueve el marco (25° a 45°).
-        if (model.shape == ProjectModel.ShapeType.STAIR_RAIL) {
+        // Pasamanos de escalera: el boton de inclinacion mueve el marco (25° a 45°) hasta que se empiezan a dibujar
+        // postes; desde ahi mueve los postes en turno.
+        if (stairFrameTiltTurn()) {
             tvTiltAngle.setText(String.format(Locale.US, "%.0f°", model.stairTiltDeg));
         }
         if (model.shape.isHelical()) {
@@ -908,7 +909,7 @@ public class MainActivity extends AppCompatActivity {
                 changeHelTilt(-5.0);
                 return;
             }
-            if (model.shape == ProjectModel.ShapeType.STAIR_RAIL) {
+            if (stairFrameTiltTurn()) {
                 changeStairTilt(-5.0);
                 return;
             }
@@ -926,7 +927,7 @@ public class MainActivity extends AppCompatActivity {
                 changeHelTilt(5.0);
                 return;
             }
-            if (model.shape == ProjectModel.ShapeType.STAIR_RAIL) {
+            if (stairFrameTiltTurn()) {
                 changeStairTilt(5.0);
                 return;
             }
@@ -1112,6 +1113,14 @@ public class MainActivity extends AppCompatActivity {
             // Escalera helicoidal: placa de 1/2" por defecto; barandales: 1/4" como siempre (se puede cambiar).
             spPlateThick.setSelection(hel ? 1 : 0);
         }
+    }
+
+    /**
+     * Barandal de proteccion y pasamanos: mientras no se dibujen postes, el boton de inclinacion es del marco
+     * (solo el pasamanos tiene marco inclinable); en cuanto hay postes dibujados, es de los postes en turno.
+     */
+    private boolean stairFrameTiltTurn() {
+        return model.shape == ProjectModel.ShapeType.STAIR_RAIL && model.customStrokes.isEmpty();
     }
 
     /** Pasamanos de escalera: sube o baja la inclinacion del marco (25° a 45°, de 5 en 5). El extremo de abajo-izquierda queda anclado al piso. */
@@ -1328,8 +1337,7 @@ public class MainActivity extends AppCompatActivity {
         sb.append(sr.roleTitle).append(" - ").append(sr.profileDesc).append("\n");
         sb.append(String.format(Locale.US, "  Tramos a comprar: %d (%s)\n",
                 sr.stockBarsNeeded, LocalizationHelper.formatMoney(sr.purchaseCost, model)));
-        sb.append(String.format(Locale.US, "  Sobran en total: %s (%d sobrante(s) de 10 cm o más; los menores no cuentan)\n",
-                LocalizationHelper.formatShortLength(sr.leftoverCm, model.unitSystem), sr.leftoverPieces));
+        sb.append("  ").append(sr.leftoverText).append("\n");
     }
 
     /** PDF de Taller: primero se abre el editor de cotas y, al aceptar, se genera el PDF con esas cotas. */
@@ -1357,6 +1365,7 @@ public class MainActivity extends AppCompatActivity {
             Toast.makeText(this, "Error generando PDF: " + e.getMessage(), Toast.LENGTH_LONG).show();
         } finally {
             model.pdfGaps = null;
+            model.pdfOvDims = null;
         }
     }
 

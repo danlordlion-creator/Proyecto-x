@@ -538,30 +538,37 @@ public class GeometryEngine {
         double uy = c;
         double nx = -c;
         double ny = s;
-        double[][] cFront = {{-xb, yi}, {xb, yi}, {R * s, yc}, {-R * s, yc}};
-        double[][] cRight = {
-                {rho * ux, rho * uy},
-                {tOut * ux, tOut * uy},
-                {tIn * ux + fl * nx, tIn * uy + fl * ny},
-                {rho * ux + fl * nx, rho * uy + fl * ny}};
+        // Esquinas del frente: inglete a la bisectriz (de la esquina exterior a donde se cruzan los bordes de adentro).
+        double xIn = tIn * ux + fl * nx;
+        // Union al poste: los dos lados se juntan sobre la linea de centro (x = 0), sin traslaparse, con corte recto;
+        // la punta de cada lado toca el tubo central.
+        double ySeam = Math.min(fl / Math.max(1e-6, s), yi - 0.1);
+        double[][] cFront = {{-xIn, yi}, {xIn, yi}, {R * s, yc}, {-R * s, yc}};
+        double[][] cRight = (ySeam > rho + 0.05)
+                ? new double[][]{{rho * ux, rho * uy}, {R * ux, R * uy}, {xIn, yi}, {0.0, ySeam}, {0.0, rho}}
+                : new double[][]{{rho * ux, rho * uy}, {R * ux, R * uy}, {xIn, yi}, {0.0, rho}};
         double[][] cLeft = mirrorRev(cRight);
-        double lenSide = Math.max(1.0, tOut - rho);
+        double lenSide = Math.max(1.0, R - rho * c);
         double lenFront = 2.0 * R * s;
-        double tub = 90.0 - Math.toDegrees(half);
+        double halfDeg = Math.toDegrees(half);
+        // Grado ideal de cada esquina = mitad del angulo de la esquina (frente: 90° - medio giro; centro: el giro completo).
+        double tubF = (90.0 - halfDeg) / 2.0;
+        double tubC = halfDeg;
         String dSide = String.format(Locale.US,
-                "Ext. A (al poste): 90.0° tubo (0.0° tronz.), ajustar al tubo central | Ext. B (frente): %.1f° tubo (%.1f° tronz.) [Lados del peldaño]",
-                tub, 90.0 - tub);
+                "Ext. A (centro, unión con el otro lado): %.1f° tubo (%.1f° tronz.), corte recto sobre la línea de centro, juntos sin traslapar; la punta toca el tubo central | Ext. B (esquina del frente): %.1f° tubo (%.1f° tronz.), inglete [Lados del peldaño]",
+                tubC, 90.0 - tubC, tubF, 90.0 - tubF);
         String dFront = String.format(Locale.US,
-                "Ext. A/B: %.1f° tubo (%.1f° tronz.) [Frente del peldaño]", tub, 90.0 - tub);
+                "Ext. A/B (esquinas): %.1f° tubo (%.1f° tronz.), inglete [Frente del peldaño]", tubF, 90.0 - tubF);
         double yMidF = yc - fl / 2.0;
         double xMidF = yMidF * tn;
         double tMid = (tOut + tIn) / 2.0;
+        double tAx = Math.max(rho, (fl / 2.0) * c / Math.max(1e-6, s));
         m.outerSegments.add(makeStraightPiece(m, lenSide, dSide,
-                rho * ux + (fl / 2.0) * nx, rho * uy + (fl / 2.0) * ny,
+                tAx * ux + (fl / 2.0) * nx, tAx * uy + (fl / 2.0) * ny,
                 tMid * ux + (fl / 2.0) * nx, tMid * uy + (fl / 2.0) * ny, cRight));
         m.outerSegments.add(makeStraightPiece(m, lenFront, dFront, -xMidF, yMidF, xMidF, yMidF, cFront));
         m.outerSegments.add(makeStraightPiece(m, lenSide, dSide,
-                -(rho * ux + (fl / 2.0) * nx), rho * uy + (fl / 2.0) * ny,
+                -(tAx * ux + (fl / 2.0) * nx), tAx * uy + (fl / 2.0) * ny,
                 -(tMid * ux + (fl / 2.0) * nx), tMid * uy + (fl / 2.0) * ny, cLeft));
         addFrameRow(m, 2, lenSide, dSide);
         addFrameRow(m, 1, lenFront, dFront);
@@ -587,8 +594,9 @@ public class GeometryEngine {
         m.innerHeightCm = ytp - yp;
 
         m.cornerAngleSummary = String.format(Locale.US,
-                "Escalera helicoidal | %d peldaños, cada uno gira %.1f° y sube %s | Diámetro desde arriba %s | Ángulo con la cara ancha (%s) hacia arriba | Poste central: tubo 4\" ced. 40 de %s",
-                m.helSteps, m.helStepAngleDeg, fmtLen(m, rise), fmtLen(m, diam), fmtLen(m, fl), fmtLen(m, poleLen));
+                "Escalera helicoidal | %d peldaños, cada uno gira %.1f° y sube %s | Diámetro desde arriba %s | Ángulo con la cara ancha (%s) hacia arriba | Poste central: tubo 4\" ced. 40 de %s | Cortes: esquinas del frente %.1f° tubo (%.1f° tronz.), unión al centro %.1f° tubo (%.1f° tronz.)",
+                m.helSteps, m.helStepAngleDeg, fmtLen(m, rise), fmtLen(m, diam), fmtLen(m, fl), fmtLen(m, poleLen),
+                tubF, 90.0 - tubF, tubC, 90.0 - tubC);
     }
 
     /** Multiplica las piezas de un peldaño por la cantidad de peldaños y agrega el poste central y su placa. */
@@ -3359,11 +3367,16 @@ public class GeometryEngine {
         }
 
         res.stockBarsNeeded = remainingPerBar.size();
+        // Sobrante: solo cuentan los pedazos de 1 m o mas, agrupados por largo ("6 tramos de 1.00 m").
+        java.util.TreeMap<Long, Integer> leftByLen = new java.util.TreeMap<>(Collections.reverseOrder());
         for (int i = 0; i < remainingPerBar.size(); i++) {
             double rem = remainingPerBar.get(i);
-            if (rem >= 10.0) {
+            if (rem >= 100.0) {
                 res.leftoverCm += rem;
                 res.leftoverPieces++;
+                long key = (long) Math.floor(rem + 1e-6);
+                Integer cnt = leftByLen.get(key);
+                leftByLen.put(key, cnt == null ? 1 : cnt + 1);
             }
             if (rem >= minUsableScrapCm) {
                 res.usableScrapCm += rem;
@@ -3378,6 +3391,15 @@ public class GeometryEngine {
                     rem >= minUsableScrapCm ? "Útil" : "Merma"
             ));
         }
+
+        StringBuilder lt = new StringBuilder();
+        for (java.util.Map.Entry<Long, Integer> en : leftByLen.entrySet()) {
+            if (lt.length() > 0) lt.append(" + ");
+            int q = en.getValue();
+            lt.append(q).append(q == 1 ? " tramo de " : " tramos de ")
+                    .append(LocalizationHelper.formatStockLength(en.getKey() / 100.0, m.unitSystem));
+        }
+        res.leftoverText = "Sobrante en total: " + (lt.length() > 0 ? lt.toString() : "ninguno de 1 m o más");
 
         res.purchaseCost = res.stockBarsNeeded * pricePerBar;
         double totalBoughtCm = res.stockBarsNeeded * stockLenCm;

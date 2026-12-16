@@ -247,10 +247,12 @@ public class ProjectModel {
         public double wasteScrapCm;
         public double purchaseCost;
         public double netMaterialCost;
-        /** Suma de los sobrantes de cada tramo que miden 10 cm o mas (los menores no se cuentan). */
+        /** Suma de los sobrantes de cada tramo que miden 1 m o mas (los menores no se cuentan). */
         public double leftoverCm;
-        /** Cuantos tramos dejan un sobrante de 10 cm o mas. */
+        /** Cuantos tramos dejan un sobrante de 1 m o mas. */
         public int leftoverPieces;
+        /** Texto del sobrante agrupado por largo, ej. "Sobrante en total: 6 tramos de 1.00 m". */
+        public String leftoverText = "";
         public List<String> barLayouts = new ArrayList<>();
     }
 
@@ -460,6 +462,12 @@ public class ProjectModel {
      * null = el PDF usa las cotas automaticas (GapDimensions.compute).
      */
     public List<GapDimensions.Gap> pdfGaps = null;
+
+    /**
+     * Cotas de la hoja "vista general" de la escalera helicoidal editadas por el usuario: {tipo, peldaño}.
+     * null = el PDF usa las cotas automaticas (HelicalOverview.defaultDims).
+     */
+    public List<int[]> pdfOvDims = null;
 }
 
 

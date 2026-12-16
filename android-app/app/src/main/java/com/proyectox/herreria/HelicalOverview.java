@@ -5,6 +5,8 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -47,6 +49,55 @@ final class HelicalOverview {
 
     private static final int DIM = Color.parseColor("#B91C1C");
 
+    // ------------------------------------------------------------------
+    // Cotas de esta hoja (editables en el editor de cotas): {tipo, peldaño}
+    // ------------------------------------------------------------------
+
+    /** Planta: diametro visto desde arriba. */
+    static final int K_PLAN_DIAM = 0;
+    /** Planta: parte mas ancha del primer peldaño. */
+    static final int K_PLAN_FRONT = 1;
+    /** Alzado: altura de cada escalon. */
+    static final int K_EL_RISE = 2;
+    /** Alzado: altura al ultimo peldaño. */
+    static final int K_EL_TOP = 3;
+    /** Alzado: largo del poste (con su placa). */
+    static final int K_EL_POLE = 4;
+    /** Alzado: diametro. */
+    static final int K_EL_DIAM = 5;
+    /** Alzado: altura de un peldaño (el que se toco) desde el piso. */
+    static final int K_EL_STEP = 6;
+
+    /** Las cotas de siempre (automaticas). */
+    static List<int[]> defaultDims() {
+        List<int[]> d = new ArrayList<>();
+        d.add(new int[]{K_PLAN_DIAM, 0});
+        d.add(new int[]{K_PLAN_FRONT, 0});
+        d.add(new int[]{K_EL_RISE, 0});
+        d.add(new int[]{K_EL_TOP, 0});
+        d.add(new int[]{K_EL_POLE, 0});
+        d.add(new int[]{K_EL_DIAM, 0});
+        return d;
+    }
+
+    /** Posicion de la cota (tipo, peldaño) en la lista; -1 si no esta. */
+    static int indexOf(List<int[]> dims, int kind, int step) {
+        if (dims == null) return -1;
+        for (int i = 0; i < dims.size(); i++) {
+            int[] d = dims.get(i);
+            if (d[0] == kind && (kind != K_EL_STEP || d[1] == step)) return i;
+        }
+        return -1;
+    }
+
+    private static void mark(List<float[]> marks, int idx, float x, float y) {
+        if (marks != null && idx >= 0) marks.add(new float[]{idx, x, y});
+    }
+
+    /** Recuadros de la planta y del alzado en la hoja. */
+    static final float PLAN_L = 34f, PLAN_T = 70f, PLAN_R = 354f, PLAN_B = 440f;
+    static final float ELEV_L = 362f, ELEV_T = 70f, ELEV_R = 578f, ELEV_B = 756f;
+
     private static void dimH(Canvas c, float x1, float x2, float y, String txt, Paint dim, Paint dimT) {
         c.drawLine(x1, y - 4f, x1, y + 4f, dim);
         c.drawLine(x2, y - 4f, x2, y + 4f, dim);
@@ -74,8 +125,13 @@ final class HelicalOverview {
         c.restore();
     }
 
-    /** Hoja completa: marco, titulo, planta, alzado y cuadro de datos. */
+    /** Hoja completa: marco, titulo, planta, alzado y cuadro de datos (con las cotas editadas, si las hay). */
     static void drawPage(Canvas c, ProjectModel m, String title) {
+        drawPage(c, m, title, m.pdfOvDims != null ? m.pdfOvDims : defaultDims(), null);
+    }
+
+    /** Igual, con la lista de cotas dada; en marks se guarda {indice, x, y} del centro de cada cota dibujada. */
+    static void drawPage(Canvas c, ProjectModel m, String title, List<int[]> dims, List<float[]> marks) {
         Paint border = paint(Color.BLACK, Paint.Style.STROKE, 1.5f);
         c.drawRect(24, 24, 588, 768, border);
         c.drawRect(24, 24, 588, 60, border);
@@ -85,8 +141,8 @@ final class HelicalOverview {
         // Planta (vista aerea) a la izquierda, alzado a la derecha.
         c.drawRect(34, 70, 354, 440, border);
         c.drawRect(362, 70, 578, 756, border);
-        drawPlan(c, m, 34, 70, 354, 440);
-        drawElevation(c, m, 362, 70, 578, 756);
+        drawPlan(c, m, 34, 70, 354, 440, dims, marks);
+        drawElevation(c, m, 362, 70, 578, 756, dims, marks);
 
         // Cuadro de datos.
         c.drawRect(34, 450, 354, 756, border);
@@ -128,7 +184,8 @@ final class HelicalOverview {
         c.drawText("La planta se ve desde arriba; el primer peldaño es el de abajo.", 42f, y, note);
     }
 
-    private static void drawPlan(Canvas c, ProjectModel m, float l, float t, float r, float b) {
+    private static void drawPlan(Canvas c, ProjectModel m, float l, float t, float r, float b,
+                                 List<int[]> dims, List<float[]> marks) {
         double R = m.helDiamCm / 2.0;
         double rho = GeometryEngine.HEL_POLE_OD_CM / 2.0;
         double pw = rho + GeometryEngine.HEL_PLATE_OVERHANG_CM;
@@ -182,19 +239,28 @@ final class HelicalOverview {
         Paint dim = paint(DIM, Paint.Style.STROKE, 0.9f);
         Paint dimT = text(DIM, 8f, true, Paint.Align.CENTER);
         float yd = cy + (float) R * sc + 16f;
-        dimH(c, cx - (float) R * sc, cx + (float) R * sc, yd, "Ø " + len(m, m.helDiamCm), dim, dimT);
+        int kd = indexOf(dims, K_PLAN_DIAM, 0);
+        if (kd >= 0) {
+            dimH(c, cx - (float) R * sc, cx + (float) R * sc, yd, "Ø " + len(m, m.helDiamCm), dim, dimT);
+            mark(marks, kd, cx, yd);
+        }
         // Parte mas ancha del primer peldaño (su borde de adelante).
         double half = Math.toRadians(m.helStepAngleDeg / 2.0);
         double frontW = 2.0 * R * Math.sin(half);
         double yFront = R * Math.cos(half);
         float yf = cy - (float) yFront * sc - 12f;
-        dimH(c, cx - (float) (frontW / 2.0) * sc, cx + (float) (frontW / 2.0) * sc, yf, len(m, frontW), dim, dimT);
+        int kf = indexOf(dims, K_PLAN_FRONT, 0);
+        if (kf >= 0) {
+            dimH(c, cx - (float) (frontW / 2.0) * sc, cx + (float) (frontW / 2.0) * sc, yf, len(m, frontW), dim, dimT);
+            mark(marks, kf, cx, yf);
+        }
         Paint small = text(DIM, 7.5f, false, Paint.Align.CENTER);
         c.drawText(String.format(Locale.US, "Giro por peldaño %.1f°  |  %d peldaños", m.helStepAngleDeg, n),
                 cx, b - 8f, small);
     }
 
-    private static void drawElevation(Canvas c, ProjectModel m, float l, float t, float r, float b) {
+    private static void drawElevation(Canvas c, ProjectModel m, float l, float t, float r, float b,
+                                      List<int[]> dims, List<float[]> marks) {
         double R = m.helDiamCm / 2.0;
         double L = m.helPoleLenCm;
         double pt = m.plateThickCm;
@@ -230,6 +296,7 @@ final class HelicalOverview {
 
         double theta = Math.toRadians(m.helStepAngleDeg);
         float[] topPx = new float[n + 1];
+        float[] leftPx = new float[n + 1];
         for (int i = 1; i <= n; i++) {
             double phi = Math.toRadians(-90.0) + (i - 1) * theta;
             double minX = Double.MAX_VALUE;
@@ -249,6 +316,7 @@ final class HelicalOverview {
             float yF = floor - (float) (yTop - tl) * sc;
             topPx[i] = yT;
             float xl = cx + (float) minX * sc;
+            leftPx[i] = xl;
             float xr = cx + (float) maxX * sc;
             Paint f = (i % 2 == 0) ? fillA : fillB;
             c.drawRect(xl, yT, xr, Math.max(yB, yT + 1.6f), f);
@@ -260,16 +328,109 @@ final class HelicalOverview {
         Paint dimT = text(DIM, 8f, true, Paint.Align.CENTER);
         // Altura de cada escalon (entre el primero y el segundo, o entre el piso y el primero si solo hay uno).
         float xd = l + 20f;
-        if (n >= 2) {
-            dimV(c, xd, topPx[2], topPx[1], len(m, rise), dim, dimT);
-        } else {
-            dimV(c, xd, topPx[1], floor, len(m, rise), dim, dimT);
+        int kr = indexOf(dims, K_EL_RISE, 0);
+        if (kr >= 0) {
+            if (n >= 2) {
+                dimV(c, xd, topPx[2], topPx[1], len(m, rise), dim, dimT);
+                mark(marks, kr, xd, (topPx[2] + topPx[1]) / 2f);
+            } else {
+                dimV(c, xd, topPx[1], floor, len(m, rise), dim, dimT);
+                mark(marks, kr, xd, (topPx[1] + floor) / 2f);
+            }
         }
         // Altura al ultimo peldaño y largo del poste.
         float xd2 = l + 46f;
-        dimV(c, xd2, topPx[n], floor, len(m, n * rise), dim, dimT);
+        int kt = indexOf(dims, K_EL_TOP, 0);
+        if (kt >= 0) {
+            dimV(c, xd2, topPx[n], floor, len(m, n * rise), dim, dimT);
+            mark(marks, kt, xd2, (topPx[n] + floor) / 2f);
+        }
         float xd3 = r - 16f;
-        dimV(c, xd3, floor - (float) (pt + L) * sc, floor, len(m, pt + L), dim, dimT);
-        dimH(c, cx - (float) R * sc, cx + (float) R * sc, floor + 16f, "Ø " + len(m, m.helDiamCm), dim, dimT);
+        int kp = indexOf(dims, K_EL_POLE, 0);
+        if (kp >= 0) {
+            dimV(c, xd3, floor - (float) (pt + L) * sc, floor, len(m, pt + L), dim, dimT);
+            mark(marks, kp, xd3, floor - (float) (pt + L) * sc / 2f);
+        }
+        int ke = indexOf(dims, K_EL_DIAM, 0);
+        if (ke >= 0) {
+            dimH(c, cx - (float) R * sc, cx + (float) R * sc, floor + 16f, "Ø " + len(m, m.helDiamCm), dim, dimT);
+            mark(marks, ke, cx, floor + 16f);
+        }
+        // Alturas de peldaños elegidos (desde el piso): cada una junto a la orilla izquierda de su peldaño.
+        Paint ext = paint(DIM, Paint.Style.STROKE, 0.4f);
+        List<Float> usedX = new ArrayList<>();
+        if (dims != null) {
+            for (int k = 0; k < dims.size(); k++) {
+                int[] d = dims.get(k);
+                if (d[0] != K_EL_STEP || d[1] < 1 || d[1] > n) continue;
+                float x0 = Math.max(l + 58f, Math.min(r - 28f, leftPx[d[1]] - 4f));
+                float xs = x0;
+                for (int tryI = 0; tryI < 40; tryI++) {
+                    float cand = x0 + ((tryI % 2 == 0) ? -1f : 1f) * 10f * ((tryI + 1) / 2);
+                    if (cand < l + 58f || cand > r - 28f) continue;
+                    boolean free = true;
+                    for (Float u : usedX) {
+                        if (Math.abs(u - cand) < 9.5f) free = false;
+                    }
+                    if (free) {
+                        xs = cand;
+                        break;
+                    }
+                }
+                usedX.add(xs);
+                c.drawLine(leftPx[d[1]], topPx[d[1]], xs, topPx[d[1]], ext);
+                dimV(c, xs, topPx[d[1]], floor, len(m, d[1] * rise), dim, dimT);
+                mark(marks, k, xs, (topPx[d[1]] + floor) / 2f);
+            }
+        }
+    }
+
+    /**
+     * Que cota agrega un toque en la hoja (coordenadas del PDF): planta arriba = ancho del peldaño, planta abajo =
+     * diametro; alzado: un peldaño = su altura desde el piso (el ultimo = altura al ultimo peldaño), el poste = su
+     * largo, debajo del piso = diametro, la orilla izquierda = altura de cada escalon. null = no se toco nada util.
+     */
+    static int[] pickDim(ProjectModel m, float px, float py) {
+        if (px >= PLAN_L && px <= PLAN_R && py >= PLAN_T && py <= PLAN_B) {
+            float availH = PLAN_B - PLAN_T - 90f;
+            float cy = PLAN_T + 24f + (availH + 24f) / 2f + 10f;
+            return new int[]{py < cy ? K_PLAN_FRONT : K_PLAN_DIAM, 0};
+        }
+        if (px < ELEV_L || px > ELEV_R || py < ELEV_T || py > ELEV_B) return null;
+        float l = ELEV_L, t = ELEV_T, r = ELEV_R, b = ELEV_B;
+        double R = m.helDiamCm / 2.0;
+        double L = m.helPoleLenCm;
+        double pt = m.plateThickCm;
+        double rho = GeometryEngine.HEL_POLE_OD_CM / 2.0;
+        int n = Math.max(1, m.helSteps);
+        double leg = Math.max(m.helLegCm, m.helThickCm);
+        float availH = b - t - 70f;
+        float availW = r - l - 90f;
+        float sc = (float) Math.min(availH / (pt + L), availW / (2.0 * R));
+        float cx = l + 62f + (availW) / 2f + 14f;
+        float floor = b - 34f;
+        if (py > floor + 1f) return new int[]{K_EL_DIAM, 0};
+        if (px < l + 34f) return new int[]{K_EL_RISE, 0};
+        int best = -1;
+        float bestD = Float.MAX_VALUE;
+        for (int i = 1; i <= n; i++) {
+            float yT = floor - (float) (i * m.helRiseCm) * sc;
+            float yB = Math.max(floor - (float) (i * m.helRiseCm - leg) * sc, yT + 1.6f);
+            float d = (py < yT) ? (yT - py) : (py > yB ? py - yB : 0f);
+            if (d < bestD) {
+                bestD = d;
+                best = i;
+            }
+        }
+        if (best >= 1 && bestD <= 5f && px >= cx - (float) R * sc - 6f && px <= cx + (float) R * sc + 6f) {
+            return best == n ? new int[]{K_EL_TOP, 0} : new int[]{K_EL_STEP, best};
+        }
+        if (Math.abs(px - cx) <= (float) rho * sc + 6f && py >= floor - (float) (pt + L) * sc - 4f) {
+            return new int[]{K_EL_POLE, 0};
+        }
+        if (best >= 1 && bestD <= 14f) {
+            return best == n ? new int[]{K_EL_TOP, 0} : new int[]{K_EL_STEP, best};
+        }
+        return null;
     }
 }
