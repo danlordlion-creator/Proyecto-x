@@ -175,9 +175,16 @@ public class BlueprintPdfExporter {
             ry = drawAltStockSummary(c, m.altStockResult, m, rightLeft + 8, ry, bodyP, dimP, includePrices);
         }
 
+        // Con muchos materiales extra (escalera con postes de union y pasamanos) cada uno va en un renglon.
+        boolean compactExtras = m.extraStockResults.size() > 2;
         for (ProjectModel.StockResult xr : m.extraStockResults) {
-            ry += 4f;
-            ry = drawAltStockSummary(c, xr, m, rightLeft + 8, ry, bodyP, dimP, includePrices);
+            if (compactExtras) {
+                ry += 2f;
+                ry = drawCompactStock(c, xr, m, rightLeft + 8, ry, bodyP, includePrices);
+            } else {
+                ry += 4f;
+                ry = drawAltStockSummary(c, xr, m, rightLeft + 8, ry, bodyP, dimP, includePrices);
+            }
         }
 
         if (includePrices && (hasAlt || !m.extraStockResults.isEmpty())) {
@@ -391,6 +398,18 @@ public class BlueprintPdfExporter {
         float sepY = y + rowH - 9.5f;
         c.drawLine(34f, sepY, 578f, sepY, thin);
         return y + rowH;
+    }
+
+    /** Un renglon por material: rol, perfil, tramos a comprar y costo. */
+    private static float drawCompactStock(Canvas c, ProjectModel.StockResult sr, ProjectModel m, float x, float y,
+                                          Paint bodyP, boolean includePrices) {
+        Paint small = new Paint(bodyP);
+        small.setTextSize(7.4f);
+        String t = String.format(Locale.US, "%s: %s · %d tramo(s) de %.2f m", sr.roleTitle, sr.profileDesc,
+                sr.stockBarsNeeded, sr.stockLengthCm / 100.0);
+        if (includePrices) t += " · " + LocalizationHelper.formatMoney(sr.purchaseCost, m);
+        c.drawText(PdfDesignPainter.fitShrink(t, small, 572f - x, 5.0f), x, y, small);
+        return y + 9f;
     }
 
     private static float drawAltStockSummary(Canvas c, ProjectModel.StockResult sr, ProjectModel m, float x, float y,

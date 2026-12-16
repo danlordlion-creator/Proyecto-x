@@ -1,16 +1,19 @@
 package com.proyectox.herreria;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.RectF;
 import android.util.AttributeSet;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
@@ -62,9 +65,23 @@ public class Workshop3DView extends View {
     private double lastRx = 0.0;
     private double lastRy = 0.0;
 
+    /**
+     * Escalera helicoidal: se dibuja con profundidad por pixel (z-buffer) para que ninguna pieza se vea encima o
+     * debajo de otra al girar o hacer zoom. Mientras el dedo se mueve se dibuja a media resolucion (mas fluido).
+     */
+    private boolean interacting = false;
+    private int[] zbColor;
+    private float[] zbDepth;
+    private Bitmap zbBitmap;
+    private int zbW = 0;
+    private int zbH = 0;
+    private final Paint zbPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
+
     private static class Quad3D {
         float[] sx = new float[4];
         float[] sy = new float[4];
+        /** Profundidad de cada vertice (mas grande = mas cerca de quien mira). */
+        float[] sz = new float[4];
         double avgZ;
         int fillColor;
         int edgeColor;
@@ -153,6 +170,7 @@ public class Workshop3DView extends View {
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 getParent().requestDisallowInterceptTouchEvent(true);
+                interacting = true;
                 zoomPointerId = e.getPointerId(0);
                 zoomLastX = e.getX();
                 zoomLastY = e.getY();
@@ -192,6 +210,10 @@ public class Workshop3DView extends View {
             case MotionEvent.ACTION_CANCEL:
                 getParent().requestDisallowInterceptTouchEvent(false);
                 zoomPointerId = -1;
+                if (interacting) {
+                    interacting = false;
+                    invalidate();
+                }
                 return true;
             default:
                 return true;
@@ -365,6 +387,7 @@ public class Workshop3DView extends View {
 
         if (event.getAction() == MotionEvent.ACTION_DOWN) {
             getParent().requestDisallowInterceptTouchEvent(true);
+            interacting = true;
             lastTouchX = x;
             lastTouchY = y;
             return true;
@@ -380,6 +403,10 @@ public class Workshop3DView extends View {
             return true;
         } else if (event.getAction() == MotionEvent.ACTION_UP || event.getAction() == MotionEvent.ACTION_CANCEL) {
             getParent().requestDisallowInterceptTouchEvent(false);
+            if (interacting) {
+                interacting = false;
+                invalidate();
+            }
             return true;
         }
         return super.onTouchEvent(event);
@@ -657,8 +684,10 @@ public class Workshop3DView extends View {
         double pt = model.plateThickCm;
         double rise = model.helRiseCm;
         int n = Math.max(1, model.helSteps);
-        double yMid = (pt + L) / 2.0;
-        double maxDim = Math.max(model.helDiamCm, L + 20.0);
+        HelicalRail.Data rd = model.helRailData;
+        double topH = HelicalRail.topHeight(model);
+        double yMid = topH / 2.0;
+        double maxDim = Math.max(model.helDiamCm, topH + 20.0 - pt);
         float scale = (float) (Math.min(w, h) * 0.8 / maxDim) * zoom;
         float cx = w / 2f + panX;
         float cy = h / 2f + 12f + panY;
@@ -671,7 +700,8 @@ public class Workshop3DView extends View {
         double s = Math.sin(half);
         double c = Math.cos(half);
         double rho = GeometryEngine.HEL_POLE_OD_CM / 2.0;
-        double theta = Math.toRadians(model.helStepAngleDeg);
+        // Giro entre peldaños (con el traslape de los postes de union, si los hay).
+        double theta = Math.toRadians(model.helTurnDeg > 0.0 ? model.helTurnDeg : model.helStepAngleDeg);
 
         int cFrameTop = Color.parseColor("#CBD5E1");
         int cFrameSide = Color.parseColor("#64748B");
@@ -679,6 +709,13 @@ public class Workshop3DView extends View {
         int cBarTop = Color.parseColor("#FBBF24");
         int cBarSide = Color.parseColor("#B45309");
         int cBarEdge = Color.parseColor("#451A03");
+        int cLinkTop = Color.parseColor("#93C5FD");
+        int cLinkSide = Color.parseColor("#2563EB");
+        int cLinkEdge = Color.parseColor("#172554");
+        int cPostTop = Color.parseColor("#E2E8F0");
+        int cPostSide = Color.parseColor("#94A3B8");
+        int cRailTop = Color.parseColor("#F1F5F9");
+        int cRailSide = Color.parseColor("#94A3B8");
 
         List<Quad3D> quads = new ArrayList<>();
 
@@ -751,7 +788,11 @@ public class Workshop3DView extends View {
                 addSolidXZ(quads, stepPoly(frontLeg, phi), yL, yLt, yMid, rx, ry, scale, cx, cy,
                         cFrameTop, cFrameSide, cFrameEdge);
             }
-            // Interior: por debajo de la pestaña del angulo (o, con el angulo invertido, apoyado sobre la cara plana).
+            // Interior: siempre por dentro de los angulos.
+            //  - Solera: a ras con la orilla de arriba de las pestañas (angulo de siempre: a ras de la cara ancha;
+            //    angulo invertido: a ras de la orilla de arriba de la pestaña vertical).
+            //  - Otros perfiles: angulo de siempre = por debajo de la cara ancha, hasta el ala que cuelga;
+            //    angulo invertido = apoyados sobre la cara plana, hasta la pestaña vertical.
             for (ProjectModel.CutPiece seg : model.innerSegments) {
                 double bd = Math.max(model.depthOf(seg), 0.3);
                 double[][] poly = seg.contour2D;
@@ -766,26 +807,60 @@ public class Workshop3DView extends View {
                     poly = new double[][]{{seg.x1 + nx, seg.y1 + ny}, {seg.x2 + nx, seg.y2 + ny},
                             {seg.x2 - nx, seg.y2 - ny}, {seg.x1 - nx, seg.y1 - ny}};
                 }
-                // Solera: va en el mismo plano de la pestaña del angulo (a ras por arriba); los demas perfiles, debajo de ella.
                 boolean flat = (seg.spec != null) ? seg.spec.solera : (seg.alt ? model.altSolera : model.infillSolera);
+                double z0;
+                double z1;
                 if (inv) {
-                    // Angulo invertido: el interior se apoya sobre la cara plana del angulo.
-                    addSolidXZ(quads, stepPoly(poly, phi), fT, fT + bd, yMid, rx, ry, scale, cx, cy,
-                            cBarTop, cBarSide, cBarEdge);
-                    continue;
+                    if (flat) {
+                        // A ras de la orilla de arriba de las pestañas (si es mas gruesa que el hueco, se apoya en la cara plana).
+                        z1 = Math.max(yTop, fT + bd);
+                        z0 = z1 - bd;
+                    } else {
+                        z0 = fT;
+                        z1 = fT + bd;
+                    }
+                } else {
+                    z1 = flat ? yTop : yLt;
+                    z0 = z1 - bd;
                 }
-                double zTop = flat ? yTop : yLt;
-                addSolidXZ(quads, stepPoly(poly, phi), zTop - bd, zTop, yMid, rx, ry, scale, cx, cy,
+                addSolidXZ(quads, stepPoly(poly, phi), z0, z1, yMid, rx, ry, scale, cx, cy,
                         cBarTop, cBarSide, cBarEdge);
+            }
+            if (rd != null) {
+                // Poste de union: de la esquina trasera de este escalon al escalon de abajo.
+                if (rd.linkOn && i >= 2 && rd.linkPoly != null) {
+                    addSolidXZ(quads, stepPoly(rd.linkPoly, phi), yTop + rd.linkBotOff, yTop + rd.linkTopOff, yMid,
+                            rx, ry, scale, cx, cy, cLinkTop, cLinkSide, cLinkEdge);
+                }
+                // Poste del pasamanos (entero o en tramos entre barandas).
+                if (rd.railOn && rd.postPoly != null) {
+                    for (double[] sg : rd.postSegs) {
+                        addSolidXZ(quads, stepPoly(rd.postPoly, phi), yTop + sg[0], yTop + sg[1], yMid,
+                                rx, ry, scale, cx, cy, cPostTop, cPostSide, cFrameEdge);
+                    }
+                }
             }
         }
 
-        drawSortedQuads(canvas, quads);
+        // Pasamanos y barandas inclinadas: piezas roladas en espiral de la primera a la ultima esquina.
+        if (rd != null && rd.railOn && rd.handrail != null) {
+            double a0 = Math.toRadians(-90.0) - rd.postBeta - rd.extRad;
+            double a1 = Math.toRadians(-90.0) + (n - 1) * theta - rd.postBeta + rd.extRad;
+            double h0 = rise - rd.extRad * rd.risePerRad;
+            for (HelicalRail.Helix b : rd.bars) {
+                addHelixSweep(quads, b, a0, a1, h0, rd.risePerRad, yMid, rx, ry, scale, cx, cy,
+                        cRailTop, cRailSide, cFrameEdge);
+            }
+            addHelixSweep(quads, rd.handrail, a0, a1, h0, rd.risePerRad, yMid, rx, ry, scale, cx, cy,
+                    cRailTop, cRailSide, cFrameEdge);
+        }
+
+        drawZBuffered(canvas, quads, w, h);
 
         String hud = zoomMode
                 ? String.format(Locale.US, "ZOOM x%.1f · 2 dedos = zoom · 1 dedo = mover", zoom)
                 : String.format(Locale.US, "Escalera helicoidal | %d peldaños | giro %.1f° c/u | 3D (%.0f°, %.0f°)",
-                n, model.helStepAngleDeg, rotX, rotY);
+                n, Math.toDegrees(theta), rotX, rotY);
         canvas.drawText(hud, 18f, 42f, textPaint);
         Paint hp = new Paint(Paint.ANTI_ALIAS_FLAG);
         hp.setColor(Color.parseColor("#38BDF8"));
@@ -794,6 +869,161 @@ public class Workshop3DView extends View {
                 + " | Ø " + LocalizationHelper.formatShortLength(model.helDiamCm, model.unitSystem)
                 + " | Sube " + LocalizationHelper.formatShortLength(rise, model.unitSystem) + " por peldaño";
         canvas.drawText(low, 18f, h - 22f, hp);
+    }
+
+    /**
+     * Pieza rolada en espiral: la seccion (rectangulo o tubo redondo) se barre de a0 a a1 (angulo en planta), subiendo
+     * dhdA por radian. h0 = altura de la cara de arriba del escalon en a0 (la pieza va hx.offset mas arriba).
+     */
+    private void addHelixSweep(List<Quad3D> out, HelicalRail.Helix hx, double a0, double a1, double h0, double dhdA,
+                               double yMid, double rx, double ry, float scale, float cx, float cy,
+                               int topColor, int sideColor, int edgeColor) {
+        double[][] sec;
+        if (hx.round) {
+            int nf = 12;
+            sec = new double[nf][];
+            double rr = hx.width / 2.0;
+            for (int i = 0; i < nf; i++) {
+                double a = 2.0 * Math.PI * i / nf;
+                sec[i] = new double[]{rr * Math.cos(a), rr * Math.sin(a)};
+            }
+        } else {
+            double hw = hx.width / 2.0;
+            double hv = hx.height / 2.0;
+            sec = new double[][]{{-hw, -hv}, {hw, -hv}, {hw, hv}, {-hw, hv}};
+        }
+        int ns = sec.length;
+        int steps = Math.max(2, (int) Math.ceil(Math.abs(a1 - a0) / Math.toRadians(3.0)));
+        double[][][] ring = new double[steps + 1][ns][];
+        for (int k = 0; k <= steps; k++) {
+            double a = a0 + (a1 - a0) * k / steps;
+            double hc = h0 + hx.offset + dhdA * (a - a0);
+            double ca = Math.cos(a);
+            double sa = Math.sin(a);
+            for (int j = 0; j < ns; j++) {
+                double r = hx.radius + sec[j][0];
+                ring[k][j] = project3DWithZ(r * ca, hc + sec[j][1] - yMid, r * sa, rx, ry, scale, cx, cy);
+            }
+        }
+        for (int k = 0; k < steps; k++) {
+            for (int j = 0; j < ns; j++) {
+                int j2 = (j + 1) % ns;
+                int col;
+                if (hx.round) {
+                    // Tubo redondo: sombreado por la direccion de cada cara (mas claro arriba).
+                    double am = 2.0 * Math.PI * (j + 0.5) / ns;
+                    col = shadeColor(topColor, 0.55 + 0.45 * Math.sin(am));
+                } else {
+                    col = (j == 2) ? topColor : sideColor;
+                }
+                Quad3D q = makeQuad(ring[k][j], ring[k][j2], ring[k + 1][j2], ring[k + 1][j], col,
+                        hx.round ? col : edgeColor);
+                if (!hx.round) q.edgeMask = new boolean[]{k == 0, true, k == steps - 1, true};
+                out.add(q);
+            }
+        }
+        // Tapas de los extremos.
+        for (int e = 0; e < 2; e++) {
+            double[][] r = ring[e == 0 ? 0 : steps];
+            for (int j = 1; j + 1 < ns; j++) {
+                out.add(makeQuad(r[0], r[j], r[j + 1], r[j + 1], sideColor, sideColor));
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Dibujo con profundidad por pixel (z-buffer)
+    // ------------------------------------------------------------------
+
+    private void drawZBuffered(Canvas canvas, List<Quad3D> quads, int w, int h) {
+        float f = interacting ? 0.5f : 1f;
+        int bw = Math.max(1, Math.round(w * f));
+        int bh = Math.max(1, Math.round(h * f));
+        if (zbBitmap == null || zbW != bw || zbH != bh) {
+            zbW = bw;
+            zbH = bh;
+            zbColor = new int[bw * bh];
+            zbDepth = new float[bw * bh];
+            zbBitmap = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+        }
+        Arrays.fill(zbColor, 0);
+        Arrays.fill(zbDepth, -Float.MAX_VALUE);
+        for (Quad3D q : quads) {
+            int fill = 0xFF000000 | q.fillColor;
+            fillTri(q, 0, 1, 2, f, fill);
+            fillTri(q, 0, 2, 3, f, fill);
+        }
+        // Orillas: solo las que quedan a la vista (con un margen pequeño de profundidad).
+        float bias = 0.25f;
+        for (Quad3D q : quads) {
+            if (q.edgeColor == q.fillColor) continue;
+            int ec = 0xFF000000 | q.edgeColor;
+            for (int e = 0; e < 4; e++) {
+                if (q.edgeMask != null && !q.edgeMask[e]) continue;
+                int e2 = (e + 1) % 4;
+                if (q.sx[e] == q.sx[e2] && q.sy[e] == q.sy[e2]) continue;
+                drawZLine(q.sx[e] * f, q.sy[e] * f, q.sz[e], q.sx[e2] * f, q.sy[e2] * f, q.sz[e2], ec, bias);
+            }
+        }
+        zbBitmap.setPixels(zbColor, 0, bw, 0, 0, bw, bh);
+        canvas.drawBitmap(zbBitmap, null, new RectF(0f, 0f, w, h), zbPaint);
+    }
+
+    private void fillTri(Quad3D q, int i0, int i1, int i2, float f, int color) {
+        float x0 = q.sx[i0] * f, y0 = q.sy[i0] * f, z0 = q.sz[i0];
+        float x1 = q.sx[i1] * f, y1 = q.sy[i1] * f, z1 = q.sz[i1];
+        float x2 = q.sx[i2] * f, y2 = q.sy[i2] * f, z2 = q.sz[i2];
+        float area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
+        if (Math.abs(area) < 1e-4f) return;
+        int minX = Math.max(0, (int) Math.floor(Math.min(x0, Math.min(x1, x2))));
+        int maxX = Math.min(zbW - 1, (int) Math.ceil(Math.max(x0, Math.max(x1, x2))));
+        int minY = Math.max(0, (int) Math.floor(Math.min(y0, Math.min(y1, y2))));
+        int maxY = Math.min(zbH - 1, (int) Math.ceil(Math.max(y0, Math.max(y1, y2))));
+        if (minX > maxX || minY > maxY) return;
+        float inv = 1f / area;
+        // Funciones de borde: w0 + a*x + b*y (incrementales por pixel).
+        float a0 = (y1 - y2) * inv, b0 = (x2 - x1) * inv;
+        float a1 = (y2 - y0) * inv, b1 = (x0 - x2) * inv;
+        float a2 = (y0 - y1) * inv, b2 = (x1 - x0) * inv;
+        float eps = -1e-5f;
+        for (int py = minY; py <= maxY; py++) {
+            float yc = py + 0.5f;
+            float xs = minX + 0.5f;
+            float w0 = ((x1 - xs) * (y2 - yc) - (x2 - xs) * (y1 - yc)) * inv;
+            float w1 = ((x2 - xs) * (y0 - yc) - (x0 - xs) * (y2 - yc)) * inv;
+            float w2 = 1f - w0 - w1;
+            int row = py * zbW;
+            for (int px = minX; px <= maxX; px++) {
+                if (w0 >= eps && w1 >= eps && w2 >= eps) {
+                    float z = w0 * z0 + w1 * z1 + w2 * z2;
+                    int idx = row + px;
+                    if (z > zbDepth[idx]) {
+                        zbDepth[idx] = z;
+                        zbColor[idx] = color;
+                    }
+                }
+                w0 += a0;
+                w1 += a1;
+                w2 += a2;
+            }
+        }
+    }
+
+    private void drawZLine(float x0, float y0, float z0, float x1, float y1, float z1, int color, float bias) {
+        float dx = x1 - x0;
+        float dy = y1 - y0;
+        int steps = (int) Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)));
+        if (steps <= 0) steps = 1;
+        if (steps > 20000) return;
+        for (int k = 0; k <= steps; k++) {
+            float t = (float) k / steps;
+            int px = (int) Math.floor(x0 + dx * t);
+            int py = (int) Math.floor(y0 + dy * t);
+            if (px < 0 || py < 0 || px >= zbW || py >= zbH) continue;
+            int idx = py * zbW + px;
+            float z = z0 + (z1 - z0) * t;
+            if (z >= zbDepth[idx] - bias) zbColor[idx] = color;
+        }
     }
 
     /** Un solo numero por pieza: postes dentro (1,2,3...), marco afuera (M1, M2...), sin encimarse. */
@@ -1231,6 +1461,10 @@ public class Workshop3DView extends View {
         q.sx[2] = (float) c[0]; q.sy[2] = (float) c[1];
         q.sx[3] = (float) d[0]; q.sy[3] = (float) d[1];
         q.avgZ = (a[2] + b[2] + c[2] + d[2]) / 4.0;
+        q.sz[0] = (float) a[2];
+        q.sz[1] = (float) b[2];
+        q.sz[2] = (float) c[2];
+        q.sz[3] = (float) d[2];
         q.fillColor = fill;
         q.edgeColor = edge;
         return q;

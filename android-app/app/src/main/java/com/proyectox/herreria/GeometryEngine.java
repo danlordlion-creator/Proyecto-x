@@ -23,6 +23,8 @@ public class GeometryEngine {
         m.shapeStraightWalls.clear();
         m.railVertThickCm = 0.0;
         m.helOpenPoly = null;
+        m.helRailData = null;
+        m.helTurnDeg = 0.0;
 
         m.frameFaceCm = (m.frameEdgeOn ? m.frameSideBIn : m.frameSideAIn) * INCH_TO_CM;
         m.frameDepthCm = (m.frameEdgeOn ? m.frameSideAIn : m.frameSideBIn) * INCH_TO_CM;
@@ -218,6 +220,22 @@ public class GeometryEngine {
                     m.kerfMm / 10.0,
                     m.minUsableScrapCm
             ));
+            if (m.helRailData != null) {
+                // Postes de union, postes del pasamanos, barandas inclinadas y pasamanos rolado.
+                for (HelicalRail.Stock hs : m.helRailData.stocks) {
+                    if (hs.pieces.isEmpty()) continue;
+                    m.extraStockResults.add(optimizeStock(
+                            m,
+                            hs.title,
+                            hs.profileDesc,
+                            hs.pieces,
+                            hs.stockLenCm,
+                            hs.price,
+                            m.kerfMm / 10.0,
+                            m.minUsableScrapCm
+                    ));
+                }
+            }
         }
         double extraCost = 0.0;
         for (ProjectModel.StockResult xr : m.extraStockResults) extraCost += xr.purchaseCost;
@@ -667,8 +685,10 @@ public class GeometryEngine {
         // Interior (angulo de siempre): debajo de la pestaña del angulo (los barrotes llegan hasta el ala que cuelga).
         // Con solera de interior: la solera va por la cara interna de las pestañas (a ras con el angulo), asi que
         // llega solo hasta el borde interior de la pestaña (ancho del ala); con otros perfiles llega a la pared del ala colgante.
-        // Angulo invertido: el interior se apoya ARRIBA de la cara plana y llega hasta la pestaña vertical.
-        boolean solFlush = (m.infillSolera || m.altSolera) && !m.helAngleInverted;
+        // Angulo invertido: el interior llega hasta la cara interior de la pestaña vertical (la solera queda a ras de
+        // la orilla de arriba de las pestañas; los demas perfiles se apoyan sobre la cara plana).
+        // (En la escalera helicoidal no hay material alterno: solo cuenta si el relleno es solera.)
+        boolean solFlush = m.infillSolera && !m.helAngleInverted;
         double dIn = solFlush ? fl : tl;
         double ytp = yc - dIn;
         // Orilla del interior: paralela al borde de afuera de cada lado, dIn hacia adentro (sigue la punta plana).
@@ -717,27 +737,41 @@ public class GeometryEngine {
         m.innerWidthCm = 2.0 * xtp;
         m.innerHeightCm = topY - yp;
 
+        // Postes de union (traslape entre escalones) y pasamanos.
+        HelicalRail.Data rd = HelicalRail.compute(m);
+        m.helRailData = rd;
+        m.helTurnDeg = Math.toDegrees(rd.turnRad);
+
         String angDesc = m.helAngleInverted
                 ? String.format(Locale.US, "Ángulo INVERTIDO: cara plana (%s) abajo y pestaña vertical hacia arriba", fmtLen(m, fl))
                 : String.format(Locale.US, "Ángulo con la cara ancha (%s) hacia arriba", fmtLen(m, fl));
         m.cornerAngleSummary = String.format(Locale.US,
                 "Escalera helicoidal | %d peldaños, cada uno gira %.1f° y sube %s | Diámetro desde arriba %s | %s | Frente del peldaño %s | Poste central: tubo 4\" ced. 40 de %s | Cortes: esquinas del frente %.1f° tubo (%.1f° tronz.), punta plana de %s contra el tubo: base %.1f° tubo (%.1f° tronz.) y unión al centro %.1f° tubo (%.1f° tronz.)",
-                m.helSteps, m.helStepAngleDeg, fmtLen(m, rise), fmtLen(m, diam), angDesc, curved ? "curvo" : "recto",
+                m.helSteps, m.helTurnDeg, fmtLen(m, rise), fmtLen(m, diam), angDesc, curved ? "curvo" : "recto",
                 fmtLen(m, poleLen),
                 tubF, 90.0 - tubF, fmtLen(m, 2.0 * hb), tubB, 90.0 - tubB, tubC, 90.0 - tubC);
+        if (rd.linkOn) {
+            m.cornerAngleSummary += String.format(Locale.US, " | Postes de unión: %d de %s%s", m.helSteps - 1,
+                    fmtLen(m, rd.linkLen), rd.overlapRad > 1e-6
+                            ? String.format(Locale.US, " (escalones traslapados %.1f°)", Math.toDegrees(rd.overlapRad)) : "");
+        }
+        if (rd.railOn) {
+            m.cornerAngleSummary += String.format(Locale.US, " | Pasamanos a %s, rolado a radio %s",
+                    fmtLen(m, rd.heightCm), fmtLen(m, rd.handrail.rollRadius));
+        }
     }
 
     /**
-     * Escalera helicoidal (angulo de siempre, cara ancha arriba): quita las piezas del interior que quedan
-     * completamente tapadas por la pestaña del angulo (no se ven desde arriba). No salen en el dibujo, en la
-     * numeracion ni en la lista de cortes.
+     * Escalera helicoidal (angulo de siempre, cara ancha arriba): quita las piezas del interior que quedan tapadas
+     * por la pestaña del angulo en MAS de la mitad (ej. tramos chicos de una cuadricula junto al marco). No salen en el
+     * dibujo, en la numeracion ni en la lista de cortes.
      */
     private static void removeHiddenUnderFlange(ProjectModel m) {
         double[][] open = m.helOpenPoly;
         if (open == null || open.length < 3) return;
         for (int i = m.innerSegments.size() - 1; i >= 0; i--) {
             ProjectModel.CutPiece p = m.innerSegments.get(i);
-            if (pieceSeenInside(p, Math.max(0.15, m.faceOf(p) / 2.0), open)) continue;
+            if (pieceSeenFraction(p, Math.max(0.15, m.faceOf(p) / 2.0), open) >= 0.5) continue;
             m.innerSegments.remove(i);
             for (int k = m.cutList.size() - 1; k >= 0; k--) {
                 ProjectModel.CutPiece r = m.cutList.get(k);
@@ -752,15 +786,20 @@ public class GeometryEngine {
         }
     }
 
-    /** true si alguna parte de la pieza (su eje y sus dos cantos) cae dentro del hueco, a mas de 2 mm del borde. */
-    private static boolean pieceSeenInside(ProjectModel.CutPiece p, double half, double[][] open) {
+    /**
+     * Que parte de la pieza (0 a 1) se ve desde arriba: se revisan puntos de su eje y de sus dos cantos; cuenta el
+     * que cae dentro del hueco a mas de 2 mm del borde.
+     */
+    private static double pieceSeenFraction(ProjectModel.CutPiece p, double half, double[][] open) {
         double dx = p.x2 - p.x1;
         double dy = p.y2 - p.y1;
         double len = Math.hypot(dx, dy);
-        if (len < 1e-6) return true;
+        if (len < 1e-6) return 1.0;
         double nx = -dy / len;
         double ny = dx / len;
         int steps = Math.max(8, (int) Math.ceil(len / 0.5));
+        int seen = 0;
+        int total = 0;
         for (int k = 0; k <= steps; k++) {
             double t = (double) k / steps;
             double bx = p.x1 + dx * t;
@@ -768,10 +807,11 @@ public class GeometryEngine {
             for (int w = -1; w <= 1; w++) {
                 double px = bx + nx * half * w;
                 double py = by + ny * half * w;
-                if (insideOpen(open, px, py) && edgeDist(open, px, py) > 0.2) return true;
+                total++;
+                if (insideOpen(open, px, py) && edgeDist(open, px, py) > 0.2) seen++;
             }
         }
-        return false;
+        return total == 0 ? 1.0 : (double) seen / total;
     }
 
     private static boolean insideOpen(double[][] poly, double x, double y) {
@@ -811,6 +851,8 @@ public class GeometryEngine {
         plate.number = 1;
         plate.label = "P1";
         m.cutList.add(plate);
+        // Postes de union entre escalones y pasamanos (ya vienen con su cantidad total).
+        HelicalRail.addCutRows(m, m.helRailData);
     }
 
     private static ProjectModel.CutPiece newInterior(ProjectModel m, boolean alt, double len, String desc,

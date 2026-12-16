@@ -198,9 +198,24 @@ public class BasicPdfExporter {
                 c.drawText(PdfDesignPainter.fit("Alterno: " + m.altMaterialDesc, body, colW), colL, iy, body);
                 c.drawText(PdfDesignPainter.fit("Alterno: " + m.altGauge, body, colW), colR, iy, body);
             }
-            for (ProjectModel.StockResult xr : m.extraStockResults) {
-                iy += 14f;
-                c.drawText(PdfDesignPainter.fit("Otro: " + xr.profileDesc, body, 2 * colW), colL, iy, body);
+            if (m.extraStockResults.size() > 2) {
+                // Muchos materiales (escalera con postes de union y pasamanos): dos por renglon.
+                Paint sm = new Paint(body);
+                sm.setTextSize(8.5f);
+                for (int xi = 0; xi < m.extraStockResults.size(); xi += 2) {
+                    iy += 12f;
+                    ProjectModel.StockResult a = m.extraStockResults.get(xi);
+                    c.drawText(PdfDesignPainter.fitShrink(a.roleTitle + ": " + a.profileDesc, sm, colW + 10f, 6f), colL, iy, sm);
+                    if (xi + 1 < m.extraStockResults.size()) {
+                        ProjectModel.StockResult b2 = m.extraStockResults.get(xi + 1);
+                        c.drawText(PdfDesignPainter.fitShrink(b2.roleTitle + ": " + b2.profileDesc, sm, colW, 6f), colR, iy, sm);
+                    }
+                }
+            } else {
+                for (ProjectModel.StockResult xr : m.extraStockResults) {
+                    iy += 14f;
+                    c.drawText(PdfDesignPainter.fit("Otro: " + xr.profileDesc, body, 2 * colW), colL, iy, body);
+                }
             }
         } else {
             c.drawText("Relleno: sin relleno (solo marco)", colL, iy, body);

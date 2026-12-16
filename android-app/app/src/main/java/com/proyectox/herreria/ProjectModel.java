@@ -388,6 +388,62 @@ public class ProjectModel {
      * interiores del marco). Lo que queda debajo de la pestaña no se ve.
      */
     public double[][] helOpenPoly = null;
+    /**
+     * Escalera helicoidal (calculado): giro entre un peldaño y el siguiente. Es el giro del peldaño menos el traslape
+     * que necesitan los postes de union para quedar verticales (sin postes de union = el giro del peldaño).
+     */
+    public double helTurnDeg = 0.0;
+
+    /** Escalera helicoidal: poste de union en la esquina trasera de cada escalon (une con el escalon de abajo). */
+    public boolean helLinkOn = false;
+    public String helLinkProfileName = "";
+    public String helLinkGauge = "";
+    public String helLinkDesc = "";
+    public double helLinkSideAIn = 1.0;
+    public double helLinkSideBIn = 1.0;
+    public boolean helLinkRound = false;
+    public boolean helLinkSolera = false;
+    public boolean helLinkAngle = false;
+    public double helLinkPrice = 0.0;
+
+    /** Escalera helicoidal: pasamanos (postes que suben de cada escalon, barandas inclinadas y pasamanos rolado). */
+    public boolean helRailOn = false;
+    /** Altura del pasamanos: de la cara de arriba del escalon a la parte de arriba del pasamanos (cm). */
+    public double helRailHeightCm = 90.0;
+    /** Cantidad de barandas inclinadas entre el pasamanos y los escalones (0 = solo postes y pasamanos). */
+    public int helRailBars = 2;
+    /** Material de los postes del pasamanos. */
+    public String helPostProfileName = "";
+    public String helPostGauge = "";
+    public String helPostDesc = "";
+    public double helPostSideAIn = 1.0;
+    public double helPostSideBIn = 1.0;
+    public boolean helPostRound = false;
+    public boolean helPostSolera = false;
+    public boolean helPostAngle = false;
+    public double helPostPrice = 0.0;
+    /** Material de las barandas inclinadas (solera = postes enteros por dentro y soleras enteras por fuera). */
+    public String helBarProfileName = "";
+    public String helBarGauge = "";
+    public String helBarDesc = "";
+    public double helBarSideAIn = 1.0;
+    public double helBarSideBIn = 1.0;
+    public boolean helBarRound = false;
+    public boolean helBarSolera = false;
+    public boolean helBarAngle = false;
+    public double helBarPrice = 0.0;
+    /** Material del pasamanos rolado en espiral. */
+    public String helHandProfileName = "";
+    public String helHandGauge = "";
+    public String helHandDesc = "";
+    public double helHandSideAIn = 1.5;
+    public double helHandSideBIn = 1.5;
+    public boolean helHandRound = true;
+    public boolean helHandSolera = false;
+    public boolean helHandAngle = false;
+    public double helHandPrice = 0.0;
+    /** Escalera helicoidal (calculado): geometria de los postes de union y del pasamanos. No se guarda. */
+    public HelicalRail.Data helRailData = null;
     /** Contorno interior (sentido antihorario, centrado) de ARCH / ROUNDED / STAIR_RAIL y cuales aristas son curvas. */
     public double[][] shapeInnerPoly = null;
     public boolean[] shapeInnerCurved = null;

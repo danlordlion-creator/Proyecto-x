@@ -49,6 +49,16 @@ final class HelicalOverview {
 
     private static final int DIM = Color.parseColor("#B91C1C");
 
+    /** Giro (radianes) entre un peldaño y el siguiente (con el traslape de los postes de union, si los hay). */
+    private static double turn(ProjectModel m) {
+        return Math.toRadians(m.helTurnDeg > 0.0 ? m.helTurnDeg : m.helStepAngleDeg);
+    }
+
+    /** Altura total que se dibuja en el alzado: poste central con su placa, o el pasamanos si queda mas alto. */
+    private static double elevTotalH(ProjectModel m) {
+        return Math.max(m.plateThickCm + m.helPoleLenCm, HelicalRail.topHeight(m));
+    }
+
     // ------------------------------------------------------------------
     // Cotas de esta hoja (editables en el editor de cotas): {tipo, peldaño}
     // ------------------------------------------------------------------
@@ -152,12 +162,14 @@ final class HelicalOverview {
         float y = 468f;
         c.drawText("DATOS DE LA ESCALERA", 42f, y, hp);
         y += 15f;
-        String[][] rows = new String[][]{
+        double turnDeg = Math.toDegrees(turn(m));
+        List<String[]> rowList = new ArrayList<>();
+        String[][] rows0 = new String[][]{
                 {"Cantidad de peldaños", String.valueOf(m.helSteps)},
                 {"Altura de cada escalón", len(m, m.helRiseCm)},
                 {"Altura al último peldaño", len(m, m.helSteps * m.helRiseCm)},
-                {"Giro de cada peldaño", String.format(Locale.US, "%.1f°", m.helStepAngleDeg)},
-                {"Giro total", String.format(Locale.US, "%.1f°", m.helStepAngleDeg * m.helSteps)},
+                {"Giro de cada peldaño", String.format(Locale.US, "%.1f°", turnDeg)},
+                {"Giro total", String.format(Locale.US, "%.1f°", turnDeg * m.helSteps)},
                 {"Diámetro visto desde arriba", len(m, m.helDiamCm)},
                 {"Parte más ancha del peldaño", len(m, m.helTreadWideCm)},
                 {"Poste central (tubo 4\" ced. 40)", len(m, m.helPoleLenCm)},
@@ -172,10 +184,33 @@ final class HelicalOverview {
                 {"Frente del peldaño (extremo ancho)", m.helFrontCurved ? "Curva (sigue el diámetro)" : "Recta"},
                 {"Altura libre entre peldaños", len(m, Math.max(0.0, m.helRiseCm - m.helLegCm))},
         };
-        for (String[] r : rows) {
+        for (String[] r : rows0) rowList.add(r);
+        HelicalRail.Data rd = m.helRailData;
+        if (rd != null && rd.linkOn) {
+            rowList.add(new String[]{"Postes de unión (esq. trasera)", String.format(Locale.US, "%d de %s, %s",
+                    m.helSteps - 1, len(m, rd.linkLen), rd.link.profileName)});
+        }
+        if (rd != null && rd.railOn) {
+            rowList.add(new String[]{"Pasamanos (sobre el escalón)", len(m, rd.heightCm) + ", " + rd.hand.profileName});
+            rowList.add(new String[]{"Rolado del pasamanos", String.format(Locale.US, "radio %s, %.1f°, largo %s",
+                    len(m, rd.handrail.rollRadius), rd.handrail.slopeDeg, len(m, rd.handrail.length))});
+            double pl = 0.0;
+            for (double[] sg : rd.postSegs) pl += sg[1] - sg[0];
+            rowList.add(new String[]{"Postes del pasamanos", String.format(Locale.US, "%d de %s%s", m.helSteps, len(m, pl),
+                    rd.postSegs.size() > 1 ? String.format(Locale.US, " (%d tramos)", rd.postSegs.size()) : "")});
+            rowList.add(new String[]{rd.wholePosts ? "Soleras inclinadas" : "Barandas inclinadas",
+                    rd.bars.isEmpty() ? "ninguna" : String.format(Locale.US, "%d de %s, %s", rd.bars.size(),
+                            len(m, rd.bars.get(0).length), rd.bar.profileName)});
+        }
+        float rowH = rowList.size() > 15 ? 12f : 14f;
+        if (rowList.size() > 15) {
+            bp.setTextSize(8.0f);
+            vp.setTextSize(8.0f);
+        }
+        for (String[] r : rowList) {
             c.drawText(PdfDesignPainter.fit(r[0] + ":", bp, 160f), 42f, y, bp);
-            c.drawText(PdfDesignPainter.fitShrink(r[1], vp, 144f, 6f), 206f, y, vp);
-            y += 14f;
+            c.drawText(PdfDesignPainter.fitShrink(r[1], vp, 144f, 5.5f), 206f, y, vp);
+            y += rowH;
         }
         Paint note = text(Color.GRAY, 7.2f, false, Paint.Align.LEFT);
         y += 6f;
@@ -209,7 +244,7 @@ final class HelicalOverview {
         Paint num = text(Color.parseColor("#0F172A"), 7f, true, Paint.Align.CENTER);
 
         int n = Math.max(1, m.helSteps);
-        double theta = Math.toRadians(m.helStepAngleDeg);
+        double theta = turn(m);
         for (int i = 1; i <= n; i++) {
             double phi = Math.toRadians(-90.0) + (i - 1) * theta;
             for (ProjectModel.CutPiece seg : m.outerSegments) {
@@ -230,6 +265,36 @@ final class HelicalOverview {
             double rm = (rho + R * Math.cos(half)) / 2.0 + 2.0;
             double[] q = toPlan(0.0, rm, phi);
             c.drawText(String.valueOf(i), cx + (float) q[0] * sc, cy + (float) q[1] * sc + 2.5f, num);
+        }
+
+        // Pasamanos (arco) y postes en la esquina trasera de cada peldaño.
+        HelicalRail.Data rd = m.helRailData;
+        if (rd != null && rd.railOn && rd.handrail != null) {
+            Paint hand = paint(Color.parseColor("#0F766E"), Paint.Style.STROKE, 1.6f);
+            double a0 = Math.toRadians(-90.0) - rd.postBeta - rd.extRad;
+            double a1 = Math.toRadians(-90.0) + (n - 1) * theta - rd.postBeta + rd.extRad;
+            Path hp = new Path();
+            int segs = Math.max(8, (int) Math.ceil(Math.abs(a1 - a0) / Math.toRadians(3.0)));
+            for (int k = 0; k <= segs; k++) {
+                double a = a0 + (a1 - a0) * k / segs;
+                float px = cx + (float) (rd.handrail.radius * Math.cos(a)) * sc;
+                float py = cy + (float) (rd.handrail.radius * Math.sin(a)) * sc;
+                if (k == 0) hp.moveTo(px, py);
+                else hp.lineTo(px, py);
+            }
+            c.drawPath(hp, hand);
+            Paint postF = paint(Color.parseColor("#0F766E"), Paint.Style.FILL, 1f);
+            for (int i = 1; i <= n; i++) {
+                double phi = Math.toRadians(-90.0) + (i - 1) * theta;
+                drawPoly(c, rd.postPoly, phi, cx, cy, sc, postF);
+            }
+        }
+        if (rd != null && rd.linkOn && rd.linkPoly != null) {
+            Paint linkF = paint(Color.parseColor("#1D4ED8"), Paint.Style.FILL, 1f);
+            for (int i = 2; i <= n; i++) {
+                double phi = Math.toRadians(-90.0) + (i - 1) * theta;
+                drawPoly(c, rd.linkPoly, phi, cx, cy, sc, linkF);
+            }
         }
 
         // Placa y poste central.
@@ -257,8 +322,23 @@ final class HelicalOverview {
             mark(marks, kf, cx, yf);
         }
         Paint small = text(DIM, 7.5f, false, Paint.Align.CENTER);
-        c.drawText(String.format(Locale.US, "Giro por peldaño %.1f°  |  %d peldaños", m.helStepAngleDeg, n),
+        c.drawText(String.format(Locale.US, "Giro por peldaño %.1f°  |  %d peldaños", Math.toDegrees(theta), n),
                 cx, b - 8f, small);
+    }
+
+    /** Dibuja relleno un poligono del peldaño girado phi (planta). */
+    private static void drawPoly(Canvas c, double[][] poly, double phi, float cx, float cy, float sc, Paint p) {
+        if (poly == null || poly.length < 3) return;
+        Path path = new Path();
+        for (int k = 0; k < poly.length; k++) {
+            double[] q = toPlan(poly[k][0], poly[k][1], phi);
+            float px = cx + (float) q[0] * sc;
+            float py = cy + (float) q[1] * sc;
+            if (k == 0) path.moveTo(px, py);
+            else path.lineTo(px, py);
+        }
+        path.close();
+        c.drawPath(path, p);
     }
 
     private static void drawElevation(Canvas c, ProjectModel m, float l, float t, float r, float b,
@@ -278,7 +358,7 @@ final class HelicalOverview {
 
         float availH = b - t - 70f;
         float availW = r - l - 90f;
-        double totalH = pt + L;
+        double totalH = elevTotalH(m);
         float sc = (float) Math.min(availH / totalH, availW / (2.0 * R));
         float cx = l + 62f + (availW) / 2f + 14f;
         float floor = b - 34f;
@@ -296,7 +376,7 @@ final class HelicalOverview {
         c.drawRect(cx - (float) pw * sc, floor - Math.max(1.6f, (float) pt * sc), cx + (float) pw * sc, floor, steel);
         c.drawRect(cx - (float) pw * sc, floor - Math.max(1.6f, (float) pt * sc), cx + (float) pw * sc, floor, line);
 
-        double theta = Math.toRadians(m.helStepAngleDeg);
+        double theta = turn(m);
         float[] topPx = new float[n + 1];
         float[] leftPx = new float[n + 1];
         for (int i = 1; i <= n; i++) {
@@ -325,6 +405,35 @@ final class HelicalOverview {
             c.drawRect(xl, yT, xr, Math.max(yB, yT + 1.6f), f);
             c.drawRect(xl, yT, xr, Math.max(yB, yT + 1.6f), line);
             c.drawLine(xl, Math.max(yF, yT + 0.8f), xr, Math.max(yF, yT + 0.8f), line);
+        }
+
+        // Postes de union, postes del pasamanos, barandas y pasamanos (vista de lado).
+        HelicalRail.Data rd = m.helRailData;
+        if (rd != null && rd.linkOn && rd.linkPoly != null) {
+            Paint lk = paint(Color.parseColor("#1D4ED8"), Paint.Style.STROKE, 1.2f);
+            for (int i = 2; i <= n; i++) {
+                double phi = Math.toRadians(-90.0) + (i - 1) * theta;
+                float x = cx + (float) polyCenterX(rd.linkPoly, phi) * sc;
+                c.drawLine(x, floor - (float) (i * rise + rd.linkTopOff) * sc, x,
+                        floor - (float) (i * rise + rd.linkBotOff) * sc, lk);
+            }
+        }
+        if (rd != null && rd.railOn && rd.handrail != null) {
+            Paint pp = paint(Color.parseColor("#0F766E"), Paint.Style.STROKE, 1.1f);
+            for (int i = 1; i <= n; i++) {
+                double phi = Math.toRadians(-90.0) + (i - 1) * theta;
+                float x = cx + (float) polyCenterX(rd.postPoly, phi) * sc;
+                for (double[] sg : rd.postSegs) {
+                    c.drawLine(x, floor - (float) (i * rise + sg[0]) * sc, x, floor - (float) (i * rise + sg[1]) * sc, pp);
+                }
+            }
+            double a0 = Math.toRadians(-90.0) - rd.postBeta - rd.extRad;
+            double a1 = Math.toRadians(-90.0) + (n - 1) * theta - rd.postBeta + rd.extRad;
+            double h0 = rise - rd.extRad * rd.risePerRad;
+            Paint bp2 = paint(Color.parseColor("#0F766E"), Paint.Style.STROKE, 0.8f);
+            for (HelicalRail.Helix hx : rd.bars) drawHelixSide(c, hx, a0, a1, h0, rd.risePerRad, cx, floor, sc, bp2);
+            drawHelixSide(c, rd.handrail, a0, a1, h0, rd.risePerRad, cx, floor, sc,
+                    paint(Color.parseColor("#0F766E"), Paint.Style.STROKE, 1.8f));
         }
 
         Paint dim = paint(DIM, Paint.Style.STROKE, 0.9f);
@@ -388,6 +497,28 @@ final class HelicalOverview {
         }
     }
 
+    /** X en planta (vista de lado) del centro de un poligono del peldaño girado phi. */
+    private static double polyCenterX(double[][] poly, double phi) {
+        double sx = 0.0;
+        for (double[] q0 : poly) sx += toPlan(q0[0], q0[1], phi)[0];
+        return sx / poly.length;
+    }
+
+    /** Pieza rolada vista de lado: su eje como linea (X en planta contra altura). */
+    private static void drawHelixSide(Canvas c, HelicalRail.Helix hx, double a0, double a1, double h0, double dhdA,
+                                      float cx, float floor, float sc, Paint p) {
+        Path path = new Path();
+        int segs = Math.max(8, (int) Math.ceil(Math.abs(a1 - a0) / Math.toRadians(3.0)));
+        for (int k = 0; k <= segs; k++) {
+            double a = a0 + (a1 - a0) * k / segs;
+            float px = cx + (float) (hx.radius * Math.cos(a)) * sc;
+            float py = floor - (float) (h0 + hx.offset + dhdA * (a - a0)) * sc;
+            if (k == 0) path.moveTo(px, py);
+            else path.lineTo(px, py);
+        }
+        c.drawPath(path, p);
+    }
+
     /**
      * Que cota agrega un toque en la hoja (coordenadas del PDF): planta arriba = ancho del peldaño, planta abajo =
      * diametro; alzado: un peldaño = su altura desde el piso (el ultimo = altura al ultimo peldaño), el poste = su
@@ -409,7 +540,7 @@ final class HelicalOverview {
         double leg = Math.max(m.helLegCm, m.helThickCm);
         float availH = b - t - 70f;
         float availW = r - l - 90f;
-        float sc = (float) Math.min(availH / (pt + L), availW / (2.0 * R));
+        float sc = (float) Math.min(availH / elevTotalH(m), availW / (2.0 * R));
         float cx = l + 62f + (availW) / 2f + 14f;
         float floor = b - 34f;
         if (py > floor + 1f) return new int[]{K_EL_DIAM, 0};

@@ -740,6 +740,285 @@
                 android:textColor="#38BDF8"
                 android:textSize="12sp"
                 android:layout_marginTop="6dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Unión entre escalones"
+                android:textColor="#F59E0B"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                android:layout_marginTop="12dp" />
+
+            <CheckBox
+                android:id="@+id/cbHelLink"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:checked="true"
+                android:text="Poste de unión en la esquina trasera de cada escalón (baja y une con el escalón de abajo)"
+                android:textColor="#E2E8F0" />
+
+            <LinearLayout
+                android:id="@+id/llHelLinkMat"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Material del poste de unión (ángulo: va por dentro de la pestaña con las caras planas hacia afuera)"
+                    android:textColor="#E2E8F0"
+                    android:textSize="12sp"
+                    android:layout_marginTop="4dp" />
+
+                <Spinner
+                    android:id="@+id/spHelLinkType"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:background="#1E293B"
+                    android:layout_marginTop="4dp" />
+
+                <Spinner
+                    android:id="@+id/spHelLinkSize"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:background="#1E293B"
+                    android:layout_marginTop="4dp" />
+
+                <Spinner
+                    android:id="@+id/spHelLinkGauge"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:background="#1E293B"
+                    android:layout_marginTop="4dp" />
+
+                <EditText
+                    android:id="@+id/etHelLinkPrice"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="4dp"
+                    android:background="#1E293B"
+                    android:hint="Precio del tramo (postes de unión)"
+                    android:inputType="numberDecimal"
+                    android:padding="8dp"
+                    android:text="0"
+                    android:textColor="#FFFFFF"
+                    android:textColorHint="#64748B" />
+
+            </LinearLayout>
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Pasamanos de la escalera"
+                android:textColor="#F59E0B"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                android:layout_marginTop="12dp" />
+
+            <CheckBox
+                android:id="@+id/cbHelRail"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:checked="true"
+                android:text="Incluir pasamanos (postes desde la esquina delantera del lado ancho de cada escalón)"
+                android:textColor="#E2E8F0" />
+
+            <LinearLayout
+                android:id="@+id/llHelRailBlock"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <EditText
+                    android:id="@+id/etHelRailHeight"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="4dp"
+                    android:background="#1E293B"
+                    android:hint="Altura del pasamanos sobre el escalón (cm)"
+                    android:inputType="numberDecimal"
+                    android:padding="8dp"
+                    android:text="90"
+                    android:textColor="#FFFFFF"
+                    android:textColorHint="#64748B" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:layout_marginTop="6dp">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1.2"
+                        android:text="Barandas inclinadas entre pasamanos y escalones:"
+                        android:textColor="#E2E8F0"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/btnHelBarsMinus"
+                        android:layout_width="40dp"
+                        android:layout_height="40dp"
+                        android:text="-"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:id="@+id/tvHelBars"
+                        android:layout_width="56dp"
+                        android:layout_height="wrap_content"
+                        android:gravity="center"
+                        android:text="2"
+                        android:textColor="#38BDF8"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btnHelBarsPlus"
+                        android:layout_width="40dp"
+                        android:layout_height="40dp"
+                        android:text="+"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Material de los postes del pasamanos (suben de cada escalón)"
+                    android:textColor="#E2E8F0"
+                    android:textSize="12sp"
+                    android:layout_marginTop="8dp" />
+
+                <Spinner
+                    android:id="@+id/spHelPostType"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:background="#1E293B"
+                    android:layout_marginTop="4dp" />
+
+                <Spinner
+                    android:id="@+id/spHelPostSize"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:background="#1E293B"
+                    android:layout_marginTop="4dp" />
+
+                <Spinner
+                    android:id="@+id/spHelPostGauge"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:background="#1E293B"
+                    android:layout_marginTop="4dp" />
+
+                <EditText
+                    android:id="@+id/etHelPostPrice"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="4dp"
+                    android:background="#1E293B"
+                    android:hint="Precio del tramo (postes del pasamanos)"
+                    android:inputType="numberDecimal"
+                    android:padding="8dp"
+                    android:text="0"
+                    android:textColor="#FFFFFF"
+                    android:textColorHint="#64748B" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Material de las barandas inclinadas (con solera: postes y soleras en tramos enteros, la solera por fuera de los postes)"
+                    android:textColor="#E2E8F0"
+                    android:textSize="12sp"
+                    android:layout_marginTop="8dp" />
+
+                <Spinner
+                    android:id="@+id/spHelBarType"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:background="#1E293B"
+                    android:layout_marginTop="4dp" />
+
+                <Spinner
+                    android:id="@+id/spHelBarSize"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:background="#1E293B"
+                    android:layout_marginTop="4dp" />
+
+                <Spinner
+                    android:id="@+id/spHelBarGauge"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:background="#1E293B"
+                    android:layout_marginTop="4dp" />
+
+                <EditText
+                    android:id="@+id/etHelBarPrice"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="4dp"
+                    android:background="#1E293B"
+                    android:hint="Precio del tramo (barandas)"
+                    android:inputType="numberDecimal"
+                    android:padding="8dp"
+                    android:text="0"
+                    android:textColor="#FFFFFF"
+                    android:textColorHint="#64748B" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Material del pasamanos (rolado en espiral)"
+                    android:textColor="#E2E8F0"
+                    android:textSize="12sp"
+                    android:layout_marginTop="8dp" />
+
+                <Spinner
+                    android:id="@+id/spHelHandType"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:background="#1E293B"
+                    android:layout_marginTop="4dp" />
+
+                <Spinner
+                    android:id="@+id/spHelHandSize"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:background="#1E293B"
+                    android:layout_marginTop="4dp" />
+
+                <Spinner
+                    android:id="@+id/spHelHandGauge"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:background="#1E293B"
+                    android:layout_marginTop="4dp" />
+
+                <EditText
+                    android:id="@+id/etHelHandPrice"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="4dp"
+                    android:background="#1E293B"
+                    android:hint="Precio del tramo (pasamanos)"
+                    android:inputType="numberDecimal"
+                    android:padding="8dp"
+                    android:text="0"
+                    android:textColor="#FFFFFF"
+                    android:textColorHint="#64748B" />
+
+                <TextView
+                    android:id="@+id/tvHelRailInfo"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text=""
+                    android:textColor="#38BDF8"
+                    android:textSize="11sp"
+                    android:layout_marginTop="6dp" />
+            </LinearLayout>
         </LinearLayout>
 
         <TextView

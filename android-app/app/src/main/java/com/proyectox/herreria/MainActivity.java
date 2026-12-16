@@ -251,6 +251,12 @@ public class MainActivity extends AppCompatActivity {
     private Spinner spPostType, spPostSize, spPostGauge;
     private EditText etPostPrice;
     private MaterialPicker postPicker;
+    /** Escalera helicoidal: postes de union entre escalones y pasamanos (solo se ven con esa plantilla). */
+    private CheckBox cbHelLink, cbHelRail;
+    private View llHelLinkMat, llHelRailBlock;
+    private EditText etHelRailHeight, etHelLinkPrice, etHelPostPrice, etHelBarPrice, etHelHandPrice;
+    private TextView tvHelBars, tvHelRailInfo;
+    private MaterialPicker helLinkPicker, helPostPicker, helBarPicker, helHandPicker;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -363,6 +369,17 @@ public class MainActivity extends AppCompatActivity {
         spHelFront = findViewById(R.id.spHelFront);
         btnZoom3D = findViewById(R.id.btnZoom3D);
         tvActiveProject = findViewById(R.id.tvActiveProject);
+        cbHelLink = findViewById(R.id.cbHelLink);
+        cbHelRail = findViewById(R.id.cbHelRail);
+        llHelLinkMat = findViewById(R.id.llHelLinkMat);
+        llHelRailBlock = findViewById(R.id.llHelRailBlock);
+        etHelRailHeight = findViewById(R.id.etHelRailHeight);
+        etHelLinkPrice = findViewById(R.id.etHelLinkPrice);
+        etHelPostPrice = findViewById(R.id.etHelPostPrice);
+        etHelBarPrice = findViewById(R.id.etHelBarPrice);
+        etHelHandPrice = findViewById(R.id.etHelHandPrice);
+        tvHelBars = findViewById(R.id.tvHelBars);
+        tvHelRailInfo = findViewById(R.id.tvHelRailInfo);
 
         setupLocaleAndUnitsSpinners();
         setupSpinners();
@@ -582,6 +599,11 @@ public class MainActivity extends AppCompatActivity {
         labelField(etHelPoleLen, "Largo del poste central, tubo 4 pulg. cédula 40 (cm)", false);
         labelField(etHelPoleTop, "Cuánto sobresale el tubo arriba del último escalón (cm; vacío = lo que sobre)", false);
         labelField(etHelPolePrice, "Precio de un tramo del tubo del poste", true);
+        labelField(etHelLinkPrice, "Precio del tramo (postes de unión)", true);
+        labelField(etHelRailHeight, "Altura del pasamanos: de la cara del escalón a la parte de arriba del pasamanos (cm)", false);
+        labelField(etHelPostPrice, "Precio del tramo (postes del pasamanos)", true);
+        labelField(etHelBarPrice, "Precio del tramo (barandas inclinadas)", true);
+        labelField(etHelHandPrice, "Precio del tramo (pasamanos)", true);
         labelField(etFrameGauge, "Calibre (texto libre)", false);
         labelField(etFrameStockLen, "Largo del tramo", false);
         labelField(etFrameStockPrice, "Precio del tramo", true);
@@ -690,6 +712,11 @@ public class MainActivity extends AppCompatActivity {
         etHelPoleLen.addTextChangedListener(liveWatcher);
         etHelPolePrice.addTextChangedListener(liveWatcher);
         etHelPoleTop.addTextChangedListener(liveWatcher);
+        etHelRailHeight.addTextChangedListener(liveWatcher);
+        etHelLinkPrice.addTextChangedListener(liveWatcher);
+        etHelPostPrice.addTextChangedListener(liveWatcher);
+        etHelBarPrice.addTextChangedListener(liveWatcher);
+        etHelHandPrice.addTextChangedListener(liveWatcher);
     }
 
     private void setupSpinners() {
@@ -755,6 +782,17 @@ public class MainActivity extends AppCompatActivity {
 
         // Material de los postes de anclaje (por defecto igual al del marco; solo se usa si se marca "otro material").
         postPicker = new MaterialPicker(spPostType, spPostSize, spPostGauge, null, fCat, fSize, fGauge);
+
+        // Escalera helicoidal: poste de union (angulo 1" x 1/8"), postes del pasamanos (PTR 1"), barandas
+        // inclinadas (PTR 3/4") y pasamanos (tubo redondo 1 1/2"). Todo con el catalogo completo.
+        helLinkPicker = newPicker(R.id.spHelLinkType, R.id.spHelLinkSize, R.id.spHelLinkGauge,
+                "Ángulo de Acero Lados Iguales (A-36)", "1\" x 1\"", "1/8\"");
+        helPostPicker = newPicker(R.id.spHelPostType, R.id.spHelPostSize, R.id.spHelPostGauge,
+                "PTR Cuadrado", "1\" x 1\"", "Cal. 16 ");
+        helBarPicker = newPicker(R.id.spHelBarType, R.id.spHelBarSize, R.id.spHelBarGauge,
+                "PTR Cuadrado", "3/4\" x 3/4\"", "Cal. 18 ");
+        helHandPicker = newPicker(R.id.spHelHandType, R.id.spHelHandSize, R.id.spHelHandGauge,
+                "Tubo Redondo Mecánico", "1 1/2\"", "Cal. 16 ");
 
         spPlateThick.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
                 new String[]{"1/4\" (6.35 mm)", "1/2\" (12.70 mm)"}));
@@ -834,6 +872,15 @@ public class MainActivity extends AppCompatActivity {
         spInfillType.setOnItemSelectedListener(recalcListener);
         spPlateThick.setOnItemSelectedListener(recalcListener);
         spHelFront.setOnItemSelectedListener(recalcListener);
+    }
+
+    /** Lista de material (tipo, medida, calibre) con una seleccion inicial buscada por nombre. */
+    private MaterialPicker newPicker(int typeId, int sizeId, int gaugeId, String cat, String size, String gaugePrefix) {
+        int ci = MaterialCatalog.categoryIndex(cat);
+        MaterialCatalog.Category ct = MaterialCatalog.CATEGORIES.get(ci);
+        int si = MaterialCatalog.sizeIndex(ct, size);
+        int gi = MaterialCatalog.gaugeIndexStartingWith(ct.sizes.get(si), gaugePrefix);
+        return new MaterialPicker(findViewById(typeId), findViewById(sizeId), findViewById(gaugeId), null, ci, si, gi);
     }
 
     /** Pone "Dibujo libre con Pincel" por codigo sin que el aviso diferido del Spinner cambie el modo activo. */
@@ -1101,6 +1148,29 @@ public class MainActivity extends AppCompatActivity {
         cbSecondDirection.setOnCheckedChangeListener((b, c) -> recalculateAll());
         cbShowCenterHub.setOnCheckedChangeListener((b, c) -> recalculateAll());
         cbHelInverted.setOnCheckedChangeListener((b, c) -> recalculateAll());
+        cbHelLink.setOnCheckedChangeListener((b, c) -> recalculateAll());
+        cbHelRail.setOnCheckedChangeListener((b, c) -> recalculateAll());
+        findViewById(R.id.btnHelBarsMinus).setOnClickListener(v -> {
+            if (model.helRailBars > 0) {
+                model.helRailBars--;
+                recalculateAll();
+            }
+        });
+        findViewById(R.id.btnHelBarsPlus).setOnClickListener(v -> {
+            HelicalRail.Data rd = model.helRailData;
+            if (model.helRailBars >= 10 || (rd != null && rd.railOn && rd.bars.size() < model.helRailBars)) {
+                Toast.makeText(this, "Ya no caben más barandas entre el pasamanos y los escalones", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            model.helRailBars++;
+            recalculateAll();
+            rd = model.helRailData;
+            if (rd != null && rd.railOn && rd.bars.size() < model.helRailBars) {
+                model.helRailBars = rd.bars.size();
+                recalculateAll();
+                Toast.makeText(this, "Ya no caben más barandas entre el pasamanos y los escalones", Toast.LENGTH_SHORT).show();
+            }
+        });
 
         Button btnRecalc = findViewById(R.id.btnRecalculate);
         btnRecalc.setOnClickListener(v -> recalculateAll());
@@ -1330,6 +1400,52 @@ public class MainActivity extends AppCompatActivity {
         model.helPolePrice = Math.max(0.0, parseDouble(etHelPolePrice, 0.0));
         model.helAngleInverted = cbHelInverted.isChecked();
         model.helFrontCurved = spHelFront.getSelectedItemPosition() == 1;
+        // Postes de union y pasamanos (solo escalera helicoidal).
+        model.helLinkOn = cbHelLink.isChecked();
+        llHelLinkMat.setVisibility(model.helLinkOn ? View.VISIBLE : View.GONE);
+        MaterialCatalog.Size lz = helLinkPicker.size();
+        model.helLinkProfileName = lz.profileName;
+        model.helLinkDesc = lz.pdfDesc;
+        model.helLinkSideAIn = lz.sideAIn;
+        model.helLinkSideBIn = lz.sideBIn;
+        model.helLinkRound = lz.round;
+        model.helLinkSolera = lz.solera;
+        model.helLinkAngle = lz.angle;
+        model.helLinkGauge = helLinkPicker.gaugeText();
+        model.helLinkPrice = Math.max(0.0, parseDouble(etHelLinkPrice, 0.0));
+        model.helRailOn = cbHelRail.isChecked();
+        llHelRailBlock.setVisibility(model.helRailOn ? View.VISIBLE : View.GONE);
+        model.helRailHeightCm = Math.max(30.0, Math.min(150.0, parseDouble(etHelRailHeight, 90.0)));
+        MaterialCatalog.Size hz = helPostPicker.size();
+        model.helPostProfileName = hz.profileName;
+        model.helPostDesc = hz.pdfDesc;
+        model.helPostSideAIn = hz.sideAIn;
+        model.helPostSideBIn = hz.sideBIn;
+        model.helPostRound = hz.round;
+        model.helPostSolera = hz.solera;
+        model.helPostAngle = hz.angle;
+        model.helPostGauge = helPostPicker.gaugeText();
+        model.helPostPrice = Math.max(0.0, parseDouble(etHelPostPrice, 0.0));
+        MaterialCatalog.Size bz = helBarPicker.size();
+        model.helBarProfileName = bz.profileName;
+        model.helBarDesc = bz.pdfDesc;
+        model.helBarSideAIn = bz.sideAIn;
+        model.helBarSideBIn = bz.sideBIn;
+        model.helBarRound = bz.round;
+        model.helBarSolera = bz.solera;
+        model.helBarAngle = bz.angle;
+        model.helBarGauge = helBarPicker.gaugeText();
+        model.helBarPrice = Math.max(0.0, parseDouble(etHelBarPrice, 0.0));
+        MaterialCatalog.Size az = helHandPicker.size();
+        model.helHandProfileName = az.profileName;
+        model.helHandDesc = az.pdfDesc;
+        model.helHandSideAIn = az.sideAIn;
+        model.helHandSideBIn = az.sideBIn;
+        model.helHandRound = az.round;
+        model.helHandSolera = az.solera;
+        model.helHandAngle = az.angle;
+        model.helHandGauge = helHandPicker.gaugeText();
+        model.helHandPrice = Math.max(0.0, parseDouble(etHelHandPrice, 0.0));
 
         GeometryEngine.calculate(model);
         if (model.countsClamped) {
@@ -1350,7 +1466,11 @@ public class MainActivity extends AppCompatActivity {
         if (model.shape.isHelical()) {
             tvHelSteps.setText(String.format(Locale.US,
                     "Peldaños calculados: %d | cada uno gira %.1f° | sube %.1f cm | ancho mayor %.1f cm | Ø %.0f cm",
-                    model.helSteps, model.helStepAngleDeg, model.helRiseCm, model.helTreadWideCm, model.helDiamCm));
+                    model.helSteps, model.helTurnDeg > 0.0 ? model.helTurnDeg : model.helStepAngleDeg,
+                    model.helRiseCm, model.helTreadWideCm, model.helDiamCm));
+            HelicalRail.Data rd = model.helRailData;
+            tvHelBars.setText(String.valueOf(rd != null && rd.railOn ? rd.bars.size() : model.helRailBars));
+            tvHelRailInfo.setText(rd == null ? "" : rd.info);
         }
         workshop3DView.setModel(model);
 
