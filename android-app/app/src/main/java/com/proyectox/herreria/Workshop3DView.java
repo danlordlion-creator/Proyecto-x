@@ -596,10 +596,18 @@ public class Workshop3DView extends View {
             // Ala angosta del angulo: cuelga hacia abajo por el borde exterior del peldaño.
             double yL = yTop - leg;
             double yLt = yTop - tl;
-            double[][] rightLeg = {{R * s, R * c}, {rho * s, rho * c},
-                    {rho * s - tl * c, rho * c + tl * s}, {R * s - tl * c, R * c + tl * s}};
-            double[][] leftLeg = {{-R * s, R * c}, {-R * s + tl * c, R * c + tl * s},
-                    {-rho * s + tl * c, rho * c + tl * s}, {-rho * s, rho * c}};
+            // Ala de cada lado: del frente hasta la punta plana (base del peldaño contra el tubo).
+            double hbE = model.helEndHalfCm > 0.0 ? model.helEndHalfCm : rho * s;
+            double ybE = model.helEndHalfCm > 0.0 ? rho : rho * c;
+            double lx = R * s - hbE;
+            double ly = R * c - ybE;
+            double ll = Math.max(1e-6, Math.hypot(lx, ly));
+            double lnx = -ly / ll;
+            double lny = lx / ll;
+            double[][] rightLeg = {{R * s, R * c}, {hbE, ybE},
+                    {hbE + tl * lnx, ybE + tl * lny}, {R * s + tl * lnx, R * c + tl * lny}};
+            double[][] leftLeg = {{-R * s, R * c}, {-(R * s + tl * lnx), R * c + tl * lny},
+                    {-(hbE + tl * lnx), ybE + tl * lny}, {-hbE, ybE}};
             double[][] frontLeg = {{-R * s, R * c}, {R * s, R * c}, {R * s, R * c - tl}, {-R * s, R * c - tl}};
             addSolidXZ(quads, stepPoly(rightLeg, phi), yL, yLt, yMid, rx, ry, scale, cx, cy,
                     cFrameTop, cFrameSide, cFrameEdge);

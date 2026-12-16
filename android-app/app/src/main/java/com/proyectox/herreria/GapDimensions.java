@@ -255,6 +255,7 @@ public final class GapDimensions {
      * sin agrupar. Sirve para que el editor de cotas deje agregar una cota en cualquier espacio.
      */
     public static List<Gap> computeCandidates(ProjectModel m) {
+        if (isCirclePizza(m)) return radialGaps(m);
         Collected c = collect(m);
         List<Gap> out = new ArrayList<>();
         if (c == null) return out;
@@ -441,7 +442,131 @@ public final class GapDimensions {
         return out;
     }
 
+    /** Cotas automaticas: las de los espacios entre postes y, en todos los diseños, las medidas exteriores. */
     public static List<Gap> compute(ProjectModel m) {
+        List<Gap> result = computeInterior(m);
+        addExteriorGaps(m, result);
+        return result;
+    }
+
+    /** Medidas exteriores del diseño: ancho total (abajo) y alto total (a la derecha). */
+    private static void addExteriorGaps(ProjectModel m, List<Gap> out) {
+        if (m == null) return;
+        double minX = Double.MAX_VALUE;
+        double minY = Double.MAX_VALUE;
+        double maxX = -Double.MAX_VALUE;
+        double maxY = -Double.MAX_VALUE;
+        boolean any = false;
+        if (m.outerSegments != null) {
+            for (ProjectModel.CutPiece seg : m.outerSegments) {
+                if (seg.contour2D == null) continue;
+                for (double[] pt : seg.contour2D) {
+                    any = true;
+                    minX = Math.min(minX, pt[0]);
+                    maxX = Math.max(maxX, pt[0]);
+                    minY = Math.min(minY, pt[1]);
+                    maxY = Math.max(maxY, pt[1]);
+                }
+            }
+        }
+        if (!any) {
+            double w = Math.max(10.0, m.widthCm + (m.isOuterMeasure ? 0.0 : 2.0 * m.frameFaceCm));
+            double h = Math.max(10.0, m.heightCm + (m.isOuterMeasure ? 0.0 : 2.0 * m.frameFaceCm));
+            minX = -w / 2.0;
+            maxX = w / 2.0;
+            minY = -h / 2.0;
+            maxY = h / 2.0;
+        }
+        if (maxX - minX > 0.5) out.add(Gap.exteriorGap(minX, minY, maxX, maxY, 1));
+        if (maxY - minY > 0.5) out.add(Gap.exteriorGap(minX, minY, maxX, maxY, 3));
+    }
+
+    /** Marco circular con relleno radial tipo pizza. */
+    private static boolean isCirclePizza(ProjectModel m) {
+        return m != null && m.shape == ProjectModel.ShapeType.CIRCLE
+                && m.infillType == ProjectModel.InfillType.PIZZA_RADIAL;
+    }
+
+    /**
+     * Marco circular tipo pizza: luz entre postes vecinos en su parte mas separada, es decir, donde los postes tocan
+     * el perimetro del marco (de la cara de un poste a la cara del otro, sobre el aro).
+     */
+    private static List<Gap> radialGaps(ProjectModel m) {
+        List<Gap> out = new ArrayList<>();
+        if (m.innerSegments == null) return out;
+        List<double[]> rays = new ArrayList<>();
+        for (ProjectModel.CutPiece p : m.innerSegments) {
+            if (p.solera) continue;
+            double d1 = Math.hypot(p.x1, p.y1);
+            double d2 = Math.hypot(p.x2, p.y2);
+            double ex = (d2 >= d1) ? p.x2 : p.x1;
+            double ey = (d2 >= d1) ? p.y2 : p.y1;
+            double r = Math.max(d1, d2);
+            if (r < 1.0) continue;
+            rays.add(new double[]{Math.atan2(ey, ex), r, Math.max(0.25, m.faceOf(p) / 2.0)});
+        }
+        java.util.Collections.sort(rays, (a, b) -> Double.compare(a[0], b[0]));
+        int n = rays.size();
+        if (n < 2) return out;
+        for (int i = 0; i < n; i++) {
+            double[] a = rays.get(i);
+            double[] b = rays.get((i + 1) % n);
+            double da = b[0] - a[0];
+            if (i == n - 1) da += 2.0 * Math.PI;
+            if (da <= 1e-6 || da >= Math.PI - 1e-6) continue;
+            double r = Math.min(a[1], b[1]);
+            double angA = a[0] + Math.asin(Math.min(1.0, a[2] / r));
+            double angB = a[0] + da - Math.asin(Math.min(1.0, b[2] / r));
+            if (angB - angA <= 1e-6) continue;
+            Gap g = new Gap();
+            g.p1x = r * Math.cos(angA);
+            g.p1y = r * Math.sin(angA);
+            g.p2x = r * Math.cos(angB);
+            g.p2y = r * Math.sin(angB);
+            g.sizeCm = Math.hypot(g.p2x - g.p1x, g.p2y - g.p1y);
+            if (g.sizeCm < MIN_GAP_CM) continue;
+            double mid = (angA + angB) / 2.0;
+            g.ux = Math.cos(mid);
+            g.uy = Math.sin(mid);
+            g.nx = -g.uy;
+            g.ny = g.ux;
+            double proj = (g.p2x - g.p1x) * g.nx + (g.p2y - g.p1y) * g.ny;
+            g.sgn = (proj >= 0) ? 1.0 : -1.0;
+            g.overlapCm = 0.0;
+            g.centerToCenter = false;
+            g.aId = -2000 - i;
+            g.bId = -3000 - i;
+            g.aWall = false;
+            g.bWall = false;
+            g.bucket = -2;
+            double sMid = ((g.p1x + g.p2x) / 2.0) * g.ux + ((g.p1y + g.p2y) / 2.0) * g.uy;
+            g.sLo = sMid;
+            g.sHi = sMid;
+            g.sCur = sMid;
+            double o1 = g.p1x * g.nx + g.p1y * g.ny;
+            double o2 = g.p2x * g.nx + g.p2y * g.ny;
+            g.oLo = Math.min(o1, o2);
+            g.oHi = Math.max(o1, o2);
+            g.aHalf = a[2];
+            g.bHalf = b[2];
+            out.add(g);
+        }
+        return out;
+    }
+
+    private static List<Gap> computeInterior(ProjectModel m) {
+        if (isCirclePizza(m)) {
+            // Una cota por cada medida distinta (si todas las rebanadas son iguales, una sola).
+            List<Gap> out = new ArrayList<>();
+            for (Gap g : radialGaps(m)) {
+                boolean dup = false;
+                for (Gap o : out) {
+                    if (Math.abs(o.sizeCm - g.sizeCm) <= SIZE_TOL_CM) dup = true;
+                }
+                if (!dup) out.add(g);
+            }
+            return out;
+        }
         List<Gap> result = new ArrayList<>();
         Collected col = collect(m);
         if (col == null || col.all.isEmpty()) return result;

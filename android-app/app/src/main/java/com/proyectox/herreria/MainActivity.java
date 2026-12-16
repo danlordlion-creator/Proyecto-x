@@ -231,7 +231,11 @@ public class MainActivity extends AppCompatActivity {
     private MaterialPicker anglePicker;
     private View llBrushRow, llPostRow, llShortRow, llSizeRow, llMeasureRow, llPlateBlock, llHelicalBlock, tvAltLabel;
     private Spinner spPlateThick, spStairAngleType, spStairAngleSize, spStairAngleGauge;
-    private EditText etHelRise, etHelTreadWide, etHelDiam, etHelPoleLen, etHelPolePrice;
+    private EditText etHelRise, etHelTreadWide, etHelDiam, etHelPoleLen, etHelPolePrice, etHelPoleTop;
+    /** Gestor de proyectos: proyecto activo. */
+    private TextView tvActiveProject;
+    /** true cuando ya se acepto el aviso de uso al abrir la app. */
+    private boolean disclaimerOk = false;
     private TextView tvHelSteps;
     private boolean prevHelical = false;
     /** Postes de anclaje del barandal / pasamanos: cantidad y material propio. */
@@ -348,7 +352,9 @@ public class MainActivity extends AppCompatActivity {
         etHelDiam = findViewById(R.id.etHelDiam);
         etHelPoleLen = findViewById(R.id.etHelPoleLen);
         etHelPolePrice = findViewById(R.id.etHelPolePrice);
+        etHelPoleTop = findViewById(R.id.etHelPoleTop);
         tvHelSteps = findViewById(R.id.tvHelSteps);
+        tvActiveProject = findViewById(R.id.tvActiveProject);
 
         setupLocaleAndUnitsSpinners();
         setupSpinners();
@@ -356,6 +362,9 @@ public class MainActivity extends AppCompatActivity {
         setupLiveTextWatchers();
         setupButtons();
         recalculateAll();
+        refreshActiveProject();
+        disclaimerOk = savedInstanceState != null && savedInstanceState.getBoolean("aviso_ok", false);
+        if (!disclaimerOk) showDisclaimer();
     }
 
     private ProjectModel.CustomStroke activeStroke() {
@@ -562,6 +571,7 @@ public class MainActivity extends AppCompatActivity {
         labelField(etHelTreadWide, "Parte más ancha del peldaño (mínimo 35 cm)", false);
         labelField(etHelDiam, "Diámetro visto desde arriba (150 a 170 cm)", false);
         labelField(etHelPoleLen, "Largo del poste central, tubo 4 pulg. cédula 40 (cm)", false);
+        labelField(etHelPoleTop, "Cuánto sobresale el tubo arriba del último escalón (cm; vacío = lo que sobre)", false);
         labelField(etHelPolePrice, "Precio de un tramo del tubo del poste", true);
         labelField(etFrameGauge, "Calibre (texto libre)", false);
         labelField(etFrameStockLen, "Largo del tramo", false);
@@ -670,6 +680,7 @@ public class MainActivity extends AppCompatActivity {
         etHelDiam.addTextChangedListener(liveWatcher);
         etHelPoleLen.addTextChangedListener(liveWatcher);
         etHelPolePrice.addTextChangedListener(liveWatcher);
+        etHelPoleTop.addTextChangedListener(liveWatcher);
     }
 
     private void setupSpinners() {
@@ -1071,6 +1082,17 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.btnSettings).setOnClickListener(v -> showSettingsDialog());
         findViewById(R.id.btnPdfBasic).setOnClickListener(v -> exportBasicOnly());
         findViewById(R.id.btnPdfWorkshop).setOnClickListener(v -> exportAndSharePdf(true));
+
+        // Gestor de proyectos
+        findViewById(R.id.btnProjectNew).setOnClickListener(v -> newProjectDialog(null));
+        findViewById(R.id.btnProjectPick).setOnClickListener(v -> pickProjectDialog("Elegir proyecto para trabajar", p -> {
+            ProjectStore.setActive(this, p);
+            refreshActiveProject();
+            Toast.makeText(this, "Proyecto activo: " + p.name, Toast.LENGTH_SHORT).show();
+        }));
+        findViewById(R.id.btnDesignSave).setOnClickListener(v -> saveDesignToProject());
+        findViewById(R.id.btnProjectExport).setOnClickListener(v ->
+                pickProjectDialog("PDFs del proyecto (Taller + Cliente)", this::exportProjectPdfs));
     }
 
     /** Escalera helicoidal: inclina los barrotes de los peldaños (de 5 en 5, hasta 75°). */
@@ -1269,6 +1291,8 @@ public class MainActivity extends AppCompatActivity {
         model.helTreadWideCm = parseDouble(etHelTreadWide, 35.0);
         model.helDiamCm = parseDouble(etHelDiam, 160.0);
         model.helPoleLenCm = parseDouble(etHelPoleLen, 300.0);
+        model.helPoleInCm = model.helPoleLenCm;
+        model.helPoleTopCm = Math.max(0.0, parseDouble(etHelPoleTop, 0.0));
         model.helPolePrice = Math.max(0.0, parseDouble(etHelPolePrice, 0.0));
 
         GeometryEngine.calculate(model);
@@ -1462,6 +1486,213 @@ public class MainActivity extends AppCompatActivity {
                 .setNegativeButton("Cancelar", null)
                 .setOnDismissListener(d -> dlgLogoPreview = null)
                 .show();
+    }
+
+    // ------------------------------------------------------------------
+    // Aviso de uso al abrir la app (si no se acepta, la app se cierra)
+    // ------------------------------------------------------------------
+
+    private static final String DISCLAIMER =
+            "Esta aplicación es una herramienta de apoyo MERAMENTE ILUSTRATIVA. Sirve para visualizar diseños y para "
+                    + "facilitar la distribución, el corte y el cálculo aproximado de materiales y costos.\n\n"
+                    + "• NO sustituye el trabajo, el cálculo ni la revisión de un arquitecto, ingeniero estructural u otro "
+                    + "profesional certificado.\n"
+                    + "• NO realiza cálculos estructurales, de cargas ni de seguridad, y no garantiza el cumplimiento de "
+                    + "reglamentos de construcción, normas oficiales ni códigos locales.\n"
+                    + "• Las medidas, cortes, ángulos, cantidades y costos que muestra son aproximados y deben verificarse "
+                    + "en obra antes de cortar, fabricar o instalar.\n"
+                    + "• En escaleras, barandales, protecciones y cualquier elemento que cargue peso o proteja contra caídas, "
+                    + "consulte a un profesional calificado y respete la normativa de su localidad.\n"
+                    + "• El diseño final, la fabricación, la instalación, el uso de herramientas, la seguridad de las "
+                    + "personas y la construcción son responsabilidad exclusiva del usuario y de quien realice el trabajo.\n\n"
+                    + "El desarrollador y los distribuidores de esta aplicación no serán responsables por errores u omisiones "
+                    + "en la información, ni por daños materiales, lesiones, pérdidas económicas o cualquier otra "
+                    + "consecuencia derivada del uso de la aplicación o de los documentos que genera.\n\n"
+                    + "Al tocar \"Acepto\" usted declara haber leído, entendido y aceptado estas condiciones. "
+                    + "Si no las acepta, la aplicación se cerrará.";
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putBoolean("aviso_ok", disclaimerOk);
+    }
+
+    private void showDisclaimer() {
+        TextView tv = new TextView(this);
+        tv.setText(DISCLAIMER);
+        tv.setTextSize(13f);
+        tv.setPadding(dp(20), dp(12), dp(20), dp(8));
+        ScrollView sv = new ScrollView(this);
+        sv.addView(tv);
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("Aviso importante y términos de uso")
+                .setView(sv)
+                .setCancelable(false)
+                .setPositiveButton("Acepto", (d, w) -> disclaimerOk = true)
+                .setNegativeButton("No acepto (cerrar)", (d, w) -> finishAffinity())
+                .create();
+        dlg.setCanceledOnTouchOutside(false);
+        dlg.show();
+    }
+
+    // ------------------------------------------------------------------
+    // Gestor de proyectos
+    // ------------------------------------------------------------------
+
+    private interface ProjectPick {
+        void picked(ProjectStore.Project p);
+    }
+
+    private void refreshActiveProject() {
+        ProjectStore.Project p = ProjectStore.active(this);
+        tvActiveProject.setText(p == null
+                ? "Proyecto activo: ninguno (los botones de PDF de arriba siguen sirviendo para diseños sueltos)"
+                : String.format(Locale.US, "Proyecto activo: %s  (%d diseño(s) guardado(s))", p.name, p.designNames.size()));
+    }
+
+    private EditText dialogField(String hint, String text) {
+        EditText et = new EditText(this);
+        et.setHint(hint);
+        et.setSingleLine(true);
+        et.setText(text);
+        et.setSelectAllOnFocus(true);
+        return et;
+    }
+
+    private View padded(View v) {
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setPadding(dp(20), dp(8), dp(20), dp(4));
+        wrap.addView(v);
+        return wrap;
+    }
+
+    /** Crea un proyecto nuevo con nombre y lo deja como activo; luego corre 'after' (puede ser null). */
+    private void newProjectDialog(ProjectPick after) {
+        final EditText et = dialogField("Nombre del proyecto", "");
+        new AlertDialog.Builder(this)
+                .setTitle("Nuevo proyecto")
+                .setView(padded(et))
+                .setPositiveButton("Crear", (d, w) -> {
+                    String name = et.getText().toString().trim();
+                    if (name.isEmpty()) {
+                        Toast.makeText(this, "Escribe un nombre para el proyecto", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    if (ProjectStore.nameExists(this, name)) {
+                        Toast.makeText(this, "Ya existe un proyecto con ese nombre", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    try {
+                        ProjectStore.Project p = ProjectStore.create(this, name);
+                        ProjectStore.setActive(this, p);
+                        refreshActiveProject();
+                        Toast.makeText(this, "Proyecto creado: " + name, Toast.LENGTH_SHORT).show();
+                        if (after != null && p != null) after.picked(p);
+                    } catch (Exception e) {
+                        Toast.makeText(this, "No se pudo crear el proyecto: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                    }
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    /** Lista de proyectos guardados para elegir uno. */
+    private void pickProjectDialog(String title, ProjectPick onPick) {
+        final List<ProjectStore.Project> list = ProjectStore.list(this);
+        if (list.isEmpty()) {
+            Toast.makeText(this, "Aún no hay proyectos. Crea uno con \"Nuevo proyecto\".", Toast.LENGTH_LONG).show();
+            return;
+        }
+        String[] items = new String[list.size()];
+        for (int i = 0; i < list.size(); i++) {
+            ProjectStore.Project p = list.get(i);
+            items[i] = String.format(Locale.US, "%s  (%d diseño(s))", p.name, p.designNames.size());
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setItems(items, (d, which) -> onPick.picked(list.get(which)))
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    /** Guarda el diseño actual (con nombre) dentro del proyecto activo. */
+    private void saveDesignToProject() {
+        ProjectStore.Project p = ProjectStore.active(this);
+        if (p == null) {
+            Toast.makeText(this, "Primero crea o elige el proyecto donde se guardará el diseño", Toast.LENGTH_LONG).show();
+            if (ProjectStore.list(this).isEmpty()) {
+                newProjectDialog(np -> askDesignName(np));
+            } else {
+                pickProjectDialog("¿En qué proyecto se guarda el diseño?", np -> {
+                    ProjectStore.setActive(this, np);
+                    refreshActiveProject();
+                    askDesignName(np);
+                });
+            }
+            return;
+        }
+        askDesignName(p);
+    }
+
+    private void askDesignName(ProjectStore.Project p) {
+        final EditText et = dialogField("Nombre del diseño", "Diseño " + (p.designNames.size() + 1));
+        new AlertDialog.Builder(this)
+                .setTitle("Guardar diseño en \"" + p.name + "\"")
+                .setView(padded(et))
+                .setPositiveButton("Guardar", (d, w) -> {
+                    String name = et.getText().toString().trim();
+                    if (name.isEmpty()) {
+                        Toast.makeText(this, "Escribe un nombre para el diseño", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    try {
+                        recalculateAll();
+                        boolean replaced = ProjectStore.saveDesign(p, name, model);
+                        refreshActiveProject();
+                        Toast.makeText(this, (replaced ? "Diseño reemplazado: " : "Diseño guardado: ") + name
+                                + " (" + p.name + ")", Toast.LENGTH_SHORT).show();
+                    } catch (Exception e) {
+                        Toast.makeText(this, "No se pudo guardar el diseño: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                    }
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    /** Genera de golpe el PDF de Taller y el PDF de Cliente del proyecto (hojas de cada diseño) y los comparte. */
+    private void exportProjectPdfs(ProjectStore.Project p) {
+        try {
+            List<Object[]> designs = ProjectStore.loadDesigns(p);
+            if (designs.isEmpty()) {
+                Toast.makeText(this, "Este proyecto no tiene diseños guardados", Toast.LENGTH_LONG).show();
+                return;
+            }
+            CompanyProfile co = CompanyProfile.load(this);
+            android.graphics.pdf.PdfDocument taller = new android.graphics.pdf.PdfDocument();
+            android.graphics.pdf.PdfDocument cliente = new android.graphics.pdf.PdfDocument();
+            int pt = 1;
+            int pc = 1;
+            for (Object[] d : designs) {
+                ProjectModel dm = (ProjectModel) d[1];
+                dm.projectName = p.name + " — " + d[0];
+                pt = BlueprintPdfExporter.writePages(taller, pt, co, dm, true);
+                pc = BasicPdfExporter.writePages(cliente, pc, co, dm, true);
+            }
+            String base = ProjectStore.safeName(p.name);
+            File fT = BasicPdfExporter.saveDoc(this, taller, "Proyecto_" + base + "_Taller_");
+            File fC = BasicPdfExporter.saveDoc(this, cliente, "Proyecto_" + base + "_Cliente_");
+            ArrayList<Uri> uris = new ArrayList<>();
+            uris.add(FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", fT));
+            uris.add(FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", fC));
+            Intent intent = new Intent(Intent.ACTION_SEND_MULTIPLE);
+            intent.setType("application/pdf");
+            intent.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(intent, "Compartir PDFs del proyecto (Taller y Cliente)"));
+        } catch (Exception e) {
+            Toast.makeText(this, "Error generando los PDF del proyecto: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
     }
 
     private double parseDouble(EditText et, double fallback) {

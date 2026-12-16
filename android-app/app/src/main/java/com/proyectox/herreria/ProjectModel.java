@@ -370,6 +370,12 @@ public class ProjectModel {
     public double helFlangeCm = 0.0;
     public double helLegCm = 0.0;
     public double helThickCm = 0.0;
+    /** Escalera helicoidal: largo capturado del poste (de el sale la cantidad de peldaños). 0 = se usa helPoleLenCm. */
+    public double helPoleInCm = 0.0;
+    /** Escalera helicoidal: cuanto sobresale el tubo arriba del ultimo escalon (cm). 0 = lo que sobre del largo capturado. */
+    public double helPoleTopCm = 0.0;
+    /** Escalera helicoidal (calculado): mitad del ancho de la punta plana del peldaño (union con el poste). */
+    public double helEndHalfCm = 0.0;
     /** Contorno interior (sentido antihorario, centrado) de ARCH / ROUNDED / STAIR_RAIL y cuales aristas son curvas. */
     public double[][] shapeInnerPoly = null;
     public boolean[] shapeInnerCurved = null;

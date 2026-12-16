@@ -48,7 +48,20 @@ public class BlueprintPdfExporter {
     public static File exportBlueprint(Context context, ProjectModel m, boolean includePrices) throws Exception {
         CompanyProfile company = CompanyProfile.load(context);
         PdfDocument doc = new PdfDocument();
-        int pageNo = 1;
+        writePages(doc, 1, company, m, includePrices);
+        File dir = new File(context.getCacheDir(), "planos");
+        if (!dir.exists()) dir.mkdirs();
+        File outFile = new File(dir, "Plano_ProyectoX_" + System.currentTimeMillis() + ".pdf");
+        try (FileOutputStream fos = new FileOutputStream(outFile)) {
+            doc.writeTo(fos);
+        }
+        doc.close();
+        return outFile;
+    }
+
+    /** Escribe las hojas de taller de un diseño a partir de la hoja startPage y regresa el siguiente numero de hoja. */
+    static int writePages(PdfDocument doc, int startPage, CompanyProfile company, ProjectModel m, boolean includePrices) {
+        int pageNo = startPage;
         PdfDocument.Page page = doc.startPage(new PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNo).create());
         Canvas c = page.getCanvas();
 
@@ -241,15 +254,7 @@ public class BlueprintPdfExporter {
                     m.projectName));
             doc.finishPage(page);
         }
-
-        File dir = new File(context.getCacheDir(), "planos");
-        if (!dir.exists()) dir.mkdirs();
-        File outFile = new File(dir, "Plano_ProyectoX_" + System.currentTimeMillis() + ".pdf");
-        try (FileOutputStream fos = new FileOutputStream(outFile)) {
-            doc.writeTo(fos);
-        }
-        doc.close();
-        return outFile;
+        return pageNo + 1;
     }
 
     private static void drawHeader(Canvas c, ProjectModel m, CompanyProfile co, Paint border,

@@ -23,7 +23,28 @@ public class BasicPdfExporter {
     public static File exportBasic(Context context, ProjectModel m) throws Exception {
         CompanyProfile co = CompanyProfile.load(context);
         PdfDocument doc = new PdfDocument();
-        PdfDocument.Page page = doc.startPage(new PdfDocument.PageInfo.Builder(612, 792, 1).create());
+        writePages(doc, 1, co, m, false);
+        return saveDoc(context, doc, "Diseno_ProyectoX_");
+    }
+
+    /** Guarda el documento en la carpeta de planos y lo cierra. */
+    static File saveDoc(Context context, PdfDocument doc, String prefix) throws Exception {
+        File dir = new File(context.getCacheDir(), "planos");
+        if (!dir.exists()) dir.mkdirs();
+        File outFile = new File(dir, prefix + System.currentTimeMillis() + ".pdf");
+        try (FileOutputStream fos = new FileOutputStream(outFile)) {
+            doc.writeTo(fos);
+        }
+        doc.close();
+        return outFile;
+    }
+
+    /**
+     * Escribe la(s) hoja(s) de cliente de un diseño a partir de la hoja pageNo y regresa el siguiente numero de hoja.
+     * signature = true: lleva la leyenda de conformidad y los dos espacios de firma (PDF de cliente de un proyecto).
+     */
+    static int writePages(PdfDocument doc, int pageNo, CompanyProfile co, ProjectModel m, boolean signature) {
+        PdfDocument.Page page = doc.startPage(new PdfDocument.PageInfo.Builder(612, 792, pageNo).create());
         Canvas c = page.getCanvas();
 
         Paint border = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -83,7 +104,7 @@ public class BasicPdfExporter {
         c.drawText("Fecha: " + dateStr, 580, 78, right);
 
         // ---------------- Dibujo grande con cotas exteriores ----------------
-        float boxL = 34f, boxT = 110f, boxR = 578f, boxB = 590f;
+        float boxL = 34f, boxT = 110f, boxR = 578f, boxB = signature ? 480f : 590f;
         c.drawRect(boxL, boxT, boxR, boxB, border);
         float[] tf = PdfDesignPainter.drawDesign(c, m, boxL, boxT, boxR, boxB, 56f, false);
         float sc = tf[0];
@@ -130,8 +151,8 @@ public class BasicPdfExporter {
         c.restore();
 
         // ---------------- Cuadro de informacion: medidas, tipo y grosor del material ----------------
-        float infoTop = 600f;
-        c.drawRect(34f, infoTop, 578f, 748f, border);
+        float infoTop = signature ? 488f : 600f;
+        c.drawRect(34f, infoTop, 578f, signature ? 628f : 748f, border);
         bold.setTextSize(12f);
         c.drawText("MEDIDAS TOTALES DEL DISEÑO", 44f, infoTop + 20f, bold);
 
@@ -184,6 +205,8 @@ public class BasicPdfExporter {
             c.drawText("Relleno: sin relleno (solo marco)", colL, iy, body);
         }
 
+        if (signature) drawConformity(c, co, m);
+
         // ---------------- Pie con datos de la empresa ----------------
         if (co.hasText()) {
             StringBuilder foot = new StringBuilder();
@@ -198,22 +221,77 @@ public class BasicPdfExporter {
         }
 
         doc.finishPage(page);
+        int next = pageNo + 1;
 
         if (m.shape.isHelical()) {
             // Escalera helicoidal: segunda hoja con la escalera completa (vista aerea, de lado y alturas).
-            PdfDocument.Page page2 = doc.startPage(new PdfDocument.PageInfo.Builder(612, 792, 2).create());
+            PdfDocument.Page page2 = doc.startPage(new PdfDocument.PageInfo.Builder(612, 792, next).create());
             HelicalOverview.drawPage(page2.getCanvas(), m, "ESCALERA COMPLETA — " + m.projectName);
             doc.finishPage(page2);
+            next++;
+        }
+        return next;
+    }
+
+    /** Leyenda de conformidad del cliente y dos espacios de firma lado a lado (cliente y contratista / empresa). */
+    private static void drawConformity(Canvas c, CompanyProfile co, ProjectModel m) {
+        Paint head = new Paint(Paint.ANTI_ALIAS_FLAG);
+        head.setColor(Color.BLACK);
+        head.setFakeBoldText(true);
+        head.setTextSize(9.5f);
+        Paint txt = new Paint(Paint.ANTI_ALIAS_FLAG);
+        txt.setColor(Color.DKGRAY);
+        txt.setTextSize(8.3f);
+        float y = 642f;
+        c.drawText("CONFORMIDAD Y AUTORIZACIÓN DEL DISEÑO", 44f, y, head);
+        String legend = "El presente diseño, con las medidas, materiales y características aquí indicadas, corresponde al "
+                + "producto final autorizado. Con su firma, el cliente manifiesta que lo revisó, que está de acuerdo con él "
+                + "y que autoriza su fabricación e instalación tal como se muestra. Cualquier cambio posterior deberá "
+                + "solicitarse y acordarse por escrito entre ambas partes, y podrá modificar el costo y el tiempo de entrega.";
+        y += 12f;
+        for (String line : wrap(legend, txt, 524f)) {
+            c.drawText(line, 44f, y, txt);
+            y += 10.5f;
         }
 
-        File dir = new File(context.getCacheDir(), "planos");
-        if (!dir.exists()) dir.mkdirs();
-        File outFile = new File(dir, "Diseno_ProyectoX_" + System.currentTimeMillis() + ".pdf");
-        try (FileOutputStream fos = new FileOutputStream(outFile)) {
-            doc.writeTo(fos);
+        Paint ln = new Paint(Paint.ANTI_ALIAS_FLAG);
+        ln.setColor(Color.BLACK);
+        ln.setStyle(Paint.Style.STROKE);
+        ln.setStrokeWidth(0.8f);
+        Paint lab = new Paint(Paint.ANTI_ALIAS_FLAG);
+        lab.setColor(Color.BLACK);
+        lab.setFakeBoldText(true);
+        lab.setTextSize(8.5f);
+        lab.setTextAlign(Paint.Align.CENTER);
+        Paint sm = new Paint(Paint.ANTI_ALIAS_FLAG);
+        sm.setColor(Color.GRAY);
+        sm.setTextSize(7.2f);
+        sm.setTextAlign(Paint.Align.CENTER);
+        float lineY = 730f;
+        c.drawLine(60f, lineY, 280f, lineY, ln);
+        c.drawLine(332f, lineY, 552f, lineY, ln);
+        c.drawText("ACEPTACIÓN DEL CLIENTE", 170f, lineY + 10f, lab);
+        c.drawText("CONTRATISTA / EMPRESA", 442f, lineY + 10f, lab);
+        c.drawText("Nombre, firma y fecha", 170f, lineY + 19f, sm);
+        String emp = co.name.isEmpty() ? m.workshopName : co.name;
+        c.drawText(PdfDesignPainter.fit(emp + " · Nombre, firma y fecha", sm, 220f), 442f, lineY + 19f, sm);
+    }
+
+    /** Parte un texto en renglones que quepan en maxW. */
+    private static java.util.List<String> wrap(String text, Paint p, float maxW) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        StringBuilder line = new StringBuilder();
+        for (String w : text.split(" ")) {
+            String cand = line.length() == 0 ? w : line + " " + w;
+            if (p.measureText(cand) > maxW && line.length() > 0) {
+                out.add(line.toString());
+                line = new StringBuilder(w);
+            } else {
+                line = new StringBuilder(cand);
+            }
         }
-        doc.close();
-        return outFile;
+        if (line.length() > 0) out.add(line.toString());
+        return out;
     }
 
     private static String lenText(double cm) {

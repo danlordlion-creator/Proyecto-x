@@ -514,9 +514,16 @@ public class GeometryEngine {
         double c = Math.cos(half);
         double tn = Math.tan(half);
         m.helStepAngleDeg = Math.toDegrees(2.0 * half);
-        double poleLen = Math.max(rise, m.helPoleLenCm);
+        double poleIn = Math.max(rise, m.helPoleInCm > 0.0 ? m.helPoleInCm : m.helPoleLenCm);
+        if (m.helPoleInCm > 0.0) m.helPoleInCm = poleIn;
+        m.helSteps = Math.max(1, (int) Math.floor(poleIn / rise + 1e-9));
+        double poleLen = poleIn;
+        if (m.helPoleTopCm > 0.0) {
+            // Solo la parte de arriba: el tubo sobresale esa medida arriba de la cara del ultimo escalon
+            // (el tubo arranca arriba de su placa; las alturas se miden desde el piso).
+            poleLen = Math.max(rise, m.helSteps * rise - m.plateThickCm + m.helPoleTopCm);
+        }
         m.helPoleLenCm = poleLen;
-        m.helSteps = Math.max(1, (int) Math.floor(poleLen / rise + 1e-9));
         double rho = HEL_POLE_OD_CM / 2.0;
 
         // Angulo del marco: el lado mas ancho va hacia arriba (para pisar); el angosto cuelga hacia abajo.
@@ -531,45 +538,61 @@ public class GeometryEngine {
 
         double yc = R * c;
         double yi = yc - fl;
-        double xb = yi * tn;
-        double tOut = yi / c;
-        double tIn = (yi - fl * s) / c;
-        double ux = s;
-        double uy = c;
-        double nx = -c;
-        double ny = s;
+        // Union al poste: punta PLANA (ya no termina en punta). Los dos lados bajan hasta una base recta que se apoya
+        // en el tubo central (y = rho) y se juntan sobre la linea de centro (x = 0) en un tramo recto, sin traslaparse.
+        double yB = rho;
+        double hb = fl;
+        double dxS = s;
+        double dyS = c;
+        for (int it = 0; it < 12; it++) {
+            double ex = R * s - hb;
+            double ey = yc - yB;
+            double el = Math.max(1e-6, Math.hypot(ex, ey));
+            dxS = ex / el;
+            dyS = ey / el;
+            // La union sobre la linea de centro mide lo mismo que la pestaña del angulo.
+            hb = Math.max(0.5, Math.min(R * s - 0.5, fl * (1.0 - dxS) / Math.max(1e-6, dyS)));
+        }
+        double exF = R * s - hb;
+        double eyF = yc - yB;
+        double elF = Math.max(1e-6, Math.hypot(exF, eyF));
+        dxS = exF / elF;
+        dyS = eyF / elF;
+        m.helEndHalfCm = hb;
+        double nx = -dyS;
+        double ny = dxS;
+        // Borde de adentro de cada lado (a lo ancho de la pestaña).
+        double ix0 = hb + fl * nx;
+        double iy0 = yB + fl * ny;
         // Esquinas del frente: inglete a la bisectriz (de la esquina exterior a donde se cruzan los bordes de adentro).
-        double xIn = tIn * ux + fl * nx;
-        // Union al poste: los dos lados se juntan sobre la linea de centro (x = 0), sin traslaparse, con corte recto;
-        // la punta de cada lado toca el tubo central.
-        double ySeam = Math.min(fl / Math.max(1e-6, s), yi - 0.1);
+        double xIn = ix0 + ((yi - iy0) / dyS) * dxS;
+        double ySeam = (dxS > 1e-6) ? iy0 + (-ix0 / dxS) * dyS : yi - 0.1;
+        ySeam = Math.max(yB + 0.05, Math.min(yi - 0.1, ySeam));
         double[][] cFront = {{-xIn, yi}, {xIn, yi}, {R * s, yc}, {-R * s, yc}};
-        double[][] cRight = (ySeam > rho + 0.05)
-                ? new double[][]{{rho * ux, rho * uy}, {R * ux, R * uy}, {xIn, yi}, {0.0, ySeam}, {0.0, rho}}
-                : new double[][]{{rho * ux, rho * uy}, {R * ux, R * uy}, {xIn, yi}, {0.0, rho}};
+        double[][] cRight = {{0.0, yB}, {hb, yB}, {R * s, yc}, {xIn, yi}, {0.0, ySeam}};
         double[][] cLeft = mirrorRev(cRight);
-        double lenSide = Math.max(1.0, R - rho * c);
+        double lenSide = Math.max(1.0, elF);
         double lenFront = 2.0 * R * s;
-        double halfDeg = Math.toDegrees(half);
-        // Grado ideal de cada esquina = mitad del angulo de la esquina (frente: 90° - medio giro; centro: el giro completo).
-        double tubF = (90.0 - halfDeg) / 2.0;
-        double tubC = halfDeg;
+        double sideDeg = Math.toDegrees(Math.asin(Math.max(0.0, Math.min(1.0, dxS))));
+        // Grado ideal de cada esquina = mitad del angulo de la esquina (frente: 90° - inclinacion del lado).
+        double tubF = (90.0 - sideDeg) / 2.0;
+        // Punta plana: base recta (contra el tubo) y union con el otro lado sobre la linea de centro.
+        double tubB = 90.0 - sideDeg;
+        double tubC = sideDeg;
         String dSide = String.format(Locale.US,
-                "Ext. A (centro, unión con el otro lado): %.1f° tubo (%.1f° tronz.), corte recto sobre la línea de centro, juntos sin traslapar; la punta toca el tubo central | Ext. B (esquina del frente): %.1f° tubo (%.1f° tronz.), inglete [Lados del peldaño]",
-                tubC, 90.0 - tubC, tubF, 90.0 - tubF);
+                "Ext. A (centro, punta plana contra el tubo): base recta %.1f° tubo (%.1f° tronz.) y unión con el otro lado sobre la línea de centro %.1f° tubo (%.1f° tronz.), juntos sin traslapar | Ext. B (esquina del frente): %.1f° tubo (%.1f° tronz.), inglete [Lados del peldaño]",
+                tubB, 90.0 - tubB, tubC, 90.0 - tubC, tubF, 90.0 - tubF);
         String dFront = String.format(Locale.US,
                 "Ext. A/B (esquinas): %.1f° tubo (%.1f° tronz.), inglete [Frente del peldaño]", tubF, 90.0 - tubF);
         double yMidF = yc - fl / 2.0;
-        double xMidF = yMidF * tn;
-        double tMid = (tOut + tIn) / 2.0;
-        double tAx = Math.max(rho, (fl / 2.0) * c / Math.max(1e-6, s));
-        m.outerSegments.add(makeStraightPiece(m, lenSide, dSide,
-                tAx * ux + (fl / 2.0) * nx, tAx * uy + (fl / 2.0) * ny,
-                tMid * ux + (fl / 2.0) * nx, tMid * uy + (fl / 2.0) * ny, cRight));
+        double xMidF = hb + (yMidF - yB) * dxS / dyS;
+        double mx0 = hb + (fl / 2.0) * nx;
+        double my0 = yB + (fl / 2.0) * ny;
+        double axA = mx0 + ((yB - my0) / dyS) * dxS;
+        double axB = mx0 + ((yMidF - my0) / dyS) * dxS;
+        m.outerSegments.add(makeStraightPiece(m, lenSide, dSide, axA, yB, axB, yMidF, cRight));
         m.outerSegments.add(makeStraightPiece(m, lenFront, dFront, -xMidF, yMidF, xMidF, yMidF, cFront));
-        m.outerSegments.add(makeStraightPiece(m, lenSide, dSide,
-                -(tAx * ux + (fl / 2.0) * nx), tAx * uy + (fl / 2.0) * ny,
-                -(tMid * ux + (fl / 2.0) * nx), tMid * uy + (fl / 2.0) * ny, cLeft));
+        m.outerSegments.add(makeStraightPiece(m, lenSide, dSide, -axA, yB, -axB, yMidF, cLeft));
         addFrameRow(m, 2, lenSide, dSide);
         addFrameRow(m, 1, lenFront, dFront);
 
@@ -578,10 +601,15 @@ public class GeometryEngine {
         // llega solo hasta el borde interior de la pestaña (ancho del ala); con otros perfiles llega a la pared del ala colgante.
         boolean solFlush = m.infillSolera || m.altSolera;
         double dIn = solFlush ? fl : tl;
-        double yp = rho + 0.5;
         double ytp = yc - dIn;
-        double xbp = Math.max(0.05, (s * yp - dIn) / c);
-        double xtp = Math.max(xbp + 0.1, (s * ytp - dIn) / c);
+        // Orilla del interior: paralela al borde de afuera de cada lado, dIn hacia adentro (sigue la punta plana).
+        double kx = dxS / dyS;
+        double x0In = hb - dIn / dyS;
+        double yp = yB + 0.5;
+        if (x0In + 0.5 * kx < 0.05 && kx > 1e-6) yp = yB + (0.05 - x0In) / kx;
+        yp = Math.min(yp, ytp - 1.0);
+        double xbp = Math.max(0.05, x0In + (yp - yB) * kx);
+        double xtp = Math.max(xbp + 0.1, x0In + (ytp - yB) * kx);
         List<double[]> v = new ArrayList<>();
         List<Boolean> cv = new ArrayList<>();
         v.add(new double[]{-xbp, yp});
@@ -594,9 +622,9 @@ public class GeometryEngine {
         m.innerHeightCm = ytp - yp;
 
         m.cornerAngleSummary = String.format(Locale.US,
-                "Escalera helicoidal | %d peldaños, cada uno gira %.1f° y sube %s | Diámetro desde arriba %s | Ángulo con la cara ancha (%s) hacia arriba | Poste central: tubo 4\" ced. 40 de %s | Cortes: esquinas del frente %.1f° tubo (%.1f° tronz.), unión al centro %.1f° tubo (%.1f° tronz.)",
+                "Escalera helicoidal | %d peldaños, cada uno gira %.1f° y sube %s | Diámetro desde arriba %s | Ángulo con la cara ancha (%s) hacia arriba | Poste central: tubo 4\" ced. 40 de %s | Cortes: esquinas del frente %.1f° tubo (%.1f° tronz.), punta plana de %s contra el tubo: base %.1f° tubo (%.1f° tronz.) y unión al centro %.1f° tubo (%.1f° tronz.)",
                 m.helSteps, m.helStepAngleDeg, fmtLen(m, rise), fmtLen(m, diam), fmtLen(m, fl), fmtLen(m, poleLen),
-                tubF, 90.0 - tubF, tubC, 90.0 - tubC);
+                tubF, 90.0 - tubF, fmtLen(m, 2.0 * hb), tubB, 90.0 - tubB, tubC, 90.0 - tubC);
     }
 
     /** Multiplica las piezas de un peldaño por la cantidad de peldaños y agrega el poste central y su placa. */

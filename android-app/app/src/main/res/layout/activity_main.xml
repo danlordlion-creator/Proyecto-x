@@ -631,6 +631,19 @@
                 android:textColorHint="#64748B" />
 
             <EditText
+                android:id="@+id/etHelPoleTop"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="4dp"
+                android:background="#1E293B"
+                android:hint="Sobresale arriba del último escalón (cm)"
+                android:inputType="numberDecimal"
+                android:padding="8dp"
+                android:text=""
+                android:textColor="#FFFFFF"
+                android:textColorHint="#64748B" />
+
+            <EditText
                 android:id="@+id/etHelPolePrice"
                 android:layout_width="match_parent"
                 android:layout_height="44dp"
@@ -1116,6 +1129,92 @@
                 android:paddingEnd="4dp"
                 android:text="Generar PDF de Cliente"
                 android:textColor="#0F172A"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="GESTOR DE PROYECTOS"
+            android:textColor="#F59E0B"
+            android:textStyle="bold"
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/tvActiveProject"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Proyecto activo: ninguno"
+            android:textColor="#38BDF8"
+            android:textSize="12sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="6dp">
+
+            <Button
+                android:id="@+id/btnProjectNew"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:backgroundTint="#334155"
+                android:maxLines="1"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:text="Nuevo proyecto"
+                android:textColor="#F8FAFC"
+                android:textSize="11sp" />
+
+            <Button
+                android:id="@+id/btnProjectPick"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:layout_marginStart="8dp"
+                android:backgroundTint="#334155"
+                android:maxLines="1"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:text="Elegir proyecto"
+                android:textColor="#F8FAFC"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="6dp"
+            android:layout_marginBottom="20dp">
+
+            <Button
+                android:id="@+id/btnDesignSave"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:backgroundTint="#F59E0B"
+                android:maxLines="2"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:text="Guardar diseño en proyecto"
+                android:textColor="#0F172A"
+                android:textSize="11sp" />
+
+            <Button
+                android:id="@+id/btnProjectExport"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:layout_marginStart="8dp"
+                android:backgroundTint="#8B5CF6"
+                android:maxLines="2"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:text="PDFs del proyecto (Taller + Cliente)"
+                android:textColor="#FFFFFF"
                 android:textSize="11sp" />
         </LinearLayout>
 
