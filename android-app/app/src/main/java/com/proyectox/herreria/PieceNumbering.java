@@ -158,6 +158,7 @@ public final class PieceNumbering {
             row.alt = c.alt;
             row.spec = first.spec;
             row.solera = first.solera;
+            row.anchorPost = first.anchorPost;
             grouped.add(row);
         }
         m.cutList.clear();

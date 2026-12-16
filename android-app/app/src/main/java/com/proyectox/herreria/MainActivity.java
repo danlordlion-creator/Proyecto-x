@@ -234,6 +234,14 @@ public class MainActivity extends AppCompatActivity {
     private EditText etHelRise, etHelTreadWide, etHelDiam, etHelPoleLen, etHelPolePrice;
     private TextView tvHelSteps;
     private boolean prevHelical = false;
+    /** Postes de anclaje del barandal / pasamanos: cantidad y material propio. */
+    private View llPostBlock, llPostMat;
+    private Button btnPostMinus, btnPostPlus;
+    private TextView tvPostCount, tvPostInfo;
+    private CheckBox cbPostOther;
+    private Spinner spPostType, spPostSize, spPostGauge;
+    private EditText etPostPrice;
+    private MaterialPicker postPicker;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -319,6 +327,17 @@ public class MainActivity extends AppCompatActivity {
         llMeasureRow = findViewById(R.id.llMeasureRow);
         llPlateBlock = findViewById(R.id.llPlateBlock);
         llHelicalBlock = findViewById(R.id.llHelicalBlock);
+        llPostBlock = findViewById(R.id.llPostBlock);
+        llPostMat = findViewById(R.id.llPostMat);
+        btnPostMinus = findViewById(R.id.btnPostMinus);
+        btnPostPlus = findViewById(R.id.btnPostPlus);
+        tvPostCount = findViewById(R.id.tvPostCount);
+        tvPostInfo = findViewById(R.id.tvPostInfo);
+        cbPostOther = findViewById(R.id.cbPostOther);
+        spPostType = findViewById(R.id.spPostType);
+        spPostSize = findViewById(R.id.spPostSize);
+        spPostGauge = findViewById(R.id.spPostGauge);
+        etPostPrice = findViewById(R.id.etPostPrice);
         tvAltLabel = findViewById(R.id.tvAltLabel);
         spPlateThick = findViewById(R.id.spPlateThick);
         spStairAngleType = findViewById(R.id.spStairAngleType);
@@ -333,6 +352,7 @@ public class MainActivity extends AppCompatActivity {
 
         setupLocaleAndUnitsSpinners();
         setupSpinners();
+        addFieldLabels();
         setupLiveTextWatchers();
         setupButtons();
         recalculateAll();
@@ -418,6 +438,22 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         s.distAdjCm += dir * shortStepCm();
+        recalculateAll();
+    }
+
+    /** Aumenta o disminuye la cantidad de postes de anclaje dentro del rango permitido (siempre quedan los 2 de los extremos). */
+    private void changePostCount(int dir) {
+        int cur = model.anchorPostsN > 0 ? model.anchorPostsN : 2;
+        int next = cur + dir;
+        int lo = Math.max(2, model.anchorPostsMin);
+        int hi = Math.max(lo, model.anchorPostsMax);
+        if (next < lo || next > hi) {
+            Toast.makeText(this, next < lo
+                    ? "No se puede: más de 2.00 m entre postes no está permitido."
+                    : "No se puede: menos de 1.20 m entre postes no está permitido.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        model.anchorPostCount = next;
         recalculateAll();
     }
 
@@ -508,6 +544,99 @@ public class MainActivity extends AppCompatActivity {
             public void onNothingSelected(AdapterView<?> parent) {
             }
         });
+    }
+
+    /** Casillas con su rotulo ya puesto: si la casilla se esconde, el rotulo tambien. */
+    private final List<View[]> labeledFields = new ArrayList<>();
+
+    /**
+     * Pone el nombre FUERA de cada casilla: nombre corto al principio (a la izquierda) si la casilla va sola en su
+     * renglon; nombre largo (o casilla en renglon compartido) arriba. Los precios llevan el signo "$" afuera.
+     */
+    private void addFieldLabels() {
+        labelField(etWidthCm, "Ancho / Diámetro", false);
+        labelField(etHeightCm, "Alto", false);
+        labelField(etCornerRadius, "Radio de las esquinas del marco", false);
+        labelField(etHelRise, "Altura de cada escalón (16 a 22 cm)", false);
+        labelField(etHelTreadWide, "Parte más ancha del peldaño (mínimo 35 cm)", false);
+        labelField(etHelDiam, "Diámetro visto desde arriba (150 a 170 cm)", false);
+        labelField(etHelPoleLen, "Largo del poste central, tubo 4 pulg. cédula 40 (cm)", false);
+        labelField(etHelPolePrice, "Precio de un tramo del tubo del poste", true);
+        labelField(etFrameGauge, "Calibre (texto libre)", false);
+        labelField(etFrameStockLen, "Largo del tramo", false);
+        labelField(etFrameStockPrice, "Precio del tramo", true);
+        labelField(etPostPrice, "Precio del tramo de postes", true);
+        labelField(etAltPrice, "Precio del tramo alterno", true);
+        labelField(etInfillPrice, "Precio del tramo", true);
+        labelField(etHubDiameter, "Núcleo Ø", false);
+        labelField(etKerfMm, "Disco (mm)", false);
+        labelField(etMinScrapCm, "Sobrante útil", false);
+        labelField(etLaborCost, "Mano de obra", true);
+        labelField(etConsumables, "Consumibles", true);
+        labelField(etPaintCost, "Pintura", true);
+        final View content = findViewById(android.R.id.content);
+        content.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+            for (View[] pr : labeledFields) {
+                int vis = pr[0].getVisibility();
+                if (pr[1].getVisibility() != vis) pr[1].setVisibility(vis);
+            }
+        });
+    }
+
+    private void labelField(EditText et, String label, boolean price) {
+        if (et == null || !(et.getParent() instanceof LinearLayout)) return;
+        LinearLayout parent = (LinearLayout) et.getParent();
+        int idx = parent.indexOfChild(et);
+        LinearLayout.LayoutParams ol = (LinearLayout.LayoutParams) et.getLayoutParams();
+        boolean alone = ol.width == android.view.ViewGroup.LayoutParams.MATCH_PARENT;
+        boolean left = alone && label.length() <= 16;
+
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(left ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        wrap.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams wl = new LinearLayout.LayoutParams(ol.width,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT, ol.weight);
+        wl.setMarginStart(ol.getMarginStart());
+        wl.setMarginEnd(ol.getMarginEnd());
+        wl.topMargin = ol.topMargin;
+        wl.bottomMargin = ol.bottomMargin;
+        wrap.setLayoutParams(wl);
+        wrap.setVisibility(et.getVisibility());
+
+        TextView tv = new TextView(this);
+        tv.setText(label);
+        tv.setTextColor(android.graphics.Color.parseColor("#CBD5E1"));
+        tv.setTextSize(11f);
+        LinearLayout row = wrap;
+        if (left) {
+            LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+            tl.setMarginEnd(dp(8));
+            wrap.addView(tv, tl);
+        } else {
+            wrap.addView(tv, new LinearLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
+            row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            wrap.addView(row, new LinearLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        if (price) {
+            TextView cur = new TextView(this);
+            cur.setText("$");
+            cur.setTextColor(android.graphics.Color.parseColor("#E2E8F0"));
+            cur.setTextSize(15f);
+            cur.setTypeface(null, android.graphics.Typeface.BOLD);
+            LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+            cl.setMarginEnd(dp(4));
+            row.addView(cur, cl);
+        }
+        parent.removeViewAt(idx);
+        row.addView(et, new LinearLayout.LayoutParams(0, ol.height, 1f));
+        parent.addView(wrap, idx);
+        labeledFields.add(new View[]{et, wrap});
     }
 
     private void setupLiveTextWatchers() {
@@ -602,6 +731,9 @@ public class MainActivity extends AppCompatActivity {
         int aSize = MaterialCatalog.sizeIndex(angleCats.get(0), "2\" x 2\"");
         int aGauge = MaterialCatalog.gaugeIndexStartingWith(angleCats.get(0).sizes.get(aSize), "1/4\"");
         anglePicker.useCats(angleCats, 0, aSize, Math.max(0, aGauge));
+
+        // Material de los postes de anclaje (por defecto igual al del marco; solo se usa si se marca "otro material").
+        postPicker = new MaterialPicker(spPostType, spPostSize, spPostGauge, null, fCat, fSize, fGauge);
 
         spPlateThick.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
                 new String[]{"1/4\" (6.35 mm)", "1/2\" (12.70 mm)"}));
@@ -901,6 +1033,26 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
+        btnPostMinus.setOnClickListener(v -> changePostCount(-1));
+        btnPostPlus.setOnClickListener(v -> changePostCount(1));
+        cbPostOther.setOnCheckedChangeListener((b, c) -> {
+            llPostMat.setVisibility(c ? View.VISIBLE : View.GONE);
+            recalculateAll();
+        });
+        etPostPrice.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int a, int b, int c) {
+            }
+
+            @Override
+            public void afterTextChanged(android.text.Editable e) {
+                if (!syncingInputs) recalculateAll();
+            }
+        });
         btnSoleraMinus.setOnClickListener(v -> changeSoleraDist(-1));
         btnSoleraPlus.setOnClickListener(v -> changeSoleraDist(1));
         btnShortMinus.setOnClickListener(v -> changeShortLen(-1));
@@ -950,6 +1102,7 @@ public class MainActivity extends AppCompatActivity {
         }
         llHelicalBlock.setVisibility(hel ? View.VISIBLE : View.GONE);
         llPlateBlock.setVisibility((hel || model.shape.isStair()) ? View.VISIBLE : View.GONE);
+        llPostBlock.setVisibility(model.shape.isStair() ? View.VISIBLE : View.GONE);
         if (hel != prevHelical) {
             prevHelical = hel;
             if (hel) {
@@ -1093,6 +1246,15 @@ public class MainActivity extends AppCompatActivity {
         model.consumablesCost = Math.max(0.0, parseDouble(etConsumables, 0.0));
         model.paintCost = Math.max(0.0, parseDouble(etPaintCost, 0.0));
         model.plateThickCm = spPlateThick.getSelectedItemPosition() == 1 ? 1.27 : ProjectModel.PLATE_THICK_CM;
+        model.postOther = cbPostOther.isChecked() && model.shape.isStair();
+        MaterialCatalog.Size pz = postPicker.size();
+        model.postProfileName = pz.profileName;
+        model.postSideAIn = pz.sideAIn;
+        model.postSideBIn = pz.sideBIn;
+        model.postMaterialDesc = pz.pdfDesc;
+        model.postRound = pz.round;
+        model.postGauge = postPicker.gaugeText();
+        model.postStockPrice = Math.max(0.0, parseDouble(etPostPrice, 380.0));
         // Escalera helicoidal: estas medidas se capturan siempre en cm.
         model.helRiseCm = parseDouble(etHelRise, 19.0);
         model.helTreadWideCm = parseDouble(etHelTreadWide, 35.0);
@@ -1109,6 +1271,13 @@ public class MainActivity extends AppCompatActivity {
                     Toast.LENGTH_SHORT).show();
         }
         syncStrokeControls();
+        if (model.shape.isStair()) {
+            tvPostCount.setText(String.valueOf(model.anchorPostsN));
+            tvPostInfo.setText(String.format(Locale.US,
+                    "Separación entre postes: %s (estándar 1.20 a 1.50 m; máximo 2.00 m). Se pueden usar de %d a %d postes.",
+                    LocalizationHelper.formatShortLength(model.anchorSpacingCm, model.unitSystem),
+                    model.anchorPostsMin, model.anchorPostsMax));
+        }
         if (model.shape.isHelical()) {
             tvHelSteps.setText(String.format(Locale.US,
                     "Peldaños calculados: %d | cada uno gira %.1f° | sube %.1f cm | ancho mayor %.1f cm | Ø %.0f cm",
@@ -1159,11 +1328,8 @@ public class MainActivity extends AppCompatActivity {
         sb.append(sr.roleTitle).append(" - ").append(sr.profileDesc).append("\n");
         sb.append(String.format(Locale.US, "  Tramos a comprar: %d (%s)\n",
                 sr.stockBarsNeeded, LocalizationHelper.formatMoney(sr.purchaseCost, model)));
-        sb.append("  Sobrante útil: ").append(LocalizationHelper.formatShortLength(sr.usableScrapCm, model.unitSystem))
-                .append(" | Merma: ").append(LocalizationHelper.formatShortLength(sr.wasteScrapCm, model.unitSystem)).append("\n");
-        for (String layout : sr.barLayouts) {
-            sb.append("  ").append(layout).append("\n");
-        }
+        sb.append(String.format(Locale.US, "  Sobran en total: %s (%d sobrante(s) de 10 cm o más; los menores no cuentan)\n",
+                LocalizationHelper.formatShortLength(sr.leftoverCm, model.unitSystem), sr.leftoverPieces));
     }
 
     /** PDF de Taller: primero se abre el editor de cotas y, al aceptar, se genera el PDF con esas cotas. */

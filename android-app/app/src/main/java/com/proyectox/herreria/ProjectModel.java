@@ -195,6 +195,8 @@ public class ProjectModel {
         public boolean shortPost = false;
         /** true = poste de anclaje (barandal de escalera): baja hasta el borde exterior del marco y lleva placa. */
         public boolean anchorPost = false;
+        /** true = el contorno ya viene calculado (poste de anclaje de en medio): no se vuelve a recortar. */
+        public boolean fixedContour = false;
         /** Pieza curva rolada (arco): radio del eje (cm) y barrido (grados). 0 = pieza recta. */
         public double arcRadiusCm = 0.0;
         public double arcSweepDeg = 0.0;
@@ -231,6 +233,8 @@ public class ProjectModel {
         public double depthCm;
         public double thickCm;
         public String label = "";
+        /** true = tapa que cubre el hueco de arriba de un poste de anclaje (cy = parte de arriba de la tapa). */
+        public boolean cap = false;
     }
 
     public static class StockResult {
@@ -243,6 +247,10 @@ public class ProjectModel {
         public double wasteScrapCm;
         public double purchaseCost;
         public double netMaterialCost;
+        /** Suma de los sobrantes de cada tramo que miden 10 cm o mas (los menores no se cuentan). */
+        public double leftoverCm;
+        /** Cuantos tramos dejan un sobrante de 10 cm o mas. */
+        public int leftoverPieces;
         public List<String> barLayouts = new ArrayList<>();
     }
 
@@ -320,6 +328,26 @@ public class ProjectModel {
     public double stairTiltDeg = 30.0;
     /** Barandal de escalera: cuanto (cm) sobresale hacia abajo el poste de anclaje (con su placa) bajo el marco principal. */
     public double anchorDropCm = 5.0;
+    /** Cantidad de postes de anclaje (con los 2 de los extremos). 0 = automatico (separacion cercana a 1.20 m). */
+    public int anchorPostCount = 0;
+    /** Resultado del calculo: cantidad usada, minimo y maximo permitidos, y separacion (cm) entre postes. */
+    public int anchorPostsN = 0;
+    public int anchorPostsMin = 0;
+    public int anchorPostsMax = 0;
+    public double anchorSpacingCm = 0.0;
+    /** Postes de anclaje con un material distinto al del resto del marco. */
+    public boolean postOther = false;
+    public String postProfileName = "";
+    public String postGauge = "";
+    public String postMaterialDesc = "";
+    public double postSideAIn = 1.0;
+    public double postSideBIn = 1.0;
+    public boolean postEdgeOn = true;
+    public boolean postRound = false;
+    public double postStockPrice = 0.0;
+    /** Medidas (cm) de los postes de anclaje ya calculadas. */
+    public double postFaceCm = 2.54;
+    public double postDepthCm = 2.54;
     /** Espesor (cm) de la placa de anclaje: 0.635 = 1/4", 1.27 = 1/2". */
     public double plateThickCm = PLATE_THICK_CM;
     /** Escalera helicoidal: altura de cada escalon (16 a 22 cm). */
@@ -409,6 +437,16 @@ public class ProjectModel {
     public MatSpec infillSpec() {
         return MatSpec.make(infillProfileName, infillGauge, infillMaterialDesc, infillSideAIn, infillSideBIn,
                 infillEdgeOn, infillRound, infillSolera, infillStockPrice, infillStockLenM);
+    }
+
+    /** Material de los postes de anclaje: el elegido aparte, o el mismo del marco. */
+    public MatSpec postSpec() {
+        if (postOther) {
+            return MatSpec.make(postProfileName, postGauge, postMaterialDesc, postSideAIn, postSideBIn,
+                    postEdgeOn, postRound, false, postStockPrice, frameStockLenM);
+        }
+        return MatSpec.make(frameProfileName, frameGauge, frameMaterialDesc, frameSideAIn, frameSideBIn,
+                frameEdgeOn, frameRound, false, frameStockPrice, frameStockLenM);
     }
 
     /** Material alterno vigente. */

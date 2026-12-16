@@ -136,7 +136,12 @@ public class BasicPdfExporter {
         c.drawText("MEDIDAS TOTALES DEL DISEÑO", 44f, infoTop + 20f, bold);
 
         blue.setTextSize(13f);
-        c.drawText("Ancho: " + lenText(extW) + "     Alto: " + lenText(extH), 44f, infoTop + 40f, blue);
+        if (m.shape.isHelical()) {
+            c.drawText("Diámetro: " + lenText(m.helDiamCm) + "     Altura: " + lenText(m.helSteps * m.helRiseCm)
+                    + "     Peldaños: " + m.helSteps, 44f, infoTop + 40f, blue);
+        } else {
+            c.drawText("Ancho: " + lenText(extW) + "     Alto: " + lenText(extH), 44f, infoTop + 40f, blue);
+        }
 
         body.setTextSize(9.5f);
         float iy = infoTop + 58f;
@@ -193,6 +198,13 @@ public class BasicPdfExporter {
         }
 
         doc.finishPage(page);
+
+        if (m.shape.isHelical()) {
+            // Escalera helicoidal: segunda hoja con la escalera completa (vista aerea, de lado y alturas).
+            PdfDocument.Page page2 = doc.startPage(new PdfDocument.PageInfo.Builder(612, 792, 2).create());
+            HelicalOverview.drawPage(page2.getCanvas(), m, "ESCALERA COMPLETA — " + m.projectName);
+            doc.finishPage(page2);
+        }
 
         File dir = new File(context.getCacheDir(), "planos");
         if (!dir.exists()) dir.mkdirs();

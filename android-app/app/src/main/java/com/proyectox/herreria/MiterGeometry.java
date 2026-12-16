@@ -59,6 +59,7 @@ public final class MiterGeometry {
                         {p.x2 - snx, p.y2 - sny}, {p.x1 - snx, p.y1 - sny}};
                 continue;
             }
+            if (p.fixedContour) continue;
             if (p.anchorPost) {
                 // Poste de anclaje: solo se corta (a inglete) contra el larguero de arriba; abajo termina recto sobre su placa.
                 List<Plane> topOnly = new ArrayList<>();

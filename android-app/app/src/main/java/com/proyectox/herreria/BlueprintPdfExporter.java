@@ -119,8 +119,13 @@ public class BlueprintPdfExporter {
             c.drawText("Verde = material alterno", drawRight - 6f, 99, altLegend);
         }
 
-        c.drawText(String.format(Locale.US, "Dimensión: %.1f x %.1f cm (%s)",
-                m.widthCm, m.heightCm, m.isOuterMeasure ? "Exterior" : "Interior"), 42, 336, dimP);
+        if (m.shape.isHelical()) {
+            c.drawText(PdfDesignPainter.fit(String.format(Locale.US, "Un peldaño de %d | Ancho mayor %.1f cm | Ø %.0f cm | Sube %.1f cm",
+                    m.helSteps, m.helTreadWideCm, m.helDiamCm, m.helRiseCm), dimP, drawRight - 50f), 42, 336, dimP);
+        } else {
+            c.drawText(String.format(Locale.US, "Dimensión: %.1f x %.1f cm (%s)",
+                    m.widthCm, m.heightCm, m.isOuterMeasure ? "Exterior" : "Interior"), 42, 336, dimP);
+        }
         if (m.clearSpacingCm > 0) {
             if (m.clearSpacingSecondCm > 0) {
                 c.drawText(String.format(Locale.US, "Luz libre: %.1f cm (sent. 1) / %.1f cm (sent. 2)",
@@ -226,6 +231,16 @@ public class BlueprintPdfExporter {
         }
 
         doc.finishPage(page);
+
+        if (m.shape.isHelical()) {
+            // Escalera helicoidal: hoja aparte con la escalera completa (vista aerea, de lado, alturas y datos).
+            pageNo++;
+            page = doc.startPage(new PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNo).create());
+            HelicalOverview.drawPage(page.getCanvas(), m, String.format(Locale.US, "%s — VISTA GENERAL DE LA ESCALERA — %s",
+                    company.name.isEmpty() ? m.workshopName.toUpperCase(Locale.US) : company.name.toUpperCase(Locale.US),
+                    m.projectName));
+            doc.finishPage(page);
+        }
 
         File dir = new File(context.getCacheDir(), "planos");
         if (!dir.exists()) dir.mkdirs();
@@ -378,8 +393,8 @@ public class BlueprintPdfExporter {
         if (includePrices) buy += "  |  " + LocalizationHelper.formatMoney(sr.purchaseCost, m);
         c.drawText(PdfDesignPainter.fitShrink(buy, smallBold, maxW, 5.5f), x, y, smallBold);
         y += 10f;
-        c.drawText(PdfDesignPainter.fitShrink(String.format(Locale.US, "Sobrante útil: %.1f cm | Merma: %.1f cm",
-                sr.usableScrapCm, sr.wasteScrapCm), small, maxW, 5.5f), x, y, small);
+        c.drawText(PdfDesignPainter.fitShrink(String.format(Locale.US, "Sobran: %.1f cm (%d de 10 cm o más)",
+                sr.leftoverCm, sr.leftoverPieces), small, maxW, 5.5f), x, y, small);
         return y + 10f;
     }
 
@@ -390,9 +405,9 @@ public class BlueprintPdfExporter {
         y += 12f;
         c.drawText(PdfDesignPainter.fit(sr.profileDesc, bodyP, maxW), x, y, bodyP);
         y += 12f;
-        c.drawText(String.format(Locale.US, "Comprar: %d tramo(s) de %.2f m", sr.stockBarsNeeded, sr.stockLengthCm / 100.0), x, y, dimP);
+        c.drawText(String.format(Locale.US, "Comprar: %d tramo(s) enteros de %.2f m", sr.stockBarsNeeded, sr.stockLengthCm / 100.0), x, y, dimP);
         y += 12f;
-        c.drawText(String.format(Locale.US, "Sobrante útil: %.1f cm | Merma: %.1f cm", sr.usableScrapCm, sr.wasteScrapCm), x, y, bodyP);
+        c.drawText(String.format(Locale.US, "Sobran: %.1f cm (%d de 10 cm o más)", sr.leftoverCm, sr.leftoverPieces), x, y, bodyP);
         if (includePrices) {
             y += 12f;
             c.drawText("Costo tramos: " + LocalizationHelper.formatMoney(sr.purchaseCost, m), x, y, bodyP);

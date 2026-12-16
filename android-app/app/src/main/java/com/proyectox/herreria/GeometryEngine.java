@@ -52,6 +52,10 @@ public class GeometryEngine {
             }
             m.innerWidthCm = Math.max(1.0, wOut - 2.0 * m.frameFaceCm);
             m.innerHeightCm = Math.max(1.0, hOut - 2.0 * m.frameFaceCm);
+            if (m.shape == ProjectModel.ShapeType.STAIR_GUARD) {
+                // Los lados son los postes de anclaje: el ancho interior se mide contra la cara de esos postes.
+                m.innerWidthCm = Math.max(1.0, wOut - 2.0 * Math.max(0.3, m.postSpec().faceCm));
+            }
             buildRectangle(m, wOut, hOut, false);
             if (m.shape == ProjectModel.ShapeType.STAIR_GUARD) buildGuardEndPosts(m, wOut, hOut);
         } else if (m.shape == ProjectModel.ShapeType.DOOR3) {
@@ -91,9 +95,19 @@ public class GeometryEngine {
         }
 
         List<Double> frameCuts = new ArrayList<>();
+        List<Double> postCuts = new ArrayList<>();
         for (ProjectModel.CutPiece cp : m.cutList) {
             if ("Marco".equals(cp.group)) {
-                for (int i = 0; i < cp.quantity; i++) frameCuts.add(cp.lengthCm);
+                for (int i = 0; i < cp.quantity; i++) {
+                    if (cp.anchorPost && m.postOther) postCuts.add(cp.lengthCm);
+                    else frameCuts.add(cp.lengthCm);
+                }
+            } else if ("Interior".equals(cp.group) && cp.anchorPost) {
+                // Postes de anclaje de en medio: con el material de los postes, o con el del marco si es el mismo.
+                for (int i = 0; i < cp.quantity; i++) {
+                    if (m.postOther) postCuts.add(cp.lengthCm);
+                    else frameCuts.add(cp.lengthCm);
+                }
             }
         }
         m.frameStockResult = optimizeStock(
@@ -114,7 +128,7 @@ public class GeometryEngine {
         String infillKey = m.infillSpec().key();
         String altKey = m.altSpec().key();
         for (ProjectModel.CutPiece cp : m.cutList) {
-            if ("Interior".equals(cp.group)) {
+            if ("Interior".equals(cp.group) && !cp.anchorPost) {
                 String k = cp.spec != null ? cp.spec.key() : (cp.alt ? altKey : infillKey);
                 for (int i = 0; i < cp.quantity; i++) {
                     if (!cp.alt && k.equals(infillKey)) {
@@ -173,6 +187,19 @@ public class GeometryEngine {
                     en.getValue(),
                     sx.stockLenM * 100.0,
                     sx.stockPrice,
+                    m.kerfMm / 10.0,
+                    m.minUsableScrapCm
+            ));
+        }
+        if (!postCuts.isEmpty()) {
+            ProjectModel.MatSpec psx = m.postSpec();
+            m.extraStockResults.add(optimizeStock(
+                    m,
+                    "Postes de anclaje",
+                    psx.profileName + " (" + psx.gauge + ")",
+                    postCuts,
+                    m.frameStockLenM * 100.0,
+                    m.postStockPrice,
                     m.kerfMm / 10.0,
                     m.minUsableScrapCm
             ));
@@ -248,44 +275,197 @@ public class GeometryEngine {
     }
 
     /**
-     * Barandal de proteccion recto: el poste de anclaje del inicio y el del final reemplazan los lados del marco;
-     * el larguero de arriba y el de abajo llegan a ellos (a tope). Los postes sobresalen por abajo "anchorDropCm"
-     * junto con su placa.
+     * Barandal de proteccion recto: postes de anclaje al inicio y al final (reemplazan los lados del marco) y, entre
+     * ellos, los que hagan falta (separacion cercana a 1.20 m); los largueros de arriba y de abajo llegan a tope
+     * por la cara interior de cada poste. Los postes sobresalen por abajo "anchorDropCm" junto con su placa.
      */
     private static void buildGuardEndPosts(ProjectModel m, double wOut, double hOut) {
-        double f = m.frameFaceCm;
-        double d = Math.max(0.0, m.anchorDropCm);
-        double hwO = wOut / 2.0;
-        double hhO = hOut / 2.0;
-        double hwI = hwO - f;
-        double hhI = hhO - f;
         m.outerSegments.clear();
         for (int i = m.cutList.size() - 1; i >= 0; i--) {
             if ("Marco".equals(m.cutList.get(i).group)) m.cutList.remove(i);
         }
-        String dRail = "Ext. A/B: 90° tubo (0° tronz.) [Largueros entre postes]";
-        String dPost = "Ext. A/B: 90° tubo (0° tronz.) [Poste de anclaje de inicio / final]";
-        double railLen = Math.max(1.0, wOut - 2.0 * f);
-        double postLen = hOut + d;
-        m.outerSegments.add(makeStraightPiece(m, railLen, dRail, -hwI, -hhO + f / 2.0, hwI, -hhO + f / 2.0,
-                new double[][]{{-hwI, -hhO}, {hwI, -hhO}, {hwI, -hhI}, {-hwI, -hhI}}));
-        ProjectModel.CutPiece pR = makeStraightPiece(m, postLen, dPost, hwO - f / 2.0, -hhO - d, hwO - f / 2.0, hhO,
-                new double[][]{{hwI, -hhO - d}, {hwO, -hhO - d}, {hwO, hhO}, {hwI, hhO}});
-        pR.anchorPost = true;
-        m.outerSegments.add(pR);
-        m.outerSegments.add(makeStraightPiece(m, railLen, dRail, hwI, hhO - f / 2.0, -hwI, hhO - f / 2.0,
-                new double[][]{{-hwI, hhI}, {hwI, hhI}, {hwI, hhO}, {-hwI, hhO}}));
-        ProjectModel.CutPiece pL = makeStraightPiece(m, postLen, dPost, -hwO + f / 2.0, -hhO - d, -hwO + f / 2.0, hhO,
-                new double[][]{{-hwO, -hhO - d}, {-hwI, -hhO - d}, {-hwI, hhO}, {-hwO, hhO}});
-        pL.anchorPost = true;
-        m.outerSegments.add(pL);
-        m.cutList.add(0, new ProjectModel.CutPiece("Marco", m.frameProfileName, 2, railLen, dRail, 0, 0, 0, 0));
-        m.cutList.add(1, new ProjectModel.CutPiece("Marco", m.frameProfileName, 2, postLen, dPost, 0, 0, 0, 0));
-        addFramePostPlate(m, pL);
-        addFramePostPlate(m, pR);
+        buildPostedFrame(m, wOut, hOut, 0.0);
+    }
+
+    private static void addPostPlate(ProjectModel m, double cx, double cy, double face, double depth) {
+        ProjectModel.Plate pl = new ProjectModel.Plate();
+        pl.cx = cx;
+        pl.cy = cy;
+        pl.widthCm = Math.max(0.3, face) + 2.0 * ProjectModel.PLATE_OVERHANG_CM;
+        pl.depthCm = Math.max(0.3, depth) + 2.0 * ProjectModel.PLATE_OVERHANG_CM;
+        pl.thickCm = m.plateThickCm;
+        m.plates.add(pl);
+    }
+
+    /** Tapa (1/8") sobre la punta de un poste de anclaje: no se ve el hueco del tubo. */
+    public static final double POST_CAP_THICK_CM = 0.3175;
+
+    private static void addPostCap(ProjectModel m, double cx, double top, double face, double depth) {
+        ProjectModel.Plate pl = new ProjectModel.Plate();
+        pl.cap = true;
+        pl.cx = cx;
+        pl.cy = top + POST_CAP_THICK_CM;
+        pl.widthCm = Math.max(0.3, face);
+        pl.depthCm = Math.max(0.3, depth);
+        pl.thickCm = POST_CAP_THICK_CM;
+        m.plates.add(pl);
+    }
+
+    /**
+     * Marco de barandal / pasamanos con postes de anclaje. th = inclinacion en grados (0 = recto).
+     * wx = ancho exterior (horizontal) entre las caras de afuera de los postes de los extremos; hv = alto (a plomo).
+     * Postes: 2 en los extremos + los de en medio. Cantidad automatica = la que deja la separacion mas cercana a
+     * 1.20 m (nunca mas de 2.00 m entre postes); el boton +/- la mueve dentro de ese rango, siempre con los 2 extremos.
+     * Largueros: a tope contra la cara interior de cada poste. Postes: corte recto arriba (con tapa) y abajo (con placa).
+     */
+    private static void buildPostedFrame(ProjectModel m, double wx, double hv, double th) {
+        double f = m.frameFaceCm;
+        double rad = Math.toRadians(th);
+        double cs = Math.cos(rad);
+        double tn = Math.tan(rad);
+        double e = f / cs;
+        ProjectModel.MatSpec ps = m.postSpec();
+        double fp = Math.max(0.3, ps.faceCm);
+        double dp = Math.max(0.3, ps.depthCm);
+        m.postFaceCm = fp;
+        m.postDepthCm = dp;
+        double d = Math.max(0.0, m.anchorDropCm);
+        double rise = wx * tn;
+        double x0 = -wx / 2.0;
+        double y0 = -(hv + rise) / 2.0;
+
+        double span = Math.max(1.0, wx - fp);
+        int nMin = Math.max(2, (int) Math.ceil(span / 200.0 - 1e-9) + 1);
+        int nMax = Math.max(nMin, (int) Math.floor(span / 120.0 + 1e-9) + 1);
+        int n = (m.anchorPostCount > 0) ? Math.max(nMin, Math.min(nMax, m.anchorPostCount)) : nMax;
+        m.anchorPostsN = n;
+        m.anchorPostsMin = nMin;
+        m.anchorPostsMax = nMax;
+        m.anchorSpacingCm = span / (n - 1);
+
+        String dRail = String.format(Locale.US,
+                "Ext. A/B: %.1f° tubo (%.1f° tronz.) [Largueros entre postes, a tope por la cara interior del poste]",
+                90.0 - th, th);
+        String dPost = "Ext. inf.: 90.0° tubo (0.0° tronz.), apoya en su placa | Ext. sup.: 90.0° tubo (0.0° tronz.), se tapa con su tapa [Poste de anclaje]";
+
+        List<double[]> endRows = new ArrayList<>();
+        List<ProjectModel.CutPiece> midPosts = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            double t = (n == 1) ? 0.0 : (double) i / (n - 1);
+            double xc = x0 + fp / 2.0 + t * span;
+            double foot = y0 + t * wx * tn - d;
+            double top = y0 + hv + (xc + fp / 2.0 - x0) * tn;
+            double len = Math.max(1.0, top - foot);
+            double[][] cont = {{xc - fp / 2.0, foot}, {xc + fp / 2.0, foot}, {xc + fp / 2.0, top}, {xc - fp / 2.0, top}};
+            boolean isEnd = (i == 0 || i == n - 1);
+            if (isEnd) {
+                ProjectModel.CutPiece pp = makeStraightPiece(m, len, dPost, xc, foot, xc, top, cont);
+                pp.profileName = ps.profileName;
+                if (m.postOther) pp.spec = ps;
+                pp.anchorPost = true;
+                m.outerSegments.add(pp);
+                boolean found = false;
+                for (double[] r : endRows) {
+                    if (Math.abs(r[0] - len) < 0.005) {
+                        r[1] += 1.0;
+                        found = true;
+                    }
+                }
+                if (!found) endRows.add(new double[]{len, 1.0});
+            } else {
+                ProjectModel.CutPiece ip = new ProjectModel.CutPiece("Interior", ps.profileName, 1, len, dPost, xc, foot, xc, top);
+                ip.spec = ps;
+                ip.anchorPost = true;
+                ip.fixedContour = true;
+                ip.contour2D = cont;
+                m.innerSegments.add(ip);
+                midPosts.add(ip);
+                ProjectModel.CutPiece row = new ProjectModel.CutPiece("Interior", ps.profileName, 1, len, dPost, 0, 0, 0, 0);
+                row.spec = ps;
+                row.anchorPost = true;
+                m.cutList.add(row);
+            }
+            addPostPlate(m, xc, foot, fp, dp);
+            addPostCap(m, xc, top, fp, dp);
+        }
+
+        // Largueros entre postes (a tope contra la cara interior de cada poste).
+        double railLen = 0.0;
+        for (int i = 0; i < n - 1; i++) {
+            double t0 = (double) i / (n - 1);
+            double t1 = (double) (i + 1) / (n - 1);
+            double xa = x0 + fp / 2.0 + t0 * span + fp / 2.0;
+            double xb = x0 + fp / 2.0 + t1 * span - fp / 2.0;
+            railLen = Math.max(1.0, (xb - xa) / cs);
+            double yBa = y0 + (xa - x0) * tn;
+            double yBb = y0 + (xb - x0) * tn;
+            double yTa = y0 + hv + (xa - x0) * tn;
+            double yTb = y0 + hv + (xb - x0) * tn;
+            m.outerSegments.add(makeStraightPiece(m, railLen, dRail, xa, yBa + e / 2.0, xb, yBb + e / 2.0,
+                    new double[][]{{xa, yBa}, {xb, yBb}, {xb, yBb + e}, {xa, yBa + e}}));
+            m.outerSegments.add(makeStraightPiece(m, railLen, dRail, xb, yTb - e / 2.0, xa, yTa - e / 2.0,
+                    new double[][]{{xa, yTa}, {xb, yTb}, {xb, yTb - e}, {xa, yTa - e}}));
+        }
+        addFrameRow(m, 2 * (n - 1), railLen, dRail);
+        for (double[] r : endRows) {
+            ProjectModel.CutPiece row = new ProjectModel.CutPiece("Marco", ps.profileName, (int) Math.round(r[1]), r[0], dPost, 0, 0, 0, 0);
+            if (m.postOther) row.spec = ps;
+            row.anchorPost = true;
+            m.cutList.add(row);
+        }
+
+        // Si el relleno es de plantilla, un barrote vertical que cae justo sobre un poste de en medio se quita.
+        if (!midPosts.isEmpty()) removeBarsUnderPosts(m, midPosts);
+
+        double xi0 = x0 + fp;
+        double xi1 = x0 + wx - fp;
+        double[] A2 = {xi0, y0 + (xi0 - x0) * tn + e};
+        double[] B2 = {xi1, y0 + (xi1 - x0) * tn + e};
+        double[] C2 = {xi1, y0 + hv + (xi1 - x0) * tn - e};
+        double[] D2 = {xi0, y0 + hv + (xi0 - x0) * tn - e};
+        m.innerWidthCm = Math.max(1.0, xi1 - xi0);
+        m.innerHeightCm = Math.max(1.0, C2[1] - A2[1]);
+
+        String what = (th > 0.01) ? String.format(Locale.US, "Pasamanos inclinado %.0f° | ", th) : "";
         m.cornerAngleSummary = String.format(Locale.US,
-                "Postes de anclaje al inicio y al final (reemplazan los lados del marco) y sobresalen %s por debajo | Largueros arriba y abajo a tope entre los postes: 90° (Tronzadora: 0°)",
-                fmtLen(m, d));
+                "%s%d postes de anclaje (sep. %s), sobresalen %s, con placa y tapa | Largueros a tope por la cara interior de los postes | Tubo: %.1f° (Tronz.: %.1f°)",
+                what, n, fmtLen(m, m.anchorSpacingCm), fmtLen(m, d), 90.0 - th, th);
+
+        if (th > 0.01) {
+            List<double[]> v = new ArrayList<>();
+            List<Boolean> cv = new ArrayList<>();
+            v.add(A2);
+            v.add(B2);
+            v.add(C2);
+            v.add(D2);
+            for (int i = 0; i < 4; i++) cv.add(false);
+            finishPoly(m, v, cv);
+        }
+    }
+
+    /** Quita los barrotes verticales de plantilla (no de pincel) que quedarian encimados en un poste de en medio. */
+    private static void removeBarsUnderPosts(ProjectModel m, List<ProjectModel.CutPiece> posts) {
+        for (int i = m.innerSegments.size() - 1; i >= 0; i--) {
+            ProjectModel.CutPiece b = m.innerSegments.get(i);
+            if (b.anchorPost || b.solera || b.sourceStrokeIndex >= 0) continue;
+            if (Math.abs(b.x2 - b.x1) > 0.3 || Math.abs(b.y2 - b.y1) < 1.0) continue;
+            double bx = (b.x1 + b.x2) / 2.0;
+            boolean hit = false;
+            for (ProjectModel.CutPiece p : posts) {
+                if (Math.abs(bx - p.x1) < (m.faceOf(b) + m.faceOf(p)) / 2.0 + 0.3) hit = true;
+            }
+            if (!hit) continue;
+            m.innerSegments.remove(i);
+            for (int k = m.cutList.size() - 1; k >= 0; k--) {
+                ProjectModel.CutPiece r = m.cutList.get(k);
+                if ("Interior".equals(r.group) && !r.anchorPost && r.alt == b.alt
+                        && Math.abs(r.lengthCm - b.lengthCm) < 0.06 && r.quantity > 0) {
+                    r.quantity--;
+                    if (r.quantity <= 0) m.cutList.remove(k);
+                    break;
+                }
+            }
+        }
     }
 
     // ------------------------------------------------------------------
@@ -387,10 +567,14 @@ public class GeometryEngine {
         addFrameRow(m, 1, lenFront, dFront);
 
         // Interior: debajo de la pestaña del angulo (los barrotes llegan hasta el ala que cuelga).
+        // Con solera de interior: la solera va por la cara interna de las pestañas (a ras con el angulo), asi que
+        // llega solo hasta el borde interior de la pestaña (ancho del ala); con otros perfiles llega a la pared del ala colgante.
+        boolean solFlush = m.infillSolera || m.altSolera;
+        double dIn = solFlush ? fl : tl;
         double yp = rho + 0.5;
-        double ytp = yc - tl;
-        double xbp = Math.max(0.05, (s * yp - tl) / c);
-        double xtp = Math.max(xbp + 0.1, (s * ytp - tl) / c);
+        double ytp = yc - dIn;
+        double xbp = Math.max(0.05, (s * yp - dIn) / c);
+        double xtp = Math.max(xbp + 0.1, (s * ytp - dIn) / c);
         List<double[]> v = new ArrayList<>();
         List<Boolean> cv = new ArrayList<>();
         v.add(new double[]{-xbp, yp});
@@ -1154,55 +1338,7 @@ public class GeometryEngine {
         m.innerWidthCm = wx - 2.0 * f;
         m.innerHeightCm = C2[1] - A2[1];
 
-        double d = Math.max(0.0, m.anchorDropCm);
-        double xr0 = x0 + wx - f;
-        double yB = y0 + rise;
-        double[][] cBottom = {{x0 + f, y0 + f * tn}, {xr0, y0 + (wx - f) * tn},
-                {xr0, y0 + (wx - f) * tn + e}, {x0 + f, y0 + f * tn + e}};
-        double[][] cTop = {{x0 + f, D[1] + f * tn}, {xr0, D[1] + (wx - f) * tn},
-                {xr0, D[1] + (wx - f) * tn - e}, {x0 + f, D[1] + f * tn - e}};
-        double[][] cLeft = {{x0, y0 - d}, {x0 + f, y0 - d}, {x0 + f, D[1] + f * tn}, {x0, D[1]}};
-        double[][] cRight = {{xr0, yB - d}, {x0 + wx, yB - d}, {C[0], C[1]}, {xr0, C[1] - f * tn}};
-        double railLen = (wx - 2.0 * f) / cs;
-        double postLenL = hv + d + f * tn;
-        double postLenR = hv + d;
-        String dRail = String.format(Locale.US, "Ext. A/B: %.1f° tubo (%.1f° tronz.) [Largueros entre postes]", 90.0 - th, th);
-        String dPostL = String.format(Locale.US,
-                "Ext. inf.: 90.0° tubo (0.0° tronz.), apoya en su placa | Ext. sup.: %.1f° tubo (%.1f° tronz.) [Poste de anclaje de inicio]",
-                90.0 - th, th);
-        String dPostR = String.format(Locale.US,
-                "Ext. inf.: 90.0° tubo (0.0° tronz.), apoya en su placa | Ext. sup.: %.1f° tubo (%.1f° tronz.) [Poste de anclaje del final]",
-                90.0 - th, th);
-        m.outerSegments.add(makeStraightPiece(m, railLen, dRail, x0 + f, y0 + f * tn + e / 2.0,
-                xr0, y0 + (wx - f) * tn + e / 2.0, cBottom));
-        ProjectModel.CutPiece pR = makeStraightPiece(m, postLenR, dPostR, xr0 + f / 2.0, yB - d,
-                xr0 + f / 2.0, C[1] - (f / 2.0) * tn, cRight);
-        pR.anchorPost = true;
-        m.outerSegments.add(pR);
-        m.outerSegments.add(makeStraightPiece(m, railLen, dRail, xr0, D[1] + (wx - f) * tn - e / 2.0,
-                x0 + f, D[1] + f * tn - e / 2.0, cTop));
-        ProjectModel.CutPiece pL = makeStraightPiece(m, postLenL, dPostL, x0 + f / 2.0, y0 - d,
-                x0 + f / 2.0, D[1] + (f / 2.0) * tn, cLeft);
-        pL.anchorPost = true;
-        m.outerSegments.add(pL);
-        addFrameRow(m, 2, railLen, dRail);
-        addFrameRow(m, 1, postLenL, dPostL);
-        addFrameRow(m, 1, postLenR, dPostR);
-        addFramePostPlate(m, pL);
-        addFramePostPlate(m, pR);
-
-        m.cornerAngleSummary = String.format(Locale.US,
-                "Pasamanos inclinado %.0f° | Postes de anclaje al inicio y al final (reemplazan los lados del marco) y sobresalen %s por debajo | Largueros a tope entre los postes | Tubo: %.1f° (Tronzadora: %.1f°)",
-                th, fmtLen(m, d), 90.0 - th, th);
-
-        List<double[]> v = new ArrayList<>();
-        List<Boolean> cv = new ArrayList<>();
-        v.add(A2);
-        v.add(B2);
-        v.add(C2);
-        v.add(D2);
-        for (int i = 0; i < 4; i++) cv.add(false);
-        finishPoly(m, v, cv);
+        buildPostedFrame(m, wx, hv, th);
     }
 
     private static String tagForRot(double rotDeg) {
@@ -1460,6 +1596,7 @@ public class GeometryEngine {
         if (m.plates.isEmpty()) return;
         List<double[]> kinds = new ArrayList<>();
         for (ProjectModel.Plate p : m.plates) {
+            if (p.cap) continue;
             boolean found = false;
             for (double[] k : kinds) {
                 if (Math.abs(k[0] - p.widthCm) < 0.05 && Math.abs(k[1] - p.depthCm) < 0.05) {
@@ -1478,7 +1615,7 @@ public class GeometryEngine {
             double[] k = kinds.get(i);
             String label = "P" + (i + 1);
             for (ProjectModel.Plate p : m.plates) {
-                if (Math.abs(k[0] - p.widthCm) < 0.05 && Math.abs(k[1] - p.depthCm) < 0.05) p.label = label;
+                if (!p.cap && Math.abs(k[0] - p.widthCm) < 0.05 && Math.abs(k[1] - p.depthCm) < 0.05) p.label = label;
             }
             String desc = String.format(Locale.US,
                     "Placa de acero %s: %s x %s | Sobresale 1\" (2.54 cm) a cada lado del poste | Corte recto, soldar al pie del poste",
@@ -1488,6 +1625,25 @@ public class GeometryEngine {
             row.number = i + 1;
             row.label = label;
             m.cutList.add(row);
+        }
+        int caps = 0;
+        double cw = 0.0;
+        double cd = 0.0;
+        for (ProjectModel.Plate p : m.plates) {
+            if (!p.cap) continue;
+            caps++;
+            cw = Math.max(cw, p.widthCm);
+            cd = Math.max(cd, p.depthCm);
+        }
+        if (caps > 0) {
+            String descC = String.format(Locale.US,
+                    "Tapa de acero 1/8\" (3.18 mm): %s x %s | Corte recto, soldar sobre la punta del poste para tapar el hueco del tubo",
+                    fmtLen(m, cw), fmtLen(m, cd));
+            ProjectModel.CutPiece rowC = new ProjectModel.CutPiece("Placa", "Tapa acero 1/8\"", caps,
+                    Math.max(cw, cd), descC, 0, 0, 0, 0);
+            rowC.number = kinds.size() + 1;
+            rowC.label = "C1";
+            m.cutList.add(rowC);
         }
     }
 
@@ -3205,6 +3361,10 @@ public class GeometryEngine {
         res.stockBarsNeeded = remainingPerBar.size();
         for (int i = 0; i < remainingPerBar.size(); i++) {
             double rem = remainingPerBar.get(i);
+            if (rem >= 10.0) {
+                res.leftoverCm += rem;
+                res.leftoverPieces++;
+            }
             if (rem >= minUsableScrapCm) {
                 res.usableScrapCm += rem;
             } else {

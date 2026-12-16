@@ -345,7 +345,7 @@ public class Workshop3DView extends View {
             }
             if (seg.contour2D != null && seg.contour2D.length >= 3) {
                 // Contorno real con cortes a inglete: cada pieza empata con la vecina.
-                addPrismFromPoly(outerQuads, seg.contour2D, frameDepth / 2.0, rx, ry, scale, cx, cy,
+                addPrismFromPoly(outerQuads, seg.contour2D, (seg.anchorPost ? Math.max(0.3, model.postDepthCm) : frameDepth) / 2.0, rx, ry, scale, cx, cy,
                         Color.parseColor("#CBD5E1"), Color.parseColor("#64748B"), Color.parseColor("#1E293B"));
             } else {
                 addExtendedBarQuads(outerQuads, seg.x1, seg.y1, seg.x2, seg.y2,
@@ -389,7 +389,7 @@ public class Workshop3DView extends View {
             boolean pRound = model.roundOf(seg);
             double pFace = Math.max(model.faceOf(seg), 0.3);
             double pDepth = Math.max(model.depthOf(seg), 0.3);
-            int cMain = Color.parseColor(seg.alt ? "#34D399" : (isAngled ? "#F59E0B" : "#FBBF24"));
+            int cMain = Color.parseColor(seg.anchorPost ? "#CBD5E1" : (seg.alt ? "#34D399" : (isAngled ? "#F59E0B" : "#FBBF24")));
             int cSide = Color.parseColor(seg.alt ? "#047857" : "#B45309");
             int cEdge = Color.parseColor(seg.alt ? "#022C22" : "#451A03");
             if (pRound) {
@@ -622,7 +622,10 @@ public class Workshop3DView extends View {
                     poly = new double[][]{{seg.x1 + nx, seg.y1 + ny}, {seg.x2 + nx, seg.y2 + ny},
                             {seg.x2 - nx, seg.y2 - ny}, {seg.x1 - nx, seg.y1 - ny}};
                 }
-                addSolidXZ(quads, stepPoly(poly, phi), yLt - bd, yLt, yMid, rx, ry, scale, cx, cy,
+                // Solera: va en el mismo plano de la pestaña del angulo (a ras por arriba); los demas perfiles, debajo de ella.
+                boolean flat = (seg.spec != null) ? seg.spec.solera : (seg.alt ? model.altSolera : model.infillSolera);
+                double zTop = flat ? yTop : yLt;
+                addSolidXZ(quads, stepPoly(poly, phi), zTop - bd, zTop, yMid, rx, ry, scale, cx, cy,
                         cBarTop, cBarSide, cBarEdge);
             }
         }
