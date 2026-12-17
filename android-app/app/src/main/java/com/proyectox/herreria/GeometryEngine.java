@@ -211,6 +211,18 @@ public class GeometryEngine {
                     m.minUsableScrapCm
             ));
         }
+        if (m.shape.isCube() && m.cubeData != null && !m.cubeData.skirtCuts.isEmpty()) {
+            m.extraStockResults.add(optimizeStock(
+                    m,
+                    "Solera alrededor de las patas",
+                    m.cubeSkirtProfileName + " (" + m.cubeSkirtGauge + ")",
+                    m.cubeData.skirtCuts,
+                    m.frameStockLenM * 100.0,
+                    m.cubeSkirtPrice,
+                    m.kerfMm / 10.0,
+                    m.minUsableScrapCm
+            ));
+        }
         if (m.shape.isHelical()) {
             List<Double> poleCuts = new ArrayList<>();
             poleCuts.add(m.helPoleLenCm);
@@ -1057,7 +1069,7 @@ public class GeometryEngine {
         return c;
     }
 
-    private static void appendCustomStrokes(ProjectModel m, double inW, double inH) {
+    static void appendCustomStrokes(ProjectModel m, double inW, double inH) {
         if (m.customStrokes.isEmpty()) return;
         double hw = inW / 2.0;
         double hh = inH / 2.0;
@@ -2110,7 +2122,7 @@ public class GeometryEngine {
     private static double curCircleR = 0.0;
 
     private static double[][] innerPolygonOf(ProjectModel m) {
-        if (m.shape.isBoxShape()) return null;
+        if (m.shape.isBoxShape() || m.shape.isCube()) return null;
         if (m.shape.isCustomPoly()) return m.shapeInnerPoly;
         int n = m.shape.sides;
         double f = m.frameFaceCm;
@@ -3915,6 +3927,69 @@ public class GeometryEngine {
         double ny = ux;
         double targetProj = nx * baseX + ny * baseY;
         return cell.findBestAnchorAtProj(targetProj, ux, uy, nx, ny, walls, effHalfBar);
+    }
+
+    // ------------------------------------------------------------------
+    // Cubo / cajon: el pincel sobre una cara (puerta o paredes)
+    // ------------------------------------------------------------------
+
+    /**
+     * Genera los grupos del pincel de una cara del cubo (0 = puerta, 1 = paredes) en un hueco de w x h cm. Los trazos del
+     * cubo estan en fraccion del hueco: se estiran a esta cara. Los demas grupos quedan vacios para conservar su numero.
+     * cap[0] = maximo de piezas que caben en el grupo activo (si es de esta cara).
+     */
+    static List<ProjectModel.CutPiece> cubePanelPieces(ProjectModel m, int face, double w, double h, int[] cap) {
+        List<ProjectModel.CustomStroke> saved = new ArrayList<>(m.customStrokes);
+        List<ProjectModel.CutPiece> savedSeg = new ArrayList<>(m.innerSegments);
+        double savedGap = m.clearSpacingCm;
+        String savedAdv = m.spacingAdvisory;
+        int savedCap = m.maxAllowedCopiesForActiveStroke;
+        // El pincel tambien deja renglones sueltos en la lista: en el cubo la lista se arma agrupada (CubeBox).
+        int savedRows = m.cutList.size();
+        List<ProjectModel.CutPiece> out = new ArrayList<>();
+        try {
+            m.customStrokes.clear();
+            boolean any = false;
+            for (ProjectModel.CustomStroke s : saved) {
+                ProjectModel.CustomStroke t = new ProjectModel.CustomStroke();
+                if (s.cubeFace == face) {
+                    any = true;
+                    t.spec = s.spec;
+                    t.altSpec = s.altSpec;
+                    t.solera = s.solera;
+                    t.distAdjCm = s.distAdjCm;
+                    t.copies = s.copies;
+                    t.angleOffsetDeg = s.angleOffsetDeg;
+                    t.skippedIndices.addAll(s.skippedIndices);
+                    t.postMode = s.postMode;
+                    t.shortLenCm = s.shortLenCm;
+                    t.altMaterial = s.altMaterial;
+                    t.cubeFace = s.cubeFace;
+                    for (double[] p : s.pointsCm) t.pointsCm.add(new double[]{p[0] * w, p[1] * h});
+                }
+                m.customStrokes.add(t);
+            }
+            if (!any) return out;
+            m.innerSegments.clear();
+            appendCustomStrokes(m, w, h);
+            out.addAll(m.innerSegments);
+            int act = m.activeStrokeIndex;
+            if (cap != null && act >= 0 && act < saved.size() && saved.get(act).cubeFace == face) {
+                cap[0] = Math.min(cap[0], m.maxAllowedCopiesForActiveStroke);
+                savedGap = m.clearSpacingCm;
+                savedAdv = m.spacingAdvisory;
+            }
+        } finally {
+            m.customStrokes.clear();
+            m.customStrokes.addAll(saved);
+            m.innerSegments.clear();
+            m.innerSegments.addAll(savedSeg);
+            m.clearSpacingCm = savedGap;
+            m.spacingAdvisory = savedAdv;
+            m.maxAllowedCopiesForActiveStroke = savedCap;
+            while (m.cutList.size() > savedRows) m.cutList.remove(m.cutList.size() - 1);
+        }
+        return out;
     }
 }
 

@@ -4,7 +4,7 @@ import java.util.Locale;
 
 /**
  * Artefactos / aditamentos: bisagras y cerraduras (chapas) sobre marcos cuadrados / rectangulares y de 3 lados, y
- * bisagras en la puerta del cubo / cajon (ahi el "marco" es la puerta: centro en (ox, oy), frente en z = zFront).
+ * en la puerta del cubo / cajon (ahi el "marco" es la puerta: centro en (ox, oy), frente en z = zFront).
  * Java puro (sin Android): catalogo con medidas, acomodo en el lado del marco, base para la chapa, renglones de la lista
  * y costo. La vista 3D solo dibuja lo que aqui se calcula.
  *
@@ -57,6 +57,12 @@ final class Hardware {
     static final int LOCK_BOX = 1;
     static final int LOCK_KNOB = 2;
     static final int LOCK_LEVER = 3;
+    /** Picaporte de palanca (de carrito / caja): tira con pasador cuadrado y palanca con argolla. */
+    static final int LOCK_LATCH = 4;
+    /** Pasador de barra redonda sobre placa, con su contra (pieza de espera). */
+    static final int LOCK_BOLT = 5;
+    /** Pasador con portacandado: placa, barra y contra con oreja para candado. */
+    static final int LOCK_PADBOLT = 6;
 
     /** Cerradura / chapa: medidas del cuerpo y de la base que necesita (cm). */
     static final class LockType {
@@ -98,6 +104,12 @@ final class Hardware {
                     10.0, 10.0, 6.5, 6.5, 0.0, true),
             new LockType("Picaporte / manija de palanca, roseta Ø 6.5 cm", "Base para picaporte", LOCK_LEVER,
                     10.0, 12.0, 6.5, 6.5, 0.0, true),
+            new LockType("Picaporte galvanizado de palanca con argolla (de carrito, 20 cm)", "Base para picaporte de palanca",
+                    LOCK_LATCH, 22.0, 5.0, 20.0, 2.6, 2.0, false),
+            new LockType("Pasador de barra inoxidable con contra (placa 10 x 6 cm)", "Base para pasador", LOCK_BOLT,
+                    12.0, 8.0, 10.0, 6.0, 1.6, true),
+            new LockType("Pasador galvanizado con portacandado (placa 8 x 4 cm)", "Base para pasador", LOCK_PADBOLT,
+                    10.0, 6.0, 8.0, 4.0, 1.4, false),
     };
 
     /** Resultado: medidas del marco y acomodo de bisagras y chapa. */
@@ -167,7 +179,7 @@ final class Hardware {
     /** Lados donde se puede poner: bisagra en cualquiera (abajo solo con 4 lados); chapa solo en los lados verticales. */
     static boolean sideAllowed(ProjectModel m, int side, boolean lock) {
         if (side < 0 || side > 3) return false;
-        if (m.shape.isCube()) return !lock; // en el cubo solo bisagras, en cualquier lado de la puerta
+        if (m.shape.isCube()) return !lock || side <= 1; // puerta del cubo: bisagras en cualquier lado, chapa a los lados
         if (lock) return side <= 1;
         return side != 3 || m.shape == ProjectModel.ShapeType.RECTANGLE;
     }
@@ -294,18 +306,22 @@ final class Hardware {
         }
 
         // ---- Chapa: en un lado vertical, a la altura que se pida (al centro), con su base ----
-        if (!d.cube && m.hwLockType > 0 && m.hwLockType <= LOCKS.length) {
+        if (m.hwLockType > 0 && m.hwLockType <= LOCKS.length) {
             LockType t = LOCKS[m.hwLockType - 1];
             d.lock = t;
             int side = sideAllowed(m, m.hwLockSide, true) ? m.hwLockSide : 1;
             d.lockSide = side;
             double sg = side == 1 ? 1.0 : -1.0;
             double lo = d.floorY + t.baseH / 2.0 + 0.5;
-            double hi = d.hhOut - d.face - t.baseH / 2.0 - 0.5;
-            double y = d.floorY + Math.max(0.0, m.hwLockHeightCm);
+            double hi = d.oy + d.hhOut - d.face - t.baseH / 2.0 - 0.5;
+            double want = Math.max(0.0, m.hwLockHeightCm);
+            // Puerta del cubo: si la altura pedida no cabe en la puerta, la chapa va al centro de la puerta.
+            if (d.cube && want > 2.0 * d.hhOut) want = d.hhOut;
+            double y = d.floorY + want;
             if (hi > lo) y = Math.max(lo, Math.min(hi, y));
+            else y = d.oy;
             d.lockY = y;
-            d.lockX = sg * (d.hwOut - t.baseW / 2.0);
+            d.lockX = d.ox + sg * (d.hwOut - t.baseW / 2.0);
             // Base: lo que necesita la chapa menos lo que ya da la cara del marco, mas 1 cm montado sobre el marco
             // para soldarla (ej. base de 10 cm con marco de 3 cm = placa de 8 cm).
             double overlap = Math.min(1.0, d.face);
@@ -315,15 +331,15 @@ final class Hardware {
             d.plateOn = pw > 0.5;
             d.plateThick = Math.max(0.1, gaugeMm(m.frameGauge, 3.0) / 10.0);
             if (d.plateOn) {
-                d.plateX0 = sg * inner;
-                d.plateX1 = sg * onFrame;
+                d.plateX0 = d.ox + sg * inner;
+                d.plateX1 = d.ox + sg * onFrame;
                 d.plateY0 = y - t.baseH / 2.0;
                 d.plateY1 = y + t.baseH / 2.0;
             }
             m.hardwareCost += Math.max(0.0, m.hwLockPrice);
             if (info.length() > 0) info.append("\n");
-            info.append(String.format(Locale.US, "Chapa: %s en el lado %s, centro a %s del piso", t.name,
-                    SIDE_NAMES[side], len(m, y - d.floorY)));
+            info.append(String.format(Locale.US, "Chapa: %s en el lado %s, centro a %s%s", t.name,
+                    SIDE_NAMES[side], len(m, y - d.floorY), fromBottom));
             if (d.plateOn) {
                 info.append(String.format(Locale.US, " | %s: %s x %s, espesor %.1f mm", t.baseName,
                         len(m, pw), len(m, t.baseH), d.plateThick * 10.0));
@@ -357,8 +373,9 @@ final class Hardware {
             m.cutList.add(p);
         }
         if (d.lock != null) {
-            String desc = String.format(Locale.US, "%s | Pieza comprada | Lado %s, centro a %s del piso",
-                    d.lock.name, SIDE_NAMES[d.lockSide], len(m, d.lockY - d.floorY));
+            String ref = d.cube ? "de la orilla de abajo de la puerta" : "del piso";
+            String desc = String.format(Locale.US, "%s | Pieza comprada | Lado %s, centro a %s %s",
+                    d.lock.name, SIDE_NAMES[d.lockSide], len(m, d.lockY - d.floorY), ref);
             ProjectModel.CutPiece p = new ProjectModel.CutPiece("Aditam.", "Chapa", 1, d.lock.bodyW, desc, 0, 0, 0, 0);
             p.label = "AC1";
             p.number = 1;
@@ -366,9 +383,9 @@ final class Hardware {
             if (d.plateOn) {
                 double pw = Math.abs(d.plateX1 - d.plateX0);
                 String pd = String.format(Locale.US,
-                        "%s: %s x %s, espesor %.1f mm (el del material del marco) | Por dentro del lado %s, centrada a %s del piso, montada 1 cm sobre el marco para soldar",
+                        "%s: %s x %s, espesor %.1f mm (el del material del marco) | Por dentro del lado %s, centrada a %s %s, montada 1 cm sobre el marco para soldar",
                         d.lock.baseName, len(m, pw), len(m, d.lock.baseH), d.plateThick * 10.0, SIDE_NAMES[d.lockSide],
-                        len(m, d.lockY - d.floorY));
+                        len(m, d.lockY - d.floorY), ref);
                 ProjectModel.CutPiece b = new ProjectModel.CutPiece("Base", d.lock.baseName, 1, d.lock.baseH, pd, 0, 0, 0, 0);
                 b.label = "BC1";
                 b.number = 1;

@@ -152,6 +152,11 @@ public class ProjectModel {
         public double shortLenCm = 0.0;
         /** Pincel intercalado: el grupo alterna el material elegido con el material alterno. */
         public boolean altMaterial = false;
+        /**
+         * Cubo / cajon: -1 = no es del cubo; 0 = dibujado en la puerta; 1 = dibujado en las paredes (lados, atras y
+         * abajo: el mismo diseño en las 4). En el cubo los puntos van en fraccion del hueco de la cara (-0.5 a 0.5).
+         */
+        public int cubeFace = -1;
     }
 
     public static class EndCapGeometry {
@@ -521,6 +526,17 @@ public class ProjectModel {
     /** Cubo / cajon: fondo (cm, exterior o interior segun "Medida exterior") y tamaño de la puerta (% del hueco). */
     public double cubeDepthCm = 50.0;
     public int cubeDoorPct = 100;
+    /** Patas (debajo del marco de abajo, material de los postes): largo en cm; 0 = sin patas. */
+    public double cubeLegCm = 0.0;
+    /** Soleras alrededor de las patas (por fuera): cantidad y distancia de la de abajo al piso (cm). */
+    public int cubeSkirtCount = 0;
+    public double cubeSkirtFloorCm = 10.0;
+    public String cubeSkirtProfileName = "Solera 1/8\" x 1 1/2\"";
+    public String cubeSkirtGauge = "";
+    /** Solera: grosor y ancho (pulgadas). */
+    public double cubeSkirtThickIn = 0.125;
+    public double cubeSkirtWidthIn = 1.5;
+    public double cubeSkirtPrice = 0.0;
     /** Resultado del cubo (piezas, puerta y su marco); null en las demas plantillas. */
     public CubeBox.Data cubeData = null;
 

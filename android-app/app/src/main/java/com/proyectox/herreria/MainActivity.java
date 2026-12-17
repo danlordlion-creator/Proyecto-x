@@ -286,6 +286,11 @@ public class MainActivity extends AppCompatActivity {
     private View llInfillSection, llPostCountRow, llLockBlock;
     private TextView tvPostMatLabel, tvShortLabel;
     private Button btnStrokeMinus, btnStrokePlus, btnTiltMinus, btnTiltPlus;
+    /** Cubo: solera alrededor de las patas y partes del interior que no se usan en el cubo. */
+    private View llSkirtBlock, tvSense1Label, llSecondRow;
+    private TextView tvSkirtCount, tvSkirtFloor;
+    private EditText etSkirtPrice;
+    private MaterialPicker skirtPicker;
     /** Postes de anclaje del barandal / pasamanos: cantidad y material propio. */
     private View llPostBlock, llPostMat;
     private Button btnPostMinus, btnPostPlus;
@@ -438,6 +443,12 @@ public class MainActivity extends AppCompatActivity {
         btnStrokePlus = findViewById(R.id.btnStrokePlus);
         btnTiltMinus = findViewById(R.id.btnTiltMinus);
         btnTiltPlus = findViewById(R.id.btnTiltPlus);
+        llSkirtBlock = findViewById(R.id.llSkirtBlock);
+        tvSense1Label = findViewById(R.id.tvSense1Label);
+        llSecondRow = findViewById(R.id.llSecondRow);
+        tvSkirtCount = findViewById(R.id.tvSkirtCount);
+        tvSkirtFloor = findViewById(R.id.tvSkirtFloor);
+        etSkirtPrice = findViewById(R.id.etSkirtPrice);
         tvAltLabel = findViewById(R.id.tvAltLabel);
         spPlateThick = findViewById(R.id.spPlateThick);
         spStairAngleType = findViewById(R.id.spStairAngleType);
@@ -523,11 +534,12 @@ public class MainActivity extends AppCompatActivity {
             tvBrushStrokeLabel.setText("Barrotes de la plantilla:");
             tvStrokeCount.setText(String.valueOf(model.infillCount));
         }
-        // Cubo: el boton de inclinacion es el tamaño de la puerta.
+        // Cubo: mientras no se dibuje nada, el boton de inclinacion es el tamaño de la puerta.
         boolean cube = model.shape.isCube();
-        btnTiltMinus.setText(cube ? "-" : "-5°");
-        btnTiltPlus.setText(cube ? "+" : "+5°");
-        if (cube) {
+        boolean doorTurn = cube && model.customStrokes.isEmpty();
+        btnTiltMinus.setText(doorTurn ? "-" : "-5°");
+        btnTiltPlus.setText(doorTurn ? "+" : "+5°");
+        if (doorTurn) {
             tvBrushStrokeLabel.setText("Tamaño de la puerta:");
             tvTiltAngle.setText(String.format(Locale.US, "%d%%", Math.max(CubeBox.PCT_MIN,
                     Math.min(CubeBox.PCT_MAX, model.cubeDoorPct))));
@@ -548,9 +560,13 @@ public class MainActivity extends AppCompatActivity {
                 : (model.brushPostMode == 1 ? "Poste: Corto"
                 : (model.brushPostMode == 2 ? "Poste: Corto interc." : "Poste: Anclaje")));
         btnBrushAlt.setText(model.brushAltOn ? "Interc. material: ON" : "Interc. material: OFF");
-        boolean shortActive = tpl || (s != null && (s.postMode == 1 || s.postMode == 2));
-        tvShortLabel.setText(tpl ? "Tamaño tramo corto:" : "Tamaño poste corto:");
+        // Cubo: "Tamaño poste corto" es el largo de las patas (salvo que el grupo en turno sea de postes cortos).
+        boolean legTurn = legTurn();
+        boolean shortActive = tpl || legTurn || (s != null && (s.postMode == 1 || s.postMode == 2));
+        tvShortLabel.setText(tpl ? "Tamaño tramo corto:" : (legTurn ? "Largo de las patas:" : "Tamaño poste corto:"));
         tvShortLen.setText(tpl ? LocalizationHelper.formatShortLength(model.altShortLenCm, model.unitSystem)
+                : legTurn ? (model.cubeLegCm > 0.0 ? LocalizationHelper.formatShortLength(model.cubeLegCm, model.unitSystem)
+                : "Sin patas")
                 : (shortActive ? LocalizationHelper.formatShortLength(shortLenOf(s), model.unitSystem) : "—"));
         btnShortMinus.setAlpha(shortActive ? 1f : 0.4f);
         btnShortPlus.setAlpha(shortActive ? 1f : 0.4f);
@@ -734,6 +750,7 @@ public class MainActivity extends AppCompatActivity {
         labelField(etFrameStockLen, "Largo del tramo", false);
         labelField(etFrameStockPrice, "Precio del tramo", true);
         labelField(etPostPrice, "Precio del tramo de postes", true);
+        labelField(etSkirtPrice, "Precio del tramo de solera", true);
         labelField(etAltPrice, "Precio del tramo alterno", true);
         labelField(etAltShortLen, "Largo de cada tramo corto (desde el marco)", false);
         labelField(etInfillPrice, "Precio del tramo", true);
@@ -827,6 +844,7 @@ public class MainActivity extends AppCompatActivity {
         etWidthCm.addTextChangedListener(liveWatcher);
         etHeightCm.addTextChangedListener(liveWatcher);
         etDepthCm.addTextChangedListener(liveWatcher);
+        etSkirtPrice.addTextChangedListener(liveWatcher);
         etCornerRadius.addTextChangedListener(liveWatcher);
         etLaborCost.addTextChangedListener(liveWatcher);
         etConsumables.addTextChangedListener(liveWatcher);
@@ -913,6 +931,16 @@ public class MainActivity extends AppCompatActivity {
 
         // Material de los postes de anclaje (por defecto igual al del marco; solo se usa si se marca "otro material").
         postPicker = new MaterialPicker(spPostType, spPostSize, spPostGauge, null, fCat, fSize, fGauge);
+
+        // Cubo: solera alrededor de las patas (por defecto solera de 1/8" x 1 1/2").
+        int sCat = MaterialCatalog.categoryIndex("Solera");
+        MaterialCatalog.Category sct = MaterialCatalog.CATEGORIES.get(sCat);
+        int sSize = 0;
+        for (int i = 0; i < sct.sizes.size(); i++) {
+            if (sct.sizes.get(i).profileName.equals(model.cubeSkirtProfileName)) sSize = i;
+        }
+        skirtPicker = new MaterialPicker(findViewById(R.id.spSkirtType), findViewById(R.id.spSkirtSize),
+                findViewById(R.id.spSkirtGauge), null, sCat, sSize, 0);
 
         // Escalera helicoidal: poste de union (angulo 1" x 1/8"), postes del pasamanos (PTR 3/4", igual que la baranda
         // para que la baranda salga entera en espiral), barandas
@@ -1337,7 +1365,7 @@ public class MainActivity extends AppCompatActivity {
                 changeHelTilt(-5.0);
                 return;
             }
-            if (model.shape.isCube()) {
+            if (model.shape.isCube() && model.customStrokes.isEmpty()) {
                 changeDoorSize(-1);
                 return;
             }
@@ -1359,7 +1387,7 @@ public class MainActivity extends AppCompatActivity {
                 changeHelTilt(5.0);
                 return;
             }
-            if (model.shape.isCube()) {
+            if (model.shape.isCube() && model.customStrokes.isEmpty()) {
                 changeDoorSize(1);
                 return;
             }
@@ -1551,6 +1579,35 @@ public class MainActivity extends AppCompatActivity {
             model.hwLockHeightCm = Math.max(0.0, Math.ceil(cur / 5.0) * 5.0 - 5.0);
             recalculateAll();
         });
+        // Cubo: soleras alrededor de las patas (cantidad y distancia de la de abajo al piso, de 5 en 5 cm).
+        findViewById(R.id.btnSkirtMinus).setOnClickListener(v -> {
+            int cur = model.cubeData != null ? model.cubeData.skirtN : model.cubeSkirtCount;
+            if (cur > 0) {
+                model.cubeSkirtCount = cur - 1;
+                recalculateAll();
+            }
+        });
+        findViewById(R.id.btnSkirtPlus).setOnClickListener(v -> {
+            int cur = model.cubeData != null ? model.cubeData.skirtN : model.cubeSkirtCount;
+            model.cubeSkirtCount = cur + 1;
+            recalculateAll();
+            if (model.cubeData != null && model.cubeData.skirtN <= cur) {
+                model.cubeSkirtCount = cur;
+                Toast.makeText(this, "Ya no cabe otra solera en las patas (alárgalas o baja la distancia al piso)",
+                        Toast.LENGTH_SHORT).show();
+                recalculateAll();
+            }
+        });
+        findViewById(R.id.btnSkirtFloorMinus).setOnClickListener(v -> {
+            model.cubeSkirtFloorCm = Math.max(0.0, model.cubeSkirtFloorCm - CubeBox.LEG_STEP_CM);
+            recalculateAll();
+        });
+        findViewById(R.id.btnSkirtFloorPlus).setOnClickListener(v -> {
+            model.cubeSkirtFloorCm = Math.min(Math.max(0.0, model.cubeLegCm - CubeBox.LEG_STEP_CM),
+                    model.cubeSkirtFloorCm + CubeBox.LEG_STEP_CM);
+            recalculateAll();
+        });
+
         findViewById(R.id.btnLockPlus).setOnClickListener(v -> {
             Hardware.Data hd = model.hwData;
             double cur = (hd != null && hd.lock != null) ? hd.lockY - hd.floorY : model.hwLockHeightCm;
@@ -1653,29 +1710,35 @@ public class MainActivity extends AppCompatActivity {
         boolean hel = model.shape.isHelical();
         boolean cube = model.shape.isCube();
         int gone = hel ? View.GONE : View.VISIBLE;
-        // Cubo: sin pincel ni interior; el renglon de inclinacion pasa a ser el tamaño de la puerta.
-        int noCube = (hel || cube) ? View.GONE : View.VISIBLE;
-        llBrushRow.setVisibility(noCube);
+        llBrushRow.setVisibility(gone);
         // Artefactos / aditamentos: solo en marco cuadrado / rectangular y de 3 lados.
         llHardwareBlock.setVisibility(Hardware.enabled(model) ? View.VISIBLE : View.GONE);
-        llPostRow.setVisibility(noCube);
-        llShortRow.setVisibility(noCube);
-        llInfillSection.setVisibility(cube ? View.GONE : View.VISIBLE);
+        llPostRow.setVisibility(gone);
+        llShortRow.setVisibility(gone);
         etDepthCm.setVisibility(cube ? View.VISIBLE : View.GONE);
-        llLockBlock.setVisibility(cube ? View.GONE : View.VISIBLE);
-        int strokeBtns = cube ? View.GONE : View.VISIBLE;
+        // Cubo: del interior solo se usa el material (el diseño se dibuja con el pincel en la puerta y las paredes).
+        int notCube = cube ? View.GONE : View.VISIBLE;
+        spInfillType.setVisibility(notCube);
+        tvSense1Label.setVisibility(notCube);
+        findViewById(R.id.btnMinusBar).setVisibility(notCube);
+        tvBarCount.setVisibility(notCube);
+        findViewById(R.id.btnPlusBar).setVisibility(notCube);
+        llSecondRow.setVisibility(notCube);
+        // Cubo: grupos (cantidad) solo cuando ya hay algo dibujado; antes ese renglon es el tamaño de la puerta.
+        int strokeBtns = (cube && model.customStrokes.isEmpty()) ? View.GONE : View.VISIBLE;
         btnStrokeMinus.setVisibility(strokeBtns);
         btnStrokePlus.setVisibility(strokeBtns);
         tvStrokeCount.setVisibility(strokeBtns);
+        llSkirtBlock.setVisibility(cube && model.cubeLegCm > 0.0 ? View.VISIBLE : View.GONE);
         llSizeRow.setVisibility(gone);
         llMeasureRow.setVisibility(gone);
         spFrameMaterial.setVisibility(gone);
         spFrameProfile.setVisibility(gone);
         spFrameGauge.setVisibility(gone);
         framePicker.refreshWide();
-        tvAltLabel.setVisibility(gone);
-        spAltTemplate.setVisibility(gone);
-        cbShowCenterHub.setVisibility(gone);
+        tvAltLabel.setVisibility(hel || cube ? View.GONE : View.VISIBLE);
+        spAltTemplate.setVisibility(hel || cube ? View.GONE : View.VISIBLE);
+        cbShowCenterHub.setVisibility(hel || cube ? View.GONE : View.VISIBLE);
         etHubDiameter.setVisibility(gone);
         if (hel) {
             etFrameGauge.setVisibility(View.GONE);
@@ -1694,9 +1757,12 @@ public class MainActivity extends AppCompatActivity {
         postPicker.refreshWide();
         if (cube != prevCube) {
             prevCube = cube;
+            // Los trazos del cubo van en fraccion de cada cara: no sirven en otra plantilla (ni al reves).
+            model.customStrokes.clear();
+            model.activeStrokeIndex = -1;
+            workshop3DView.setBrushMode(false, null);
+            workshop3DView.setDeletePostMode(false, null);
             if (cube) {
-                workshop3DView.setBrushMode(false, null);
-                workshop3DView.setDeletePostMode(false, null);
                 // Puerta del cubo: 2 bisagras por defecto (tubular de 1/2" si no habia), del lado izquierdo, a 5 cm.
                 model.hwHingeCount = 2;
                 model.hwHingeSide = 0;
@@ -1736,6 +1802,13 @@ public class MainActivity extends AppCompatActivity {
 
     /** Aumenta (+1) o disminuye (-1) el tamano de los postes cortos del grupo activo. */
     private void changeShortLen(int dir) {
+        if (legTurn()) {
+            // Cubo: patas de 5 en 5 cm (0 = sin patas).
+            double next = Math.max(0.0, Math.min(CubeBox.LEG_MAX_CM, model.cubeLegCm + dir * CubeBox.LEG_STEP_CM));
+            model.cubeLegCm = next;
+            recalculateAll();
+            return;
+        }
         if (templateTurn()) {
             // Plantilla intercalada: largo de los tramos cortos, de cm en cm (1/4" en pulgadas).
             double max = Math.max(2.0, Math.max(model.innerWidthCm, model.innerHeightCm) / 2.0 - 1.0);
@@ -1766,6 +1839,13 @@ public class MainActivity extends AppCompatActivity {
     private boolean templateTurn() {
         return model.altTemplate != 0 && model.customStrokes.isEmpty()
                 && !model.shape.isHelical() && !model.shape.isCube();
+    }
+
+    /** Cubo: el renglon de "Tamaño poste corto" mueve las patas, salvo que el grupo en turno sea de postes cortos. */
+    private boolean legTurn() {
+        if (!model.shape.isCube()) return false;
+        ProjectModel.CustomStroke s = activeStroke();
+        return s == null || (s.postMode != 1 && s.postMode != 2);
     }
 
     /** Cubo: agranda (+1) o achica (-1) la puerta de 5 en 5 % del hueco del frente. */
@@ -1854,9 +1934,10 @@ public class MainActivity extends AppCompatActivity {
         model.altGauge = altPicker.gaugeText();
         model.altEdgeOn = !altPicker.wide();
         model.altStockPrice = Math.max(0.0, parseDouble(etAltPrice, 240.0));
-        model.altTemplate = model.shape.isHelical() ? 0 : spAltTemplate.getSelectedItemPosition();
+        model.altTemplate = (model.shape.isHelical() || model.shape.isCube()) ? 0 : spAltTemplate.getSelectedItemPosition();
         model.altShortLenCm = Math.max(1.0, LocalizationHelper.toCmFromInput(parseDouble(etAltShortLen, 15.0), model.unitSystem));
-        etAltShortLen.setVisibility(model.shape.isHelical() || model.altTemplate == 0 ? View.GONE : View.VISIBLE);
+        etAltShortLen.setVisibility(model.shape.isHelical() || model.shape.isCube() || model.altTemplate == 0
+                ? View.GONE : View.VISIBLE);
         llAltBlock.setVisibility((altInUse() && !model.shape.isHelical()) ? View.VISIBLE : View.GONE);
 
         double rawW = parseDouble(etWidthCm, 100.0);
@@ -1898,6 +1979,12 @@ public class MainActivity extends AppCompatActivity {
         model.postGauge = postPicker.gaugeText();
         model.postEdgeOn = !postPicker.wide();
         model.postStockPrice = Math.max(0.0, parseDouble(etPostPrice, 380.0));
+        MaterialCatalog.Size kz = skirtPicker.size();
+        model.cubeSkirtProfileName = kz.profileName;
+        model.cubeSkirtGauge = skirtPicker.gaugeText();
+        model.cubeSkirtThickIn = kz.sideAIn;
+        model.cubeSkirtWidthIn = kz.sideBIn;
+        model.cubeSkirtPrice = Math.max(0.0, parseDouble(etSkirtPrice, 0.0));
         // Escalera helicoidal: estas medidas se capturan siempre en cm.
         model.helRiseCm = parseDouble(etHelRise, 19.0);
         model.helTreadWideCm = parseDouble(etHelTreadWide, 35.0);
@@ -1994,6 +2081,17 @@ public class MainActivity extends AppCompatActivity {
         tvLockHeight.setText(LocalizationHelper.formatShortLength(
                 hwd != null && hwd.lock != null ? hwd.lockY - hwd.floorY : model.hwLockHeightCm, model.unitSystem));
         tvHardwareInfo.setText(hwd == null ? "" : hwd.info);
+        if (model.shape.isCube()) {
+            CubeBox.Data cd = model.cubeData;
+            tvSkirtCount.setText(String.valueOf(cd != null ? cd.skirtN : model.cubeSkirtCount));
+            tvSkirtFloor.setText(LocalizationHelper.formatShortLength(model.cubeSkirtFloorCm, model.unitSystem));
+            llSkirtBlock.setVisibility(model.cubeLegCm > 0.0 ? View.VISIBLE : View.GONE);
+            // El renglon de grupos aparece en cuanto se dibuja algo con el pincel.
+            int sb = model.customStrokes.isEmpty() ? View.GONE : View.VISIBLE;
+            btnStrokeMinus.setVisibility(sb);
+            btnStrokePlus.setVisibility(sb);
+            tvStrokeCount.setVisibility(sb);
+        }
         if (model.shape.isHelical()) {
             tvHelSteps.setText(String.format(Locale.US,
                     "Peldaños calculados: %d | cada uno gira %.1f° | sube %.1f cm | ancho mayor %.1f cm | Ø %.0f cm",
