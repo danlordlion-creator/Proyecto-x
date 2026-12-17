@@ -39,6 +39,17 @@ public class Workshop3DView extends View {
     private final Paint faceEdgePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint seamPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint miterLinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+    /** Aditamentos: al soltar una bisagra o la chapa arrastrada, avisa el punto del marco (cm) donde se solto. */
+    public interface OnHardwareDrop {
+        void onDrop(boolean lock, double xCm, double yCm);
+    }
+
+    private OnHardwareDrop hardwareDrop;
+    /** 0 = nada, 1 = arrastrando las bisagras, 2 = arrastrando la chapa. */
+    private int hwDrag = 0;
+    private float hwDragX;
+    private float hwDragY;
     private final Paint brushPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint labelFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -168,6 +179,7 @@ public class Workshop3DView extends View {
     }
 
     private boolean handleZoomTouch(MotionEvent e) {
+        if (e.getPointerCount() == 1 && handleHardwareDrag(e)) return true;
         scaleDetector.onTouchEvent(e);
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
@@ -244,6 +256,10 @@ public class Workshop3DView extends View {
         invalidate();
     }
 
+    public void setOnHardwareDrop(OnHardwareDrop l) {
+        this.hardwareDrop = l;
+    }
+
     public boolean isBrushMode() {
         return brushMode;
     }
@@ -261,6 +277,88 @@ public class Workshop3DView extends View {
 
     public boolean isDeletePostMode() {
         return deletePostMode;
+    }
+
+    /**
+     * Arrastre de aditamentos: tocar una bisagra o la chapa y moverla; al soltar se pega al lado del marco mas cercano
+     * (lo decide la pantalla principal). true = el toque fue para el arrastre.
+     */
+    private boolean handleHardwareDrag(MotionEvent e) {
+        if (model == null || model.hwData == null || model.shape.isHelical()) return false;
+        int act = e.getActionMasked();
+        float x = e.getX();
+        float y = e.getY();
+        if (act == MotionEvent.ACTION_DOWN) {
+            int hit = hardwareHit(x, y);
+            if (hit == 0) return false;
+            getParent().requestDisallowInterceptTouchEvent(true);
+            hwDrag = hit;
+            hwDragX = x;
+            hwDragY = y;
+            interacting = true;
+            invalidate();
+            return true;
+        }
+        if (hwDrag == 0) return false;
+        if (act == MotionEvent.ACTION_MOVE) {
+            hwDragX = x;
+            hwDragY = y;
+            invalidate();
+            return true;
+        }
+        if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+            getParent().requestDisallowInterceptTouchEvent(false);
+            boolean lock = hwDrag == 2;
+            hwDrag = 0;
+            interacting = false;
+            if (act == MotionEvent.ACTION_UP && hardwareDrop != null) {
+                double[] p = screenToFramePlane(x, y);
+                hardwareDrop.onDrop(lock, p[0], p[1]);
+            }
+            invalidate();
+            return true;
+        }
+        return true;
+    }
+
+    /** 1 = toco una bisagra, 2 = toco la chapa, 0 = nada (radio de 70 px). */
+    private int hardwareHit(float sx, float sy) {
+        Hardware.Data d = model.hwData;
+        if (d == null || lastScale <= 0f) return 0;
+        float best = 70f;
+        int hit = 0;
+        double zf = d.depth / 2.0;
+        if (d.lock != null) {
+            float[] p = project3D(d.lockX, d.lockY, zf, lastRx, lastRy, lastScale, lastCx, lastCy);
+            float dd = (float) Math.hypot(p[0] - sx, p[1] - sy);
+            if (dd < best) {
+                best = dd;
+                hit = 2;
+            }
+        }
+        if (d.hinge != null) {
+            for (double c : d.hingeCenters) {
+                double[] w = d.toWorld(d.hingeSide, c, 1.0);
+                float[] p = project3D(w[0], w[1], zf, lastRx, lastRy, lastScale, lastCx, lastCy);
+                float dd = (float) Math.hypot(p[0] - sx, p[1] - sy);
+                if (dd < best) {
+                    best = dd;
+                    hit = 1;
+                }
+            }
+        }
+        return hit;
+    }
+
+    /** Punto de la pantalla llevado al plano del marco (z = 0), tomando en cuenta el giro de la vista. {x, y} cm. */
+    private double[] screenToFramePlane(float sx, float sy) {
+        double cr = Math.cos(lastRy);
+        double cx2 = Math.cos(lastRx);
+        if (Math.abs(cr) < 0.15) cr = cr < 0 ? -0.15 : 0.15;
+        if (Math.abs(cx2) < 0.15) cx2 = 0.15;
+        double x = (sx - lastCx) / (lastScale * cr);
+        double y = ((lastCy - sy) / lastScale - x * Math.sin(lastRy) * Math.sin(lastRx)) / cx2;
+        return new double[]{x, y};
     }
 
     private double[] screenToModelCm(float sx, float sy) {
@@ -386,6 +484,8 @@ public class Workshop3DView extends View {
 
         float x = event.getX();
         float y = event.getY();
+
+        if (handleHardwareDrag(event)) return true;
 
         if (event.getAction() == MotionEvent.ACTION_DOWN) {
             getParent().requestDisallowInterceptTouchEvent(true);
@@ -564,11 +664,6 @@ public class Workshop3DView extends View {
             }
         }
 
-        drawSortedQuads(canvas, soleraQuads);
-        drawSortedQuads(canvas, angledQuads);
-        drawSortedQuads(canvas, primaryPostQuads);
-        drawSortedQuads(canvas, outerQuads);
-
         // Placas de anclaje (1/4") bajo los postes de anclaje.
         List<Quad3D> plateQuads = new ArrayList<>();
         if (model.plates != null) {
@@ -580,7 +675,24 @@ public class Workshop3DView extends View {
                         Color.parseColor("#94A3B8"), Color.parseColor("#475569"), Color.parseColor("#0F172A"));
             }
         }
-        drawSortedQuads(canvas, plateQuads);
+        Hardware.Data hwd = model.hwData;
+        if (hwd != null && (hwd.hinge != null || hwd.lock != null)) {
+            // Con bisagras o chapa: todo con profundidad por pixel, para que se vean bien por cualquier lado.
+            List<Quad3D> all = new ArrayList<>();
+            all.addAll(soleraQuads);
+            all.addAll(angledQuads);
+            all.addAll(primaryPostQuads);
+            all.addAll(outerQuads);
+            all.addAll(plateQuads);
+            addHardwareQuads(all, hwd, rx, ry, scale, cx, cy);
+            drawZBuffered(canvas, all, w, h);
+        } else {
+            drawSortedQuads(canvas, soleraQuads);
+            drawSortedQuads(canvas, angledQuads);
+            drawSortedQuads(canvas, primaryPostQuads);
+            drawSortedQuads(canvas, outerQuads);
+            drawSortedQuads(canvas, plateQuads);
+        }
 
         if (model.shape.isBoxShape()
                 && model.frameMitreCut && !model.frameRound) {
@@ -606,6 +718,7 @@ public class Workshop3DView extends View {
         }
 
         // La numeracion de piezas ya no se dibuja en la vista principal (solo en el PDF de taller).
+        if (hwd != null) drawHardwareMarks(canvas, hwd, rx, ry, scale, cx, cy);
 
         if (brushMode) {
             for (ProjectModel.CustomStroke st : model.customStrokes) {
@@ -963,6 +1076,293 @@ public class Workshop3DView extends View {
                 out.add(makeQuad(r[0], r[j], r[j + 1], r[j + 1], sideColor, sideColor));
             }
         }
+    }
+
+    // ------------------------------------------------------------------
+    // Aditamentos: bisagras y chapas (solo lo de afuera, representacion)
+    // ------------------------------------------------------------------
+
+    private static final double[] LIGHT = {-0.35, 0.75, 0.56};
+
+    private int lit(int base, double nx, double ny, double nz) {
+        double l = Math.sqrt(nx * nx + ny * ny + nz * nz);
+        if (l < 1e-9) return base;
+        double d = (nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2]) / l;
+        return shadeColor(base, 0.5 + 0.5 * Math.max(0.0, d) + 0.15 * Math.max(0.0, -d));
+    }
+
+    /** Caja alineada con los ejes, con caras iluminadas y orillas marcadas. */
+    private void addBoxW(List<Quad3D> out, double x0, double x1, double y0, double y1, double z0, double z1,
+                         int base, int edge, double rx, double ry, float scale, float cx, float cy) {
+        double ax = Math.min(x0, x1), bx = Math.max(x0, x1);
+        double ay = Math.min(y0, y1), by = Math.max(y0, y1);
+        double az = Math.min(z0, z1), bz = Math.max(z0, z1);
+        double[][] p = new double[8][];
+        int k = 0;
+        for (int iz = 0; iz < 2; iz++) {
+            for (int iy = 0; iy < 2; iy++) {
+                for (int ix = 0; ix < 2; ix++) {
+                    p[k++] = project3DWithZ(ix == 0 ? ax : bx, iy == 0 ? ay : by, iz == 0 ? az : bz, rx, ry, scale, cx, cy);
+                }
+            }
+        }
+        // indices: x + 2*y + 4*z
+        out.add(makeQuad(p[4], p[5], p[7], p[6], lit(base, 0, 0, 1), edge));   // frente
+        out.add(makeQuad(p[0], p[1], p[3], p[2], lit(base, 0, 0, -1), edge));  // atras
+        out.add(makeQuad(p[2], p[3], p[7], p[6], lit(base, 0, 1, 0), edge));   // arriba
+        out.add(makeQuad(p[0], p[1], p[5], p[4], lit(base, 0, -1, 0), edge));  // abajo
+        out.add(makeQuad(p[1], p[3], p[7], p[5], lit(base, 1, 0, 0), edge));   // derecha
+        out.add(makeQuad(p[0], p[2], p[6], p[4], lit(base, -1, 0, 0), edge));  // izquierda
+    }
+
+    /** Cilindro sobre el eje 'x', 'y' o 'z'; (a, b) = centro en los otros dos ejes; de t0 a t1 a lo largo. */
+    private void addCylW(List<Quad3D> out, char axis, double a, double b, double r, double t0, double t1, int base,
+                         double rx, double ry, float scale, float cx, float cy) {
+        int nf = 16;
+        double[][] r0 = new double[nf][];
+        double[][] r1 = new double[nf][];
+        double[][] nrm = new double[nf][];
+        for (int i = 0; i < nf; i++) {
+            double an = 2.0 * Math.PI * (i + 0.5) / nf;
+            double u = Math.cos(an);
+            double v = Math.sin(an);
+            double[] w0;
+            double[] w1;
+            if (axis == 'x') {
+                w0 = new double[]{t0, a + r * u, b + r * v};
+                w1 = new double[]{t1, a + r * u, b + r * v};
+                nrm[i] = new double[]{0, u, v};
+            } else if (axis == 'y') {
+                w0 = new double[]{a + r * u, t0, b + r * v};
+                w1 = new double[]{a + r * u, t1, b + r * v};
+                nrm[i] = new double[]{u, 0, v};
+            } else {
+                w0 = new double[]{a + r * u, b + r * v, t0};
+                w1 = new double[]{a + r * u, b + r * v, t1};
+                nrm[i] = new double[]{u, v, 0};
+            }
+            r0[i] = project3DWithZ(w0[0], w0[1], w0[2], rx, ry, scale, cx, cy);
+            r1[i] = project3DWithZ(w1[0], w1[1], w1[2], rx, ry, scale, cx, cy);
+        }
+        for (int i = 0; i < nf; i++) {
+            int j = (i + 1) % nf;
+            int col = lit(base, nrm[i][0] + nrm[j][0], nrm[i][1] + nrm[j][1], nrm[i][2] + nrm[j][2]);
+            out.add(makeQuad(r0[i], r0[j], r1[j], r1[i], col, col));
+        }
+        double sgn = t1 >= t0 ? 1.0 : -1.0;
+        int capA = axis == 'x' ? lit(base, -sgn, 0, 0) : (axis == 'y' ? lit(base, 0, -sgn, 0) : lit(base, 0, 0, -sgn));
+        int capB = axis == 'x' ? lit(base, sgn, 0, 0) : (axis == 'y' ? lit(base, 0, sgn, 0) : lit(base, 0, 0, sgn));
+        for (int i = 1; i + 1 < nf; i++) {
+            out.add(makeQuad(r0[0], r0[i], r0[i + 1], r0[i + 1], capA, capA));
+            out.add(makeQuad(r1[0], r1[i], r1[i + 1], r1[i + 1], capB, capB));
+        }
+    }
+
+    /** Esfera (perilla). */
+    private void addSphereW(List<Quad3D> out, double x, double y, double z, double r, int base,
+                            double rx, double ry, float scale, float cx, float cy) {
+        int nl = 10;
+        int nm = 16;
+        double[][][] g = new double[nl + 1][nm][];
+        double[][][] n = new double[nl + 1][nm][];
+        for (int i = 0; i <= nl; i++) {
+            double th = Math.PI * i / nl;
+            for (int j = 0; j < nm; j++) {
+                double ph = 2.0 * Math.PI * j / nm;
+                double nx = Math.sin(th) * Math.cos(ph);
+                double ny = Math.cos(th);
+                double nz = Math.sin(th) * Math.sin(ph);
+                n[i][j] = new double[]{nx, ny, nz};
+                g[i][j] = project3DWithZ(x + r * nx, y + r * ny, z + r * nz, rx, ry, scale, cx, cy);
+            }
+        }
+        for (int i = 0; i < nl; i++) {
+            for (int j = 0; j < nm; j++) {
+                int j2 = (j + 1) % nm;
+                double[] a = n[i][j];
+                double[] c = n[i + 1][j2];
+                int col = lit(base, a[0] + c[0], a[1] + c[1], a[2] + c[2]);
+                out.add(makeQuad(g[i][j], g[i][j2], g[i + 1][j2], g[i + 1][j], col, col));
+            }
+        }
+    }
+
+    /** Bisagras (en el lado elegido, por fuera) y chapa con su base. */
+    private void addHardwareQuads(List<Quad3D> out, Hardware.Data d, double rx, double ry, float scale, float cx, float cy) {
+        int steel = Color.parseColor("#C9CED6");
+        int steelEdge = Color.parseColor("#3F4650");
+        double zf = d.depth / 2.0;
+        if (d.hinge != null) {
+            Hardware.HingeType h = d.hinge;
+            int side = d.hingeSide;
+            char axis = side <= 1 ? 'y' : 'x';
+            for (double c : d.hingeCenters) {
+                double s0 = c - h.len / 2.0;
+                double s1 = c + h.len / 2.0;
+                if (h.barrel) {
+                    // Tubular: dos mitades (macho y hembra) pegadas a la orilla de afuera, al ras del frente.
+                    double r = h.width / 2.0;
+                    double zc = Math.max(-zf + r, zf - r);
+                    double[] cw = d.toWorld(side, 0.0, r);
+                    double a = side <= 1 ? cw[0] : cw[1];
+                    double gap = Math.min(0.12, h.len * 0.03);
+                    addCylW(out, axis, a, zc, r, s0, c - gap, steel, rx, ry, scale, cx, cy);
+                    addCylW(out, axis, a, zc, r, c + gap, s1, shadeColor(steel, 0.9), rx, ry, scale, cx, cy);
+                } else {
+                    // De libro: una hoja sobre la cara de afuera del lado, la otra abierta al frente, y el nudillo.
+                    double t = Math.max(0.12, h.thick);
+                    double half = h.width / 2.0;
+                    double[] a0 = d.toWorld(side, s0, 0.0);
+                    double[] a1 = d.toWorld(side, s1, t);
+                    double back = Math.max(-zf, zf - half);
+                    addBoxW(out, a0[0], a1[0], a0[1], a1[1], back, zf, steel, steelEdge, rx, ry, scale, cx, cy);
+                    double[] b0 = d.toWorld(side, s0, 0.0);
+                    double[] b1 = d.toWorld(side, s1, half);
+                    addBoxW(out, b0[0], b1[0], b0[1], b1[1], zf, zf + t, steel, steelEdge, rx, ry, scale, cx, cy);
+                    double kr = Math.max(0.45, 1.6 * t + 0.2);
+                    double[] kw = d.toWorld(side, 0.0, t / 2.0);
+                    double ka = side <= 1 ? kw[0] : kw[1];
+                    addCylW(out, axis, ka, zf + t / 2.0, kr, s0 - 0.15, s1 + 0.15, shadeColor(steel, 0.95), rx, ry, scale, cx, cy);
+                }
+            }
+        }
+        if (d.lock != null) {
+            Hardware.LockType t = d.lock;
+            double sg = d.lockSide == 1 ? 1.0 : -1.0;
+            double x = d.lockX;
+            double y = d.lockY;
+            int frameTop = frameCol[0];
+            if (d.plateOn) {
+                addBoxW(out, d.plateX0, d.plateX1, d.plateY0, d.plateY1, zf - d.plateThick, zf, frameTop, frameCol[2],
+                        rx, ry, scale, cx, cy);
+            }
+            int body = t.chrome ? Color.parseColor("#D7DCE3") : Color.parseColor(t.kind == Hardware.LOCK_BOX ? "#8A8F98" : "#2B2B2B");
+            int bodyEdge = Color.parseColor("#1F2329");
+            int chrome = Color.parseColor("#D7DCE3");
+            int brass = Color.parseColor("#D4A62A");
+            if (t.kind == Hardware.LOCK_BAR || t.kind == Hardware.LOCK_BOX) {
+                double bw = t.bodyW / 2.0;
+                double bh = t.bodyH / 2.0;
+                addBoxW(out, x - bw, x + bw, y - bh, y + bh, zf, zf + t.bodyD, body, bodyEdge, rx, ry, scale, cx, cy);
+                // Cilindro de la llave.
+                addCylW(out, 'z', x - sg * bw * 0.25, y - bh * 0.35, 1.15, zf + t.bodyD, zf + t.bodyD + 0.35, brass,
+                        rx, ry, scale, cx, cy);
+                double edge = sg * d.hwOut;
+                if (t.kind == Hardware.LOCK_BAR) {
+                    // Barra que cruza hasta pasar la orilla del marco y guia (contra) por fuera.
+                    double xa = x - sg * (bw + 2.5);
+                    double xb = edge + sg * 6.0;
+                    addBoxW(out, xa, xb, y - 1.1, y + 1.1, zf + t.bodyD * 0.3, zf + t.bodyD * 0.3 + 1.4, chrome, bodyEdge,
+                            rx, ry, scale, cx, cy);
+                    double gx = edge + sg * 3.5;
+                    addBoxW(out, gx - 1.6, gx + 1.6, y - bh * 0.9, y + bh * 0.9, zf, zf + t.bodyD * 0.75, body, bodyEdge,
+                            rx, ry, scale, cx, cy);
+                    // Jaladera de la barra.
+                    addCylW(out, 'z', xa + sg * 1.2, y, 0.55, zf + t.bodyD * 0.3 + 1.4, zf + t.bodyD + 1.0, chrome,
+                            rx, ry, scale, cx, cy);
+                } else {
+                    // Contra (de espera) por fuera de la orilla del marco y botón del pasador.
+                    double gx = edge + sg * 2.0;
+                    addBoxW(out, gx - 1.8, gx + 1.8, y - bh, y + bh, zf, zf + t.bodyD, body, bodyEdge, rx, ry, scale, cx, cy);
+                    addCylW(out, 'z', x + sg * bw * 0.35, y + bh * 0.45, 0.45, zf + t.bodyD, zf + t.bodyD + 0.8, chrome,
+                            rx, ry, scale, cx, cy);
+                }
+            } else {
+                // Perilla o palanca, con roseta, por los dos lados del marco.
+                for (int face = 0; face < 2; face++) {
+                    double dir = face == 0 ? 1.0 : -1.0;
+                    double z0 = dir * zf;
+                    addCylW(out, 'z', x, y, 3.25, z0, z0 + dir * 0.9, chrome, rx, ry, scale, cx, cy);
+                    if (t.kind == Hardware.LOCK_KNOB) {
+                        addCylW(out, 'z', x, y, 1.05, z0 + dir * 0.9, z0 + dir * 2.6, chrome, rx, ry, scale, cx, cy);
+                        addSphereW(out, x, y, z0 + dir * (2.6 + 2.4), 2.55, chrome, rx, ry, scale, cx, cy);
+                        if (face == 0) {
+                            addCylW(out, 'z', x, y, 0.55, z0 + dir * (2.6 + 4.85), z0 + dir * (2.6 + 5.0), brass,
+                                    rx, ry, scale, cx, cy);
+                        }
+                    } else {
+                        addCylW(out, 'z', x, y, 1.15, z0 + dir * 0.9, z0 + dir * 3.4, chrome, rx, ry, scale, cx, cy);
+                        double za = z0 + dir * 2.0;
+                        double zb = z0 + dir * 3.4;
+                        addBoxW(out, x, x - sg * 11.0, y - 0.9, y + 0.9, za, zb, chrome, Color.parseColor("#6B7280"),
+                                rx, ry, scale, cx, cy);
+                        if (face == 0) {
+                            addCylW(out, 'z', x, y, 0.5, zb, zb + dir * 0.15, brass, rx, ry, scale, cx, cy);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Cotas de referencia de bisagras y chapa (desde el piso / esquinas) y ayuda al arrastrar. */
+    private void drawHardwareMarks(Canvas canvas, Hardware.Data d, double rx, double ry, float scale, float cx, float cy) {
+        Paint ln = new Paint(Paint.ANTI_ALIAS_FLAG);
+        ln.setColor(Color.parseColor("#F472B6"));
+        ln.setStrokeWidth(2.2f);
+        Paint tx = new Paint(Paint.ANTI_ALIAS_FLAG);
+        tx.setColor(Color.parseColor("#F9A8D4"));
+        tx.setTextSize(24f);
+        tx.setFakeBoldText(true);
+        double zf = d.depth / 2.0;
+        if (d.hinge != null && d.hingeCenters.length > 0) {
+            int side = d.hingeSide;
+            double off = (d.hinge.barrel ? d.hinge.width : d.hinge.width / 2.0) + 4.0;
+            double s0 = d.sideStart(side);
+            double s1 = d.sideEnd(side);
+            double L = d.hinge.len;
+            java.util.List<double[]> spans = new java.util.ArrayList<>();
+            spans.add(new double[]{s0, d.hingeCenters[0] - L / 2.0});
+            for (int i = 0; i + 1 < d.hingeCenters.length; i++) {
+                spans.add(new double[]{d.hingeCenters[i] + L / 2.0, d.hingeCenters[i + 1] - L / 2.0});
+            }
+            spans.add(new double[]{d.hingeCenters[d.hingeCenters.length - 1] + L / 2.0, s1});
+            for (double[] sp : spans) {
+                if (sp[1] - sp[0] < 0.2) continue;
+                dimLine(canvas, d.toWorld(side, sp[0], off), d.toWorld(side, sp[1], off), zf,
+                        LocalizationHelper.formatShortLength(sp[1] - sp[0], model.unitSystem), ln, tx, rx, ry, scale, cx, cy);
+            }
+        }
+        if (d.lock != null) {
+            double sg = d.lockSide == 1 ? 1.0 : -1.0;
+            double xo = sg * (d.hwOut + 12.0);
+            dimLine(canvas, new double[]{xo, d.floorY}, new double[]{xo, d.lockY}, zf,
+                    "chapa " + LocalizationHelper.formatShortLength(d.lockY - d.floorY, model.unitSystem),
+                    ln, tx, rx, ry, scale, cx, cy);
+        }
+        if (hwDrag != 0) {
+            // Mientras se arrastra: el lado donde se va a pegar y el punto del dedo.
+            double[] p = screenToFramePlane(hwDragX, hwDragY);
+            int side = Hardware.nearestSide(model, p[0], p[1], hwDrag == 2);
+            Paint hl = new Paint(Paint.ANTI_ALIAS_FLAG);
+            hl.setColor(Color.parseColor("#FDE047"));
+            hl.setStrokeWidth(7f);
+            float[] a = project3D(d.toWorld(side, d.sideStart(side), 0.0)[0], d.toWorld(side, d.sideStart(side), 0.0)[1], zf, rx, ry, scale, cx, cy);
+            float[] b = project3D(d.toWorld(side, d.sideEnd(side), 0.0)[0], d.toWorld(side, d.sideEnd(side), 0.0)[1], zf, rx, ry, scale, cx, cy);
+            canvas.drawLine(a[0], a[1], b[0], b[1], hl);
+            Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG);
+            dot.setColor(Color.parseColor("#FDE047"));
+            canvas.drawCircle(hwDragX, hwDragY, 18f, dot);
+            Paint ht = new Paint(Paint.ANTI_ALIAS_FLAG);
+            ht.setColor(Color.parseColor("#FDE047"));
+            ht.setTextSize(26f);
+            canvas.drawText((hwDrag == 2 ? "Chapa" : "Bisagras") + " → lado " + Hardware.SIDE_NAMES[side], 18f, 78f, ht);
+        }
+    }
+
+    private void dimLine(Canvas canvas, double[] a, double[] b, double z, String label, Paint ln, Paint tx,
+                         double rx, double ry, float scale, float cx, float cy) {
+        float[] p = project3D(a[0], a[1], z, rx, ry, scale, cx, cy);
+        float[] q = project3D(b[0], b[1], z, rx, ry, scale, cx, cy);
+        canvas.drawLine(p[0], p[1], q[0], q[1], ln);
+        float dx = q[0] - p[0];
+        float dy = q[1] - p[1];
+        float l = (float) Math.max(1e-3, Math.hypot(dx, dy));
+        float nx = -dy / l * 9f;
+        float ny = dx / l * 9f;
+        canvas.drawLine(p[0] - nx, p[1] - ny, p[0] + nx, p[1] + ny, ln);
+        canvas.drawLine(q[0] - nx, q[1] - ny, q[0] + nx, q[1] + ny, ln);
+        canvas.drawText(label, (p[0] + q[0]) / 2f + 10f, (p[1] + q[1]) / 2f - 6f, tx);
     }
 
     /** {arriba, lado, orilla}: el color de pintura elegido (indice de PaintColors) o los colores de siempre. */

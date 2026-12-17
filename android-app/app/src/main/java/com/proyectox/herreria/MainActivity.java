@@ -263,6 +263,11 @@ public class MainActivity extends AppCompatActivity {
     /** Material de los postes (se oculta con la esquina rolada: postes y pasamanos son una pieza) y su titulo. */
     private View llHelPostMat;
     private TextView tvHelHandMatLabel;
+    /** Artefactos / aditamentos (bisagras y chapa): solo marco cuadrado / rectangular y de 3 lados. */
+    private View llHardwareBlock;
+    private Spinner spHingeType, spLockType;
+    private TextView tvHingeCount, tvHingeMargin, tvLockHeight, tvHardwareInfo;
+    private EditText etHingePrice, etLockPrice;
 
     /** Plantillas del interior: todas, o solo vertical / horizontal / cruz en la escalera helicoidal. */
     private static final ProjectModel.InfillType[] INFILL_ALL = {
@@ -407,6 +412,15 @@ public class MainActivity extends AppCompatActivity {
         etHelHandPrice = findViewById(R.id.etHelHandPrice);
         tvHelBars = findViewById(R.id.tvHelBars);
         tvHelRailInfo = findViewById(R.id.tvHelRailInfo);
+        llHardwareBlock = findViewById(R.id.llHardwareBlock);
+        spHingeType = findViewById(R.id.spHingeType);
+        spLockType = findViewById(R.id.spLockType);
+        tvHingeCount = findViewById(R.id.tvHingeCount);
+        tvHingeMargin = findViewById(R.id.tvHingeMargin);
+        tvLockHeight = findViewById(R.id.tvLockHeight);
+        tvHardwareInfo = findViewById(R.id.tvHardwareInfo);
+        etHingePrice = findViewById(R.id.etHingePrice);
+        etLockPrice = findViewById(R.id.etLockPrice);
         spHelHandStyle = findViewById(R.id.spHelHandStyle);
         tvHelMid = findViewById(R.id.tvHelMid);
         llHelPostMat = findViewById(R.id.llHelPostMat);
@@ -639,6 +653,8 @@ public class MainActivity extends AppCompatActivity {
         labelField(etHelPostPrice, "Precio del tramo (postes del pasamanos)", true);
         labelField(etHelBarPrice, "Precio del tramo (barandas inclinadas)", true);
         labelField(etHelHandPrice, "Precio del tramo (pasamanos)", true);
+        labelField(etHingePrice, "Precio de cada bisagra", true);
+        labelField(etLockPrice, "Precio de la chapa", true);
         labelField(etFrameGauge, "Calibre (texto libre)", false);
         labelField(etFrameStockLen, "Largo del tramo", false);
         labelField(etFrameStockPrice, "Precio del tramo", true);
@@ -752,6 +768,8 @@ public class MainActivity extends AppCompatActivity {
         etHelPostPrice.addTextChangedListener(liveWatcher);
         etHelBarPrice.addTextChangedListener(liveWatcher);
         etHelHandPrice.addTextChangedListener(liveWatcher);
+        etHingePrice.addTextChangedListener(liveWatcher);
+        etLockPrice.addTextChangedListener(liveWatcher);
     }
 
     private void setupSpinners() {
@@ -771,6 +789,14 @@ public class MainActivity extends AppCompatActivity {
 
         spInfillType.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, infillLabels(INFILL_ALL)));
         spHelHandStyle.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, HelicalRail.HAND_STYLES));
+        String[] hinges = new String[Hardware.HINGES.length + 1];
+        hinges[0] = "Sin bisagras";
+        for (int i = 0; i < Hardware.HINGES.length; i++) hinges[i + 1] = Hardware.HINGES[i].name;
+        spHingeType.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, hinges));
+        String[] locks = new String[Hardware.LOCKS.length + 1];
+        locks[0] = "Sin cerradura / chapa";
+        for (int i = 0; i < Hardware.LOCKS.length; i++) locks[i + 1] = Hardware.LOCKS[i].name;
+        spLockType.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, locks));
 
         // Marco: por defecto PTR Rectangular 2" x 1" Cal. 16 (igual que antes). Relleno: PTR Cuadrado 1" x 1" Cal. 18.
         int fCat = MaterialCatalog.categoryIndex("Perfil Rectangular (PTR)");
@@ -901,6 +927,8 @@ public class MainActivity extends AppCompatActivity {
         spPlateThick.setOnItemSelectedListener(recalcListener);
         spHelFront.setOnItemSelectedListener(recalcListener);
         spHelHandStyle.setOnItemSelectedListener(recalcListener);
+        spHingeType.setOnItemSelectedListener(recalcListener);
+        spLockType.setOnItemSelectedListener(recalcListener);
     }
 
     /** Lista de material (tipo, medida, calibre) con una seleccion inicial buscada por nombre. */
@@ -1373,6 +1401,69 @@ public class MainActivity extends AppCompatActivity {
         cbHelInverted.setOnCheckedChangeListener((b, c) -> recalculateAll());
         cbHelLink.setOnCheckedChangeListener((b, c) -> recalculateAll());
         cbHelRail.setOnCheckedChangeListener((b, c) -> recalculateAll());
+        // ---- Artefactos / aditamentos ----
+        findViewById(R.id.btnHingeMinus).setOnClickListener(v -> {
+            if (model.hwHingeCount > 1) {
+                model.hwHingeCount--;
+                recalculateAll();
+            }
+        });
+        findViewById(R.id.btnHingePlus).setOnClickListener(v -> {
+            if (model.hwHingeCount < 6) {
+                model.hwHingeCount++;
+                recalculateAll();
+                Hardware.Data hd = model.hwData;
+                if (hd != null && hd.hinge != null && hd.hingeCount < model.hwHingeCount) {
+                    model.hwHingeCount = hd.hingeCount;
+                    recalculateAll();
+                    Toast.makeText(this, "Ya no caben más bisagras en ese lado", Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
+        findViewById(R.id.btnHingeMarMinus).setOnClickListener(v -> {
+            Hardware.Data hd = model.hwData;
+            double cur = (hd != null && hd.hinge != null) ? hd.hingeMargin : model.hwHingeMarginCm;
+            model.hwHingeMarginCm = Math.max(0.0, Math.ceil(cur / 5.0) * 5.0 - 5.0);
+            recalculateAll();
+        });
+        findViewById(R.id.btnHingeMarPlus).setOnClickListener(v -> {
+            Hardware.Data hd = model.hwData;
+            double cur = (hd != null && hd.hinge != null) ? hd.hingeMargin : model.hwHingeMarginCm;
+            model.hwHingeMarginCm = Math.floor(cur / 5.0) * 5.0 + 5.0;
+            recalculateAll();
+            hd = model.hwData;
+            if (hd != null && hd.hinge != null && hd.hingeMargin < model.hwHingeMarginCm - 0.01) {
+                model.hwHingeMarginCm = hd.hingeMargin;
+                Toast.makeText(this, "Las bisagras ya llegaron al centro del lado", Toast.LENGTH_SHORT).show();
+            }
+        });
+        findViewById(R.id.btnLockMinus).setOnClickListener(v -> {
+            Hardware.Data hd = model.hwData;
+            double cur = (hd != null && hd.lock != null) ? hd.lockY - hd.floorY : model.hwLockHeightCm;
+            model.hwLockHeightCm = Math.max(0.0, Math.ceil(cur / 5.0) * 5.0 - 5.0);
+            recalculateAll();
+        });
+        findViewById(R.id.btnLockPlus).setOnClickListener(v -> {
+            Hardware.Data hd = model.hwData;
+            double cur = (hd != null && hd.lock != null) ? hd.lockY - hd.floorY : model.hwLockHeightCm;
+            model.hwLockHeightCm = Math.floor(cur / 5.0) * 5.0 + 5.0;
+            recalculateAll();
+        });
+        // Al soltar en la vista 3D: se pega al lado mas cercano (la chapa ademas toma la altura donde se solto).
+        workshop3DView.setOnHardwareDrop((lock, x, y) -> {
+            int side = Hardware.nearestSide(model, x, y, lock);
+            if (lock) {
+                model.hwLockSide = side;
+                Hardware.Data hd = model.hwData;
+                if (hd != null) model.hwLockHeightCm = Math.max(0.0, Math.round(y - hd.floorY));
+            } else {
+                model.hwHingeSide = side;
+            }
+            recalculateAll();
+            Toast.makeText(this, (lock ? "Chapa" : "Bisagras") + " en el lado " + Hardware.SIDE_NAMES[side],
+                    Toast.LENGTH_SHORT).show();
+        });
+
         findViewById(R.id.btnHelMidMinus).setOnClickListener(v -> {
             HelicalRail.Data rd = model.helRailData;
             int cur = (rd != null && rd.railOn) ? rd.midPosts : model.helMidPosts;
@@ -1454,6 +1545,8 @@ public class MainActivity extends AppCompatActivity {
         boolean hel = model.shape.isHelical();
         int gone = hel ? View.GONE : View.VISIBLE;
         llBrushRow.setVisibility(gone);
+        // Artefactos / aditamentos: solo en marco cuadrado / rectangular y de 3 lados.
+        llHardwareBlock.setVisibility(Hardware.enabled(model) ? View.VISIBLE : View.GONE);
         llPostRow.setVisibility(gone);
         llShortRow.setVisibility(gone);
         llSizeRow.setVisibility(gone);
@@ -1684,6 +1777,10 @@ public class MainActivity extends AppCompatActivity {
                 ? "Material del pasamanos y de los postes (una sola pieza con la esquina rolada)"
                 : "Material del pasamanos");
         readPaintRows();
+        model.hwHingeType = Math.max(0, spHingeType.getSelectedItemPosition());
+        model.hwLockType = Math.max(0, spLockType.getSelectedItemPosition());
+        model.hwHingePrice = Math.max(0.0, parseDouble(etHingePrice, 0.0));
+        model.hwLockPrice = Math.max(0.0, parseDouble(etLockPrice, 0.0));
 
         GeometryEngine.calculate(model);
         if (model.countsClamped) {
@@ -1701,6 +1798,13 @@ public class MainActivity extends AppCompatActivity {
                     LocalizationHelper.formatShortLength(model.anchorSpacingCm, model.unitSystem),
                     model.anchorPostsMin, model.anchorPostsMax));
         }
+        Hardware.Data hwd = model.hwData;
+        tvHingeCount.setText(String.valueOf(hwd != null && hwd.hinge != null ? hwd.hingeCount : model.hwHingeCount));
+        tvHingeMargin.setText(LocalizationHelper.formatShortLength(
+                hwd != null && hwd.hinge != null ? hwd.hingeMargin : model.hwHingeMarginCm, model.unitSystem));
+        tvLockHeight.setText(LocalizationHelper.formatShortLength(
+                hwd != null && hwd.lock != null ? hwd.lockY - hwd.floorY : model.hwLockHeightCm, model.unitSystem));
+        tvHardwareInfo.setText(hwd == null ? "" : hwd.info);
         if (model.shape.isHelical()) {
             tvHelSteps.setText(String.format(Locale.US,
                     "Peldaños calculados: %d | cada uno gira %.1f° | sube %.1f cm | ancho mayor %.1f cm | Ø %.0f cm",
@@ -1747,6 +1851,9 @@ public class MainActivity extends AppCompatActivity {
         sb.append("• Mano de obra:     ").append(LocalizationHelper.formatMoney(model.laborCost, model)).append("\n");
         sb.append("• Consumibles:      ").append(LocalizationHelper.formatMoney(model.consumablesCost, model)).append("\n");
         sb.append("• Pintura:          ").append(LocalizationHelper.formatMoney(model.paintCost, model)).append("\n");
+        if (model.hardwareCost > 0.0) {
+            sb.append("• Aditamentos:      ").append(LocalizationHelper.formatMoney(model.hardwareCost, model)).append("\n");
+        }
         if (model.paintColorsCost > 0.0 || !model.paintSummary.isEmpty()) {
             sb.append("• Pintura por color: ").append(LocalizationHelper.formatMoney(model.paintColorsCost, model)).append("\n");
             sb.append("  ").append(model.paintSummary).append("\n");

@@ -477,6 +477,25 @@ public class ProjectModel {
     public double paintColorsCost = 0.0;
     public String paintSummary = "";
 
+    /**
+     * Artefactos / aditamentos (solo marco cuadrado / rectangular y de 3 lados). Tipo = indice en Hardware.HINGES /
+     * Hardware.LOCKS mas 1 (0 = ninguno). Lado: 0 izquierdo, 1 derecho, 2 arriba, 3 abajo.
+     */
+    public int hwHingeType = 0;
+    public int hwHingeCount = 2;
+    public int hwHingeSide = 0;
+    /** Distancia de cada esquina del lado a la bisagra mas cercana (cm). */
+    public double hwHingeMarginCm = 20.0;
+    public double hwHingePrice = 0.0;
+    public int hwLockType = 0;
+    public int hwLockSide = 1;
+    /** Altura del centro de la chapa, medida desde abajo (piso) (cm). */
+    public double hwLockHeightCm = 100.0;
+    public double hwLockPrice = 0.0;
+    /** Calculado: costo de bisagras y chapa, y su acomodo (no se guarda). */
+    public double hardwareCost = 0.0;
+    public Hardware.Data hwData = null;
+
     /** Escalera helicoidal (calculado): geometria de los postes de union y del pasamanos. No se guarda. */
     public HelicalRail.Data helRailData = null;
     /** Contorno interior (sentido antihorario, centrado) de ARCH / ROUNDED / STAIR_RAIL y cuales aristas son curvas. */

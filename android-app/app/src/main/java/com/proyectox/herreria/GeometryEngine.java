@@ -245,7 +245,9 @@ public class GeometryEngine {
                 (m.altStockResult != null ? m.altStockResult.purchaseCost : 0.0) + extraCost;
         // Pintura por color (litros x precio por litro que indique el herrero) se suma a la pintura de siempre.
         PaintColors.compute(m);
-        m.totalExtrasCost = m.consumablesCost + m.laborCost + m.paintCost + m.paintColorsCost;
+        // Bisagras y chapa (solo marco cuadrado / rectangular y de 3 lados): piezas compradas.
+        Hardware.compute(m);
+        m.totalExtrasCost = m.consumablesCost + m.laborCost + m.paintCost + m.paintColorsCost + m.hardwareCost;
         m.totalProjectQuote = m.totalPurchaseCost + m.totalExtrasCost;
 
         // Cortes reales (ingletes) de cada pieza y numeracion; no cambia largos ni costos.
@@ -254,6 +256,9 @@ public class GeometryEngine {
             PieceNumbering.assign(m);
             addPlateRows(m);
         }
+
+        // Bisagras, chapa y base para la chapa al final de la lista (con su propia clave).
+        Hardware.addCutRows(m);
 
         if (m.shape == ProjectModel.ShapeType.CIRCLE && !m.outerSegments.isEmpty()) {
             // El aro es una sola pieza curvada: un unico numero "M1" en el dibujo y en la lista.

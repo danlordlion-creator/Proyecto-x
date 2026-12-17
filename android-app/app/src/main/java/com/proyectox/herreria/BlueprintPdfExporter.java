@@ -200,7 +200,8 @@ public class BlueprintPdfExporter {
             ry += 10f;
             small.setTextSize(7.8f);
             c.drawText(PdfDesignPainter.fitShrink("Mano de obra: " + LocalizationHelper.formatMoney(m.laborCost, m)
-                    + "  |  Pintura: " + LocalizationHelper.formatMoney(m.paintCost + m.paintColorsCost, m), small, wMax, 5.5f),
+                    + "  |  Pintura: " + LocalizationHelper.formatMoney(m.paintCost + m.paintColorsCost, m)
+                    + (m.hardwareCost > 0.0 ? "  |  Aditamentos: " + LocalizationHelper.formatMoney(m.hardwareCost, m) : ""), small, wMax, 5.5f),
                     rightLeft + 8, ry, small);
             ry += 13f;
             c.drawText(PdfDesignPainter.fit("TOTAL SUGERIDO: " + LocalizationHelper.formatMoney(m.totalProjectQuote, m),
@@ -217,6 +218,10 @@ public class BlueprintPdfExporter {
             ry += 12f;
             c.drawText(PdfDesignPainter.fitShrink("Pintura: " + LocalizationHelper.formatMoney(m.paintCost + m.paintColorsCost, m)
                     + (m.paintSummary.isEmpty() ? "" : "  (" + m.paintSummary + ")"), bodyP, 572f - (rightLeft + 8), 5.0f), rightLeft + 8, ry, bodyP);
+            if (m.hardwareCost > 0.0) {
+                ry += 12f;
+                c.drawText("Aditamentos (bisagras / chapa): " + LocalizationHelper.formatMoney(m.hardwareCost, m), rightLeft + 8, ry, bodyP);
+            }
             ry += 15f;
             c.drawText(PdfDesignPainter.fit("TOTAL SUGERIDO: " + LocalizationHelper.formatMoney(m.totalProjectQuote, m),
                     titleP, 572f - (rightLeft + 8)), rightLeft + 8, ry, titleP);
