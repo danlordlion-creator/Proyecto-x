@@ -260,6 +260,9 @@ public class MainActivity extends AppCompatActivity {
     /** Tipo de pasamanos (rolado / escalonado redondeado / escalonado a 45°) y postes intermedios. */
     private Spinner spHelHandStyle;
     private TextView tvHelMid;
+    /** Material de los postes (se oculta con la esquina rolada: postes y pasamanos son una pieza) y su titulo. */
+    private View llHelPostMat;
+    private TextView tvHelHandMatLabel;
 
     /** Plantillas del interior: todas, o solo vertical / horizontal / cruz en la escalera helicoidal. */
     private static final ProjectModel.InfillType[] INFILL_ALL = {
@@ -406,6 +409,8 @@ public class MainActivity extends AppCompatActivity {
         tvHelRailInfo = findViewById(R.id.tvHelRailInfo);
         spHelHandStyle = findViewById(R.id.spHelHandStyle);
         tvHelMid = findViewById(R.id.tvHelMid);
+        llHelPostMat = findViewById(R.id.llHelPostMat);
+        tvHelHandMatLabel = findViewById(R.id.tvHelHandMatLabel);
 
         setupLocaleAndUnitsSpinners();
         setupSpinners();
@@ -413,6 +418,7 @@ public class MainActivity extends AppCompatActivity {
         setupLiveTextWatchers();
         setupButtons();
         setupPaintRows();
+        whiteInputs(findViewById(android.R.id.content));
         recalculateAll();
         refreshActiveProject();
         disclaimerOk = savedInstanceState != null && savedInstanceState.getBoolean("aviso_ok", false);
@@ -956,6 +962,21 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    /** Casillas (campos de texto y listas) con fondo blanco y letra oscura, para que se lean bien. */
+    private void whiteInputs(View v) {
+        if (v instanceof EditText) {
+            EditText et = (EditText) v;
+            et.setBackgroundColor(android.graphics.Color.WHITE);
+            et.setTextColor(android.graphics.Color.parseColor("#0F172A"));
+            et.setHintTextColor(android.graphics.Color.parseColor("#94A3B8"));
+        } else if (v instanceof Spinner) {
+            v.setBackgroundColor(android.graphics.Color.WHITE);
+        } else if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) whiteInputs(g.getChildAt(i));
+        }
+    }
+
     /** Arma los renglones de pintura (color, litros y precio por litro) de cada seccion. */
     private void setupPaintRows() {
         int[] ids = {R.id.llPaintFrame, R.id.llPaintInfill, R.id.llPaintPole, R.id.llPaintLink, R.id.llPaintPost,
@@ -989,7 +1010,7 @@ public class MainActivity extends AppCompatActivity {
             }
         };
         r.sp.setAdapter(ad);
-        r.sp.setBackgroundColor(android.graphics.Color.parseColor("#1E293B"));
+        r.sp.setBackgroundColor(android.graphics.Color.WHITE);
         box.addView(r.sp, new LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
 
         LinearLayout row = new LinearLayout(this);
@@ -1040,8 +1061,8 @@ public class MainActivity extends AppCompatActivity {
         EditText et = new EditText(this);
         et.setHint(hint);
         et.setHintTextColor(android.graphics.Color.parseColor("#64748B"));
-        et.setTextColor(android.graphics.Color.WHITE);
-        et.setBackgroundColor(android.graphics.Color.parseColor("#1E293B"));
+        et.setTextColor(android.graphics.Color.parseColor("#0F172A"));
+        et.setBackgroundColor(android.graphics.Color.WHITE);
         et.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
         et.setPadding(dp(8), dp(4), dp(8), dp(4));
         et.setTextSize(13f);
@@ -1054,8 +1075,8 @@ public class MainActivity extends AppCompatActivity {
             TextView t = (TextView) v;
             int c = PaintColors.color(pos);
             if (c == 0) {
-                t.setBackgroundColor(android.graphics.Color.parseColor("#1E293B"));
-                t.setTextColor(android.graphics.Color.WHITE);
+                t.setBackgroundColor(android.graphics.Color.WHITE);
+                t.setTextColor(android.graphics.Color.parseColor("#0F172A"));
             } else {
                 t.setBackgroundColor(c);
                 int lum = (android.graphics.Color.red(c) * 299 + android.graphics.Color.green(c) * 587
@@ -1242,11 +1263,15 @@ public class MainActivity extends AppCompatActivity {
                         || model.infillType == ProjectModel.InfillType.HORIZONTAL
                         || model.infillType == ProjectModel.InfillType.DIAGONAL
                         || model.infillType == ProjectModel.InfillType.CROSS_HV;
-                if (spacedType && model.infillCount > 1 && model.clearSpacingCm < 1.0) {
+                // En el peldaño de la escalera helicoidal la luz libre minima es 2 cm.
+                double minGap = model.shape.isHelical() ? 2.0 : 1.0;
+                if (spacedType && model.infillCount > 1 && model.clearSpacingCm < minGap) {
                     model.infillCount = Math.max(1, model.infillCount - step);
                     tvBarCount.setText(String.valueOf(model.infillCount));
                     recalculateAll();
-                    Toast.makeText(this, "Ya no caben más barrotes: la luz libre mínima es 1 cm",
+                    Toast.makeText(this, model.shape.isHelical()
+                                    ? "Ya no caben más barrotes: la luz libre mínima en el peldaño es 2 cm"
+                                    : "Ya no caben más barrotes: la luz libre mínima es 1 cm",
                             Toast.LENGTH_SHORT).show();
                 }
             }
@@ -1275,12 +1300,15 @@ public class MainActivity extends AppCompatActivity {
                 boolean gridType = model.infillType == ProjectModel.InfillType.VERTICAL
                         || model.infillType == ProjectModel.InfillType.HORIZONTAL
                         || model.infillType == ProjectModel.InfillType.CROSS_HV;
+                double minGap2 = model.shape.isHelical() ? 2.0 : 1.0;
                 if (gridType && model.secondCount > 1 && model.clearSpacingSecondCm > 0.0
-                        && model.clearSpacingSecondCm < 1.0) {
+                        && model.clearSpacingSecondCm < minGap2) {
                     model.secondCount = Math.max(1, model.secondCount - step);
                     tvSecondCount.setText(String.valueOf(model.secondCount));
                     recalculateAll();
-                    Toast.makeText(this, "Ya no caben más barrotes en Sentido 2: la luz libre mínima es 1 cm",
+                    Toast.makeText(this, model.shape.isHelical()
+                                    ? "Ya no caben más barrotes en Sentido 2: la luz libre mínima en el peldaño es 2 cm"
+                                    : "Ya no caben más barrotes en Sentido 2: la luz libre mínima es 1 cm",
                             Toast.LENGTH_SHORT).show();
                 }
             }
@@ -1649,6 +1677,12 @@ public class MainActivity extends AppCompatActivity {
         model.helHandGauge = helHandPicker.gaugeText();
         model.helHandPrice = Math.max(0.0, parseDouble(etHelHandPrice, 0.0));
         model.helHandStyle = Math.max(0, spHelHandStyle.getSelectedItemPosition());
+        // Esquina rolada: postes y pasamanos son una sola pieza del material del pasamanos.
+        boolean oneMat = model.helHandStyle == 1;
+        llHelPostMat.setVisibility(oneMat ? View.GONE : View.VISIBLE);
+        tvHelHandMatLabel.setText(oneMat
+                ? "Material del pasamanos y de los postes (una sola pieza con la esquina rolada)"
+                : "Material del pasamanos");
         readPaintRows();
 
         GeometryEngine.calculate(model);

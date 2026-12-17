@@ -717,9 +717,10 @@ public class Workshop3DView extends View {
         int[] fc = paintTriple(model.paintFrameColor, "#CBD5E1", "#64748B", "#1E293B");
         int[] bc = paintTriple(model.paintInfillColor, "#FBBF24", "#B45309", "#451A03");
         int[] lc = paintTriple(model.paintLinkColor, "#93C5FD", "#2563EB", "#172554");
-        int[] pc = paintTriple(model.paintPostColor, "#E2E8F0", "#94A3B8", "#1E293B");
-        int[] rc = paintTriple(model.paintBarColor, "#F1F5F9", "#94A3B8", "#1E293B");
         int[] hc = paintTriple(model.paintHandColor, "#F1F5F9", "#94A3B8", "#1E293B");
+        // Esquina rolada: los postes son de la misma pieza/material que el pasamanos (mismo color).
+        int[] pc = (rd != null && rd.style == 1) ? hc : paintTriple(model.paintPostColor, "#E2E8F0", "#94A3B8", "#1E293B");
+        int[] rc = paintTriple(model.paintBarColor, "#F1F5F9", "#94A3B8", "#1E293B");
         int[] polc = paintTriple(model.paintPoleColor, "#E2E8F0", "#94A3B8", "#334155");
         int cFrameTop = fc[0];
         int cFrameSide = fc[1];
@@ -876,9 +877,15 @@ public class Workshop3DView extends View {
             if (rd.style == 0 && rd.handrail != null) {
                 addHelixSweep(quads, rd.handrail, a0, a1, h0, rd.risePerRad, yMid, rx, ry, scale, cx, cy,
                         hc[0], hc[1], hc[2]);
-            } else if (rd.style != 0) {
+            } else if (rd.style == 1) {
+                // Una pieza por escalon: poste, esquina rolada y horizontal con corte recto.
+                for (List<double[]> piece : rd.roundPieces(rise)) {
+                    addPathSweep(quads, piece, rd.handW, rd.handV, rd.handRound, rd.bendRadius,
+                            yMid, rx, ry, scale, cx, cy, hc[0], hc[1], hc[2]);
+                }
+            } else {
                 addPathSweep(quads, rd.steppedPath(rise), rd.handW, rd.handV, rd.handRound,
-                        rd.style == 1 ? rd.bendRadius : 0.0, yMid, rx, ry, scale, cx, cy, hc[0], hc[1], hc[2]);
+                        0.0, yMid, rx, ry, scale, cx, cy, hc[0], hc[1], hc[2]);
             }
         }
 

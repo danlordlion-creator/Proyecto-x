@@ -858,29 +858,30 @@
 
 
                 <TextView
+                    android:id="@+id/tvHelHandMatLabel"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Material de los postes del pasamanos (suben de cada escalón)"
+                    android:text="Material del pasamanos"
                     android:textColor="#E2E8F0"
                     android:textSize="12sp"
                     android:layout_marginTop="8dp" />
 
                 <Spinner
-                    android:id="@+id/spHelPostType"
+                    android:id="@+id/spHelHandType"
                     android:layout_width="match_parent"
                     android:layout_height="44dp"
                     android:background="#1E293B"
                     android:layout_marginTop="4dp" />
 
                 <Spinner
-                    android:id="@+id/spHelPostSize"
+                    android:id="@+id/spHelHandSize"
                     android:layout_width="match_parent"
                     android:layout_height="44dp"
                     android:background="#1E293B"
                     android:layout_marginTop="4dp" />
 
                 <Spinner
-                    android:id="@+id/spHelPostGauge"
+                    android:id="@+id/spHelHandGauge"
                     android:layout_width="match_parent"
                     android:layout_height="44dp"
                     android:background="#1E293B"
@@ -900,6 +901,80 @@
                     android:layout_height="44dp"
                     android:background="#1E293B"
                     android:layout_marginTop="4dp" />
+
+                <EditText
+                    android:id="@+id/etHelHandPrice"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="4dp"
+                    android:background="#1E293B"
+                    android:hint="Precio del tramo (pasamanos)"
+                    android:inputType="numberDecimal"
+                    android:padding="8dp"
+                    android:text="0"
+                    android:textColor="#FFFFFF"
+                    android:textColorHint="#64748B" />
+
+                <LinearLayout
+                    android:id="@+id/llPaintHand"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+
+                <LinearLayout
+                    android:id="@+id/llHelPostMat"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="Material de los postes del pasamanos (suben de cada escalón)"
+                        android:textColor="#E2E8F0"
+                        android:textSize="12sp"
+                        android:layout_marginTop="8dp" />
+
+                    <Spinner
+                        android:id="@+id/spHelPostType"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:background="#1E293B"
+                        android:layout_marginTop="4dp" />
+
+                    <Spinner
+                        android:id="@+id/spHelPostSize"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:background="#1E293B"
+                        android:layout_marginTop="4dp" />
+
+                    <Spinner
+                        android:id="@+id/spHelPostGauge"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:background="#1E293B"
+                        android:layout_marginTop="4dp" />
+
+                    <EditText
+                        android:id="@+id/etHelPostPrice"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginTop="4dp"
+                        android:background="#1E293B"
+                        android:hint="Precio del tramo (postes del pasamanos)"
+                        android:inputType="numberDecimal"
+                        android:padding="8dp"
+                        android:text="0"
+                        android:textColor="#FFFFFF"
+                        android:textColorHint="#64748B" />
+
+                    <LinearLayout
+                        android:id="@+id/llPaintPost"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical" />
+                </LinearLayout>
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -940,25 +1015,6 @@
                         android:text="+"
                         android:textSize="12sp" />
                 </LinearLayout>
-
-                <EditText
-                    android:id="@+id/etHelPostPrice"
-                    android:layout_width="match_parent"
-                    android:layout_height="44dp"
-                    android:layout_marginTop="4dp"
-                    android:background="#1E293B"
-                    android:hint="Precio del tramo (postes del pasamanos)"
-                    android:inputType="numberDecimal"
-                    android:padding="8dp"
-                    android:text="0"
-                    android:textColor="#FFFFFF"
-                    android:textColorHint="#64748B" />
-
-                <LinearLayout
-                    android:id="@+id/llPaintPost"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical" />
 
                 <TextView
                     android:layout_width="match_parent"
@@ -1044,54 +1100,6 @@
 
                 <LinearLayout
                     android:id="@+id/llPaintBar"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="Material del pasamanos (rolado en espiral)"
-                    android:textColor="#E2E8F0"
-                    android:textSize="12sp"
-                    android:layout_marginTop="8dp" />
-
-                <Spinner
-                    android:id="@+id/spHelHandType"
-                    android:layout_width="match_parent"
-                    android:layout_height="44dp"
-                    android:background="#1E293B"
-                    android:layout_marginTop="4dp" />
-
-                <Spinner
-                    android:id="@+id/spHelHandSize"
-                    android:layout_width="match_parent"
-                    android:layout_height="44dp"
-                    android:background="#1E293B"
-                    android:layout_marginTop="4dp" />
-
-                <Spinner
-                    android:id="@+id/spHelHandGauge"
-                    android:layout_width="match_parent"
-                    android:layout_height="44dp"
-                    android:background="#1E293B"
-                    android:layout_marginTop="4dp" />
-
-                <EditText
-                    android:id="@+id/etHelHandPrice"
-                    android:layout_width="match_parent"
-                    android:layout_height="44dp"
-                    android:layout_marginTop="4dp"
-                    android:background="#1E293B"
-                    android:hint="Precio del tramo (pasamanos)"
-                    android:inputType="numberDecimal"
-                    android:padding="8dp"
-                    android:text="0"
-                    android:textColor="#FFFFFF"
-                    android:textColorHint="#64748B" />
-
-                <LinearLayout
-                    android:id="@+id/llPaintHand"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical" />

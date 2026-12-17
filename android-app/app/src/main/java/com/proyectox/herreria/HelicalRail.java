@@ -14,8 +14,9 @@ import java.util.Locale;
  *
  * Tipos de pasamanos (helHandStyle):
  *  0 = rolado en espiral (sube parejo con la escalera).
- *  1 = escalonado con esquinas redondeadas: un tramo horizontal sobre cada escalon y un tramo vertical en cada poste,
- *      todo de una pieza doblada.
+ *  1 = escalonado con esquina rolada: en cada escalon UNA pieza del mismo material que sube como poste desde la
+ *      esquina delantera, se rola (dobla) solo en la esquina de arriba y sigue en horizontal hasta topar con corte recto
+ *      contra el costado del poste siguiente. Los postes intermedios son rectos, con corte recto.
  *  2 = escalonado con esquinas cuadradas: los mismos tramos, cortados a 45° (inglete) en cada esquina.
  */
 final class HelicalRail {
@@ -25,7 +26,7 @@ final class HelicalRail {
 
     static final String[] HAND_STYLES = {
             "Pasamanos rolado en espiral",
-            "Pasamanos escalonado con esquinas redondeadas (doblado)",
+            "Pasamanos escalonado con esquina rolada (poste y pasamanos de una pieza)",
             "Pasamanos escalonado con esquinas cuadradas (cortes a 45°)"};
 
     /** Material de una pieza con sus medidas en cm. */
@@ -140,6 +141,38 @@ final class HelicalRail {
         /** Angulo en planta del centro del poste de la esquina del escalon i (el escalon 1 empieza en -90°). */
         double cornerAngle(int i) {
             return Math.toRadians(-90.0) + (i - 1) * turnRad - postBeta;
+        }
+
+        /** Esquina rolada: tramo vertical (de la cara del escalon al eje del horizontal) y tramo horizontal (cm). */
+        double pieceVert;
+        double pieceHoriz;
+        double pieceBase;
+
+        /**
+         * Esquina rolada (estilo 1): una pieza por escalon, eje como puntos {X, Z, altura}: abajo del poste, esquina
+         * de arriba y punta del horizontal (que topa contra el costado del poste siguiente).
+         */
+        List<List<double[]>> roundPieces(double rise) {
+            List<List<double[]>> out = new ArrayList<>();
+            for (int i = 1; i <= steps; i++) {
+                double a = cornerAngle(i);
+                double x0 = postR * Math.cos(a);
+                double z0 = postR * Math.sin(a);
+                double a2 = a + turnRad;
+                double x1 = postR * Math.cos(a2);
+                double z1 = postR * Math.sin(a2);
+                double cl = Math.max(1e-6, Math.hypot(x1 - x0, z1 - z0));
+                double ex = x0 + (x1 - x0) / cl * pieceHoriz;
+                double ez = z0 + (z1 - z0) / cl * pieceHoriz;
+                double yb = i * rise + pieceBase;
+                double yt = yb + pieceVert;
+                List<double[]> p = new ArrayList<>();
+                p.add(new double[]{x0, z0, yb});
+                p.add(new double[]{x0, z0, yt});
+                p.add(new double[]{ex, ez, yt});
+                out.add(p);
+            }
+            return out;
         }
 
         /**
@@ -386,9 +419,10 @@ final class HelicalRail {
         d.railOn = m.helRailOn && n >= 2;
         if (d.railOn) {
             d.style = Math.max(0, Math.min(2, m.helHandStyle));
-            d.post = postMat(m);
-            d.bar = barMat(m);
             d.hand = handMat(m);
+            // Esquina rolada: postes y pasamanos son el mismo material (el del pasamanos).
+            d.post = (d.style == 1) ? d.hand : postMat(m);
+            d.bar = barMat(m);
             double H = Math.max(30.0, Math.min(150.0, m.helRailHeightCm));
             boolean stepped = d.style != 0;
             if (stepped) H = Math.max(H, rise + 30.0);
@@ -411,7 +445,12 @@ final class HelicalRail {
             Mat h = d.hand;
             double hw;
             double hv;
-            if (h.round) {
+            if (d.style == 1) {
+                // La misma pieza: lo que hacia afuera mide el poste, mide el horizontal; lo que mide a lo ancho el
+                // poste, queda en vertical despues del doblez.
+                hw = prad;
+                hv = ptan;
+            } else if (h.round) {
                 hw = h.sideA;
                 hv = h.sideA;
             } else if (h.solera) {
@@ -427,18 +466,26 @@ final class HelicalRail {
             double sweep = (n - 1) * d.turnRad + 2.0 * d.extRad;
             if (!stepped) {
                 d.handrail = helix(d, d.postR, H - hv / 2.0, hw, hv, h.round, sweep);
+            } else if (d.style == 1) {
+                d.chordLen = 2.0 * d.postR * Math.sin(d.turnRad / 2.0);
+                // Radio de rolado de la esquina: 1.5 veces el perfil, sin pasar de lo que permite la altura del escalon
+                // (el horizontal debe topar contra la parte recta del poste siguiente).
+                double bmax = Math.max(1.0, Math.min(rise - hv - 1.0, d.chordLen / 3.0));
+                d.bendRadius = Math.max(1.0, Math.min(bmax, Math.max(2.5, 1.5 * Math.max(prad, ptan))));
+                d.pieceBase = base;
+                d.pieceVert = (H - hv / 2.0) - base;
+                d.pieceHoriz = Math.max(d.bendRadius + 1.0, d.chordLen - ptan / 2.0);
+                d.handLen = (d.pieceVert - d.bendRadius) + Math.PI / 2.0 * d.bendRadius + (d.pieceHoriz - d.bendRadius);
             } else {
                 d.chordLen = 2.0 * d.postR * Math.sin(d.turnRad / 2.0);
-                double bmax = Math.max(1.0, Math.min(d.chordLen, rise) / 2.0 - 0.5);
-                d.bendRadius = (d.style == 1) ? Math.max(1.0, Math.min(bmax, Math.max(5.0, 2.5 * Math.max(hw, hv)))) : 0.0;
-                int corners = 2 * n - 3;
-                double straight = (n - 1) * d.chordLen + (n - 1) * rise;
-                d.handLen = (d.style == 1) ? straight - corners * (2.0 - Math.PI / 2.0) * d.bendRadius : straight;
+                d.bendRadius = 0.0;
+                d.handLen = (n - 1) * d.chordLen + (n - 1) * rise;
             }
 
             // Barandas inclinadas (siempre suben con la escalera, roladas).
             Mat b = d.bar;
-            d.wholePosts = b.solera;
+            // Con esquina rolada el poste es parte de la pieza doblada: no se corta; las barandas pasan por fuera.
+            d.wholePosts = b.solera || d.style == 1;
             double bw;
             double bv;
             if (b.round) {
@@ -470,7 +517,9 @@ final class HelicalRail {
 
             for (int i = 1; i <= n; i++) {
                 int perStep = (i < n) ? mid : 0;
+                if (d.style == 1) perStep = mid; // el ultimo escalon tambien lleva horizontal
                 for (int q = 0; q <= perStep; q++) {
+                    if (d.style == 1 && q == 0) continue; // la esquina es la pieza rolada
                     double f = (double) q / (mid + 1);
                     Post p = new Post();
                     p.step = i;
@@ -514,7 +563,7 @@ final class HelicalRail {
                         }
                         p.segs.add(new double[]{z, top});
                     }
-                    if (q == 0 && i == Math.min(2, n)) {
+                    if ((q == 0 || (d.style == 1 && q == 1)) && i == Math.min(2, n)) {
                         d.postSegs.clear();
                         d.postSegs.addAll(p.segs);
                     }
@@ -585,7 +634,9 @@ final class HelicalRail {
                 }
                 String what = (p.frac == 0.0 ? "Poste de la esquina" : "Poste intermedio")
                         + (p.segs.size() > 1 ? String.format(Locale.US, ", tramo %d de %d (de abajo hacia arriba)", s + 1, p.segs.size())
-                        : (d.wholePosts && !d.bars.isEmpty() ? ", entero; las soleras pasan por fuera" : ", entero"));
+                        : (d.wholePosts && !d.bars.isEmpty()
+                        ? (d.bar.solera ? ", entero; las soleras pasan por fuera" : ", entero; las barandas pasan por fuera")
+                        : ", entero"));
                 double ln = sg[1] - sg[0];
                 PostPiece hit = null;
                 for (PostPiece q : out) {
@@ -628,17 +679,20 @@ final class HelicalRail {
         }
         if (d.railOn) {
             Stock sp = new Stock();
-            sp.title = "Postes del pasamanos";
+            sp.title = d.style == 1 ? "Pasamanos y postes (esquina rolada)" : "Postes del pasamanos";
             sp.profileDesc = d.post.full();
             for (Post p : d.posts) {
                 for (double[] sg : p.segs) sp.pieces.add(sg[1] - sg[0]);
+            }
+            if (d.style == 1) {
+                for (int i = 0; i < n; i++) sp.pieces.add(d.handLen);
             }
             sp.stockLenCm = d.post.stockLenCm;
             sp.price = d.post.price;
             d.stocks.add(sp);
             if (!d.bars.isEmpty()) {
                 Stock sb = new Stock();
-                sb.title = d.wholePosts ? "Soleras inclinadas (roladas)" : "Barandas inclinadas (roladas)";
+                sb.title = d.bar.solera ? "Soleras inclinadas (roladas)" : "Barandas inclinadas (roladas)";
                 sb.profileDesc = d.bar.full();
                 for (Helix b : d.bars) sb.pieces.add(b.length);
                 sb.stockLenCm = d.bar.stockLenCm;
@@ -647,12 +701,11 @@ final class HelicalRail {
             }
             Stock sh = new Stock();
             sh.profileDesc = d.hand.full();
-            if (d.style == 0) {
+            if (d.style == 1) {
+                sh = null; // ya va junto con los postes (mismo material)
+            } else if (d.style == 0) {
                 sh.title = "Pasamanos (rolado en espiral)";
                 sh.pieces.add(d.handrail.length);
-            } else if (d.style == 1) {
-                sh.title = "Pasamanos escalonado (doblado)";
-                sh.pieces.add(d.handLen);
             } else {
                 sh.title = "Pasamanos escalonado (cortes a 45°)";
                 for (int i = 0; i < n - 1; i++) {
@@ -660,28 +713,31 @@ final class HelicalRail {
                     sh.pieces.add(m.helRiseCm + d.handV / 2.0 + (i == n - 2 ? 0.0 : d.handV / 2.0));
                 }
             }
-            sh.stockLenCm = d.hand.stockLenCm;
-            sh.price = d.hand.price;
-            d.stocks.add(sh);
+            if (sh != null) {
+                sh.stockLenCm = d.hand.stockLenCm;
+                sh.price = d.hand.price;
+                d.stocks.add(sh);
+            }
 
-            int nPosts = d.posts.size();
+            int nPosts = d.posts.size() + (d.style == 1 ? n : 0);
             if (info.length() > 0) info.append("\n");
             info.append(String.format(Locale.US, "%s a %s sobre cada escalón | %d postes (%d por escalón entre esquinas)%s | %d %s",
                     HAND_STYLES[d.style], len(m, d.heightCm), nPosts, d.midPosts,
                     (!d.posts.isEmpty() && d.posts.get(0).segs.size() > 1) ? " en tramos" : " enteros",
-                    d.bars.size(), d.wholePosts ? "soleras inclinadas por fuera de los postes" : "barandas inclinadas"));
+                    d.bars.size(), d.bar.solera ? "soleras inclinadas por fuera de los postes"
+                            : (d.wholePosts ? "barandas inclinadas por fuera de los postes" : "barandas inclinadas")));
             if (d.style == 0) {
                 info.append("\n").append(rollText(m, d, d.handrail, "Pasamanos"));
             } else if (d.style == 1) {
                 info.append("\n").append(String.format(Locale.US,
-                        "Pasamanos: una pieza de %s, doblada a 90° con radio %s en %d esquinas | tramos rectos de %s (horizontal) y %s (vertical)",
-                        len(m, d.handLen), len(m, d.bendRadius), Math.max(0, 2 * n - 3), len(m, d.chordLen), len(m, m.helRiseCm)));
+                        "Pasamanos: %d piezas de %s (poste %s + esquina rolada a radio %s + horizontal %s), corte recto en ambos extremos",
+                        n, len(m, d.handLen), len(m, d.pieceVert), len(m, d.bendRadius), len(m, d.pieceHoriz)));
             } else {
                 info.append("\n").append(String.format(Locale.US,
                         "Pasamanos: %d tramos horizontales de %s y %d verticales de %s al eje, esquinas a 45°",
                         n - 1, len(m, d.chordLen), n - 1, len(m, m.helRiseCm)));
             }
-            if (!d.bars.isEmpty()) info.append("\n").append(rollText(m, d, d.bars.get(0), d.wholePosts ? "Soleras" : "Barandas"));
+            if (!d.bars.isEmpty()) info.append("\n").append(rollText(m, d, d.bars.get(0), d.bar.solera ? "Soleras" : "Barandas"));
         }
         d.info = info.toString();
     }
@@ -699,7 +755,8 @@ final class HelicalRail {
                     len(m, d.handrail.rollRadius), d.handrail.slopeDeg, len(m, d.handrail.length));
         }
         if (d.style == 1) {
-            return String.format(Locale.US, "escalonado doblado (radio %s), largo %s", len(m, d.bendRadius), len(m, d.handLen));
+            return String.format(Locale.US, "escalonado con esquina rolada (radio %s), %d piezas de %s",
+                    len(m, d.bendRadius), d.steps, len(m, d.handLen));
         }
         return String.format(Locale.US, "escalonado a 45°, %d + %d tramos", d.steps - 1, d.steps - 1);
     }
@@ -733,7 +790,8 @@ final class HelicalRail {
             String desc = String.format(Locale.US,
                     "Extremos a plomo: %.1f° tubo (%.1f° tronz.) | Rolar a radio %s (en planta %s, inclinación %.1f°, sube %s por vuelta) | %s",
                     90.0 - b.slopeDeg, b.slopeDeg, len(m, b.rollRadius), len(m, b.radius), b.slopeDeg, len(m, d.pitchPerTurnCm),
-                    d.wholePosts ? "Solera de canto, entera, por fuera de los postes" : "Entera; los postes se cortan en tramos entre barandas");
+                    d.bar.solera ? "Solera de canto, entera, por fuera de los postes"
+                            : (d.wholePosts ? "Entera, por fuera de los postes" : "Entera; los postes se cortan en tramos entre barandas"));
             ProjectModel.CutPiece p = new ProjectModel.CutPiece("Barandas", d.bar.profileName, d.bars.size(), b.length, desc, 0, 0, 0, 0);
             p.label = "B1";
             p.number = 1;
@@ -750,9 +808,9 @@ final class HelicalRail {
             m.cutList.add(p);
         } else if (d.style == 1) {
             String desc = String.format(Locale.US,
-                    "Una pieza doblada: %d dobleces de 90° con radio %s | Tramos al eje: horizontal %s (de poste a poste) y vertical %s (en cada poste) | Extremos a escuadra 90°; si pasa del largo del tramo, unir con soldadura en un tramo recto",
-                    Math.max(0, 2 * n - 3), len(m, d.bendRadius), len(m, d.chordLen), len(m, m.helRiseCm));
-            ProjectModel.CutPiece p = new ProjectModel.CutPiece("Pasamanos", d.hand.profileName, 1, d.handLen, desc, 0, 0, 0, 0);
+                    "Poste y pasamanos de una pieza (una por escalón): sube %s desde la esquina delantera del escalón (al eje del horizontal), se rola 90° a radio %s y sigue %s en horizontal | Corte recto 90° en ambos extremos | El horizontal topa contra el costado del poste siguiente",
+                    len(m, d.pieceVert), len(m, d.bendRadius), len(m, d.pieceHoriz));
+            ProjectModel.CutPiece p = new ProjectModel.CutPiece("Pasamanos", d.hand.profileName, n, d.handLen, desc, 0, 0, 0, 0);
             p.label = "PM1";
             p.number = 1;
             m.cutList.add(p);

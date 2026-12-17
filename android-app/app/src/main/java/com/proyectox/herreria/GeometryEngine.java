@@ -764,8 +764,8 @@ public class GeometryEngine {
     }
 
     /**
-     * Escalera helicoidal (angulo de siempre, cara ancha arriba): quita los tramos del interior que quedan COMPLETAMENTE
-     * tapados por la pestaña del angulo. (Los barrotes tapados en mas de la mitad ya no se generan: ver hiddenBars; asi
+     * Escalera helicoidal (angulo de siempre, cara ancha arriba): quita los tramos del interior tapados a lo ancho en
+     * mas de la mitad (su eje queda debajo de la pestaña) en todo su largo. (Los barrotes tapados en mas de la mitad ya no se generan: ver hiddenBars; asi
      * los tramos que llegan al marco nunca se quitan y nada queda despegado.)
      */
     private static void removeHiddenUnderFlange(ProjectModel m) {
@@ -773,7 +773,7 @@ public class GeometryEngine {
         if (open == null || open.length < 3) return;
         for (int i = m.innerSegments.size() - 1; i >= 0; i--) {
             ProjectModel.CutPiece p = m.innerSegments.get(i);
-            if (pieceSeenFraction(p, Math.max(0.15, m.faceOf(p) / 2.0), open) > 0.0) continue;
+            if (centerSeenLen(p, open) >= 0.5) continue;
             m.innerSegments.remove(i);
             for (int k = m.cutList.size() - 1; k >= 0; k--) {
                 ProjectModel.CutPiece r = m.cutList.get(k);
@@ -786,6 +786,26 @@ public class GeometryEngine {
                 }
             }
         }
+    }
+
+    /**
+     * Largo (cm) del eje de la pieza que queda en el hueco, es decir, donde la pestaña tapa MENOS de la mitad de su
+     * cara vista desde arriba.
+     */
+    private static double centerSeenLen(ProjectModel.CutPiece p, double[][] open) {
+        double dx = p.x2 - p.x1;
+        double dy = p.y2 - p.y1;
+        double len = Math.hypot(dx, dy);
+        if (len < 1e-6) return 0.0;
+        int steps = Math.max(8, (int) Math.ceil(len / 0.25));
+        int seen = 0;
+        for (int k = 0; k <= steps; k++) {
+            double t = (double) k / steps;
+            double px = p.x1 + dx * t;
+            double py = p.y1 + dy * t;
+            if (insideOpen(open, px, py) && edgeDist(open, px, py) > 0.05) seen++;
+        }
+        return len * seen / (steps + 1.0);
     }
 
     /**
@@ -1621,8 +1641,9 @@ public class GeometryEngine {
 
     /**
      * Escalera helicoidal con el angulo de siempre (la pestaña tapa por arriba) y relleno que no es solera: marca los
-     * barrotes completos (antes de partirse en tramos) que quedan tapados en mas de la mitad. Se decide por barrote
-     * entero, no por tramo, para que los tramos que llegan al marco no se quiten y no queden piezas despegadas.
+     * barrotes completos (antes de partirse en tramos) cuya cara, vista desde arriba, queda tapada A LO ANCHO en mas
+     * de la mitad (su eje queda debajo de la pestaña) en casi todo su largo. Se decide por barrote entero, no por
+     * tramo, para que los tramos que llegan al marco no se quiten y no queden piezas despegadas.
      */
     private static boolean[] hiddenBars(ProjectModel m, double[][] poly, double rotDeg, int count, double barW) {
         if (count <= 0 || !m.shape.isHelical() || m.helAngleInverted || m.infillSolera) return null;
@@ -1656,7 +1677,9 @@ public class GeometryEngine {
             ProjectModel.CutPiece t = new ProjectModel.CutPiece("Interior", "", 1, xr[1] - xr[0], "",
                     xr[0] * cosR - yLine * sinR, xr[0] * sinR + yLine * cosR,
                     xr[1] * cosR - yLine * sinR, xr[1] * sinR + yLine * cosR);
-            if (pieceSeenFraction(t, Math.max(0.15, barW / 2.0), open) < 0.5) {
+            // Tapado "a lo ancho": donde el eje del barrote queda debajo de la pestaña, la pestaña cubre mas de la
+            // mitad de su cara vista desde arriba. Si casi todo el barrote esta asi, ya no se genera.
+            if (centerSeenLen(t, open) < Math.max(1.0, barW)) {
                 out[i - 1] = true;
                 any = true;
             }

@@ -194,8 +194,9 @@ final class HelicalOverview {
             rowList.add(new String[]{"Pasamanos (sobre el escalón)", len(m, rd.heightCm) + ", " + rd.hand.profileName});
             rowList.add(new String[]{"Tipo de pasamanos", HelicalRail.handShort(m, rd)});
             rowList.add(new String[]{"Postes del pasamanos", String.format(Locale.US, "%d (%d intermedios por escalón)%s",
-                    rd.posts.size(), rd.midPosts, rd.postSegs.size() > 1 ? ", en tramos" : ", enteros")});
-            rowList.add(new String[]{rd.wholePosts ? "Soleras inclinadas" : "Barandas inclinadas",
+                    rd.posts.size() + (rd.style == 1 ? rd.steps : 0), rd.midPosts,
+                    rd.style == 1 ? ", de la misma pieza que el pasamanos" : (rd.postSegs.size() > 1 ? ", en tramos" : ", enteros"))});
+            rowList.add(new String[]{rd.bar.solera ? "Soleras inclinadas" : "Barandas inclinadas",
                     rd.bars.isEmpty() ? "ninguna" : String.format(Locale.US, "%d de %s, %s", rd.bars.size(),
                             len(m, rd.bars.get(0).length), rd.bar.profileName)});
         }
@@ -279,6 +280,18 @@ final class HelicalOverview {
                     float py = cy + (float) (rd.handrail.radius * Math.sin(a)) * sc;
                     if (k == 0) hp.moveTo(px, py);
                     else hp.lineTo(px, py);
+                }
+            } else if (rd.style == 1) {
+                // Esquina rolada: cada pieza sale del poste de la esquina hacia el siguiente.
+                for (List<double[]> piece : rd.roundPieces(m.helRiseCm)) {
+                    double[] p0 = piece.get(0);
+                    double[] p2 = piece.get(2);
+                    hp.moveTo(cx + (float) p0[0] * sc, cy + (float) p0[1] * sc);
+                    hp.lineTo(cx + (float) p2[0] * sc, cy + (float) p2[1] * sc);
+                }
+                for (int i = 1; i <= n; i++) {
+                    drawPoly(c, rd.postPoly, Math.toRadians(-90.0) + (i - 1) * theta, cx, cy, sc,
+                            paint(Color.parseColor("#0F766E"), Paint.Style.FILL, 1f));
                 }
             } else {
                 // Escalonado: tramos rectos de poste a poste.
@@ -444,6 +457,17 @@ final class HelicalOverview {
             Paint handP = paint(Color.parseColor("#0F766E"), Paint.Style.STROKE, 1.8f);
             if (rd.style == 0 && rd.handrail != null) {
                 drawHelixSide(c, rd.handrail, a0, a1, h0, rd.risePerRad, cx, floor, sc, handP);
+            } else if (rd.style == 1) {
+                for (List<double[]> piece : rd.roundPieces(rise)) {
+                    Path sp = new Path();
+                    for (int k = 0; k < piece.size(); k++) {
+                        float px = cx + (float) piece.get(k)[0] * sc;
+                        float py = floor - (float) piece.get(k)[2] * sc;
+                        if (k == 0) sp.moveTo(px, py);
+                        else sp.lineTo(px, py);
+                    }
+                    c.drawPath(sp, handP);
+                }
             } else {
                 List<double[]> path = rd.steppedPath(rise);
                 Path sp = new Path();

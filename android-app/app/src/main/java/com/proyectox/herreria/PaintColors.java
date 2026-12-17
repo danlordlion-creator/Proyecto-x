@@ -48,6 +48,8 @@ final class PaintColors {
         if (s == 2) return true;
         if (s == 3) return d != null && d.linkOn;
         if (s == 5) return d != null && d.railOn && !d.bars.isEmpty();
+        // Esquina rolada: los postes son del mismo material y color que el pasamanos.
+        if (s == 4) return d != null && d.railOn && d.style != 1;
         return d != null && d.railOn;
     }
 
