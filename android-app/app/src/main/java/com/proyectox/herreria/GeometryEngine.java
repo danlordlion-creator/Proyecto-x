@@ -25,6 +25,7 @@ public class GeometryEngine {
         m.helOpenPoly = null;
         m.helRailData = null;
         m.helTurnDeg = 0.0;
+        m.cubeData = null;
 
         m.frameFaceCm = (m.frameEdgeOn ? m.frameSideBIn : m.frameSideAIn) * INCH_TO_CM;
         m.frameDepthCm = (m.frameEdgeOn ? m.frameSideAIn : m.frameSideBIn) * INCH_TO_CM;
@@ -45,7 +46,10 @@ public class GeometryEngine {
         m.soleraMirrored = false;
 
         double wOut, hOut;
-        if (m.shape == ProjectModel.ShapeType.RECTANGLE || m.shape == ProjectModel.ShapeType.STAIR_GUARD) {
+        if (m.shape.isCube()) {
+            // Cubo / cajon: postes, marcos de arriba y abajo y puerta (con su lista y su vista de frente).
+            CubeBox.build(m);
+        } else if (m.shape == ProjectModel.ShapeType.RECTANGLE || m.shape == ProjectModel.ShapeType.STAIR_GUARD) {
             if (m.isOuterMeasure) {
                 wOut = Math.max(10.0, m.widthCm);
                 hOut = Math.max(10.0, m.heightCm);
@@ -93,7 +97,7 @@ public class GeometryEngine {
             MiterGeometry.buildInnerContours(m);
             PieceNumbering.assign(m);
             finishHelical(m);
-        } else {
+        } else if (!m.shape.isCube()) {
             appendCustomStrokes(m, m.innerWidthCm, m.innerHeightCm);
         }
 
@@ -198,7 +202,7 @@ public class GeometryEngine {
             ProjectModel.MatSpec psx = m.postSpec();
             m.extraStockResults.add(optimizeStock(
                     m,
-                    "Postes de anclaje",
+                    m.shape.isCube() ? "Postes de las esquinas" : "Postes de anclaje",
                     psx.profileName + " (" + psx.gauge + ")",
                     postCuts,
                     m.frameStockLenM * 100.0,
@@ -251,7 +255,7 @@ public class GeometryEngine {
         m.totalProjectQuote = m.totalPurchaseCost + m.totalExtrasCost;
 
         // Cortes reales (ingletes) de cada pieza y numeracion; no cambia largos ni costos.
-        if (!m.shape.isHelical()) {
+        if (!m.shape.isHelical() && !m.shape.isCube()) {
             MiterGeometry.buildInnerContours(m);
             PieceNumbering.assign(m);
             addPlateRows(m);

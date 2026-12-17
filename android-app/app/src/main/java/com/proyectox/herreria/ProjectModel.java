@@ -22,7 +22,9 @@ public class ProjectModel {
         /** Marco para barandal de escalera: pasamanos con inclinacion de 25 a 45 grados. */
         STAIR_RAIL("Marco para barandal de escalera: Pasamanos (inclinado 25° a 45°)", 4),
         /** Escalera helicoidal: poste central, peldaños de ángulo con interior y placa de anclaje. */
-        STAIR_HELICAL("Escalera helicoidal", 4);
+        STAIR_HELICAL("Escalera helicoidal", 4),
+        /** Cubo / cajon (asadores, gabinetes): 4 postes, marcos de arriba y abajo, y puerta al frente con bisagras. */
+        CUBE("Cubo / cajón con puerta (asador, gabinete)", 4);
 
         public final String label;
         public final int sides;
@@ -40,6 +42,11 @@ public class ProjectModel {
         /** Figuras con contorno propio (arco, esquinas redondeadas, pasamanos inclinado). */
         public boolean isCustomPoly() {
             return this == ARCH || this == ROUNDED || this == STAIR_RAIL || this == STAIR_HELICAL;
+        }
+
+        /** Cubo / cajon con puerta. */
+        public boolean isCube() {
+            return this == CUBE;
         }
 
         /** Plantillas de barandal de escalera (las unicas que permiten postes de anclaje con placa). */
@@ -510,6 +517,12 @@ public class ProjectModel {
     /** Calculado: costo de bisagras y chapa, y su acomodo (no se guarda). */
     public double hardwareCost = 0.0;
     public Hardware.Data hwData = null;
+
+    /** Cubo / cajon: fondo (cm, exterior o interior segun "Medida exterior") y tamaño de la puerta (% del hueco). */
+    public double cubeDepthCm = 50.0;
+    public int cubeDoorPct = 100;
+    /** Resultado del cubo (piezas, puerta y su marco); null en las demas plantillas. */
+    public CubeBox.Data cubeData = null;
 
     /** Escalera helicoidal (calculado): geometria de los postes de union y del pasamanos. No se guarda. */
     public HelicalRail.Data helRailData = null;

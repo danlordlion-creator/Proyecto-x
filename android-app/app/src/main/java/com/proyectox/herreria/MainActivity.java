@@ -280,6 +280,12 @@ public class MainActivity extends AppCompatActivity {
     /** Boton pequeño de zoom de la vista 3D. */
     private Button btnZoom3D;
     private boolean prevHelical = false;
+    private boolean prevCube = false;
+    /** Cubo / cajon: fondo; secciones que se ocultan o cambian en esa plantilla. */
+    private EditText etDepthCm;
+    private View llInfillSection, llPostCountRow, llLockBlock;
+    private TextView tvPostMatLabel, tvShortLabel;
+    private Button btnStrokeMinus, btnStrokePlus, btnTiltMinus, btnTiltPlus;
     /** Postes de anclaje del barandal / pasamanos: cantidad y material propio. */
     private View llPostBlock, llPostMat;
     private Button btnPostMinus, btnPostPlus;
@@ -422,6 +428,16 @@ public class MainActivity extends AppCompatActivity {
         spPostSize = findViewById(R.id.spPostSize);
         spPostGauge = findViewById(R.id.spPostGauge);
         etPostPrice = findViewById(R.id.etPostPrice);
+        etDepthCm = findViewById(R.id.etDepthCm);
+        llInfillSection = findViewById(R.id.llInfillSection);
+        llPostCountRow = findViewById(R.id.llPostCountRow);
+        llLockBlock = findViewById(R.id.llLockBlock);
+        tvPostMatLabel = findViewById(R.id.tvPostMatLabel);
+        tvShortLabel = findViewById(R.id.tvShortLabel);
+        btnStrokeMinus = findViewById(R.id.btnStrokeMinus);
+        btnStrokePlus = findViewById(R.id.btnStrokePlus);
+        btnTiltMinus = findViewById(R.id.btnTiltMinus);
+        btnTiltPlus = findViewById(R.id.btnTiltPlus);
         tvAltLabel = findViewById(R.id.tvAltLabel);
         spPlateThick = findViewById(R.id.spPlateThick);
         spStairAngleType = findViewById(R.id.spStairAngleType);
@@ -500,6 +516,22 @@ public class MainActivity extends AppCompatActivity {
         if (stairFrameTiltTurn()) {
             tvTiltAngle.setText(String.format(Locale.US, "%.0f°", model.stairTiltDeg));
         }
+        // Plantilla intercalada (sin grupos dibujados con pincel): "Grupo" mueve la cantidad de barrotes y
+        // "Tamaño poste corto" el largo de los tramos cortos, de cm en cm.
+        boolean tpl = templateTurn();
+        if (tpl) {
+            tvBrushStrokeLabel.setText("Barrotes de la plantilla:");
+            tvStrokeCount.setText(String.valueOf(model.infillCount));
+        }
+        // Cubo: el boton de inclinacion es el tamaño de la puerta.
+        boolean cube = model.shape.isCube();
+        btnTiltMinus.setText(cube ? "-" : "-5°");
+        btnTiltPlus.setText(cube ? "+" : "+5°");
+        if (cube) {
+            tvBrushStrokeLabel.setText("Tamaño de la puerta:");
+            tvTiltAngle.setText(String.format(Locale.US, "%d%%", Math.max(CubeBox.PCT_MIN,
+                    Math.min(CubeBox.PCT_MAX, model.cubeDoorPct))));
+        }
         if (model.shape.isHelical()) {
             // Escalera helicoidal: cantidad e inclinacion actuan sobre los barrotes de los peldaños.
             String tn = model.infillType == ProjectModel.InfillType.HORIZONTAL ? "horizontales"
@@ -516,9 +548,10 @@ public class MainActivity extends AppCompatActivity {
                 : (model.brushPostMode == 1 ? "Poste: Corto"
                 : (model.brushPostMode == 2 ? "Poste: Corto interc." : "Poste: Anclaje")));
         btnBrushAlt.setText(model.brushAltOn ? "Interc. material: ON" : "Interc. material: OFF");
-        boolean shortActive = s != null && (s.postMode == 1 || s.postMode == 2);
-        tvShortLen.setText(shortActive
-                ? LocalizationHelper.formatShortLength(shortLenOf(s), model.unitSystem) : "—");
+        boolean shortActive = tpl || (s != null && (s.postMode == 1 || s.postMode == 2));
+        tvShortLabel.setText(tpl ? "Tamaño tramo corto:" : "Tamaño poste corto:");
+        tvShortLen.setText(tpl ? LocalizationHelper.formatShortLength(model.altShortLenCm, model.unitSystem)
+                : (shortActive ? LocalizationHelper.formatShortLength(shortLenOf(s), model.unitSystem) : "—"));
         btnShortMinus.setAlpha(shortActive ? 1f : 0.4f);
         btnShortPlus.setAlpha(shortActive ? 1f : 0.4f);
 
@@ -631,6 +664,7 @@ public class MainActivity extends AppCompatActivity {
 
                 double wCm = LocalizationHelper.toCmFromInput(parseDouble(etWidthCm, 100.0), prev);
                 double hCm = LocalizationHelper.toCmFromInput(parseDouble(etHeightCm, 100.0), prev);
+                double dCm = LocalizationHelper.toCmFromInput(parseDouble(etDepthCm, 50.0), prev);
                 double hubCm = LocalizationHelper.toCmFromInput(parseDouble(etHubDiameter, 0.0), prev);
                 double scrapCm = LocalizationHelper.toCmFromInput(parseDouble(etMinScrapCm, 25.0), prev);
                 double cornerCm = LocalizationHelper.toCmFromInput(parseDouble(etCornerRadius, 10.0), prev);
@@ -640,6 +674,7 @@ public class MainActivity extends AppCompatActivity {
                 syncingInputs = true;
                 etWidthCm.setText(String.format(Locale.US, "%.1f", LocalizationHelper.fromCmToInput(wCm, next)));
                 etHeightCm.setText(String.format(Locale.US, "%.1f", LocalizationHelper.fromCmToInput(hCm, next)));
+                etDepthCm.setText(String.format(Locale.US, "%.1f", LocalizationHelper.fromCmToInput(dCm, next)));
                 etHubDiameter.setText(String.format(Locale.US, "%.1f", LocalizationHelper.fromCmToInput(hubCm, next)));
                 etMinScrapCm.setText(String.format(Locale.US, "%.1f", LocalizationHelper.fromCmToInput(scrapCm, next)));
                 etCornerRadius.setText(String.format(Locale.US, "%.1f", LocalizationHelper.fromCmToInput(cornerCm, next)));
@@ -680,6 +715,7 @@ public class MainActivity extends AppCompatActivity {
     private void addFieldLabels() {
         labelField(etWidthCm, "Ancho / Diámetro", false);
         labelField(etHeightCm, "Alto", false);
+        labelField(etDepthCm, "Fondo", false);
         labelField(etCornerRadius, "Radio de las esquinas del marco", false);
         labelField(etHelRise, "Altura de cada escalón (16 a 22 cm)", false);
         labelField(etHelTreadWide, "Parte más ancha del peldaño (mínimo 35 cm)", false);
@@ -790,6 +826,7 @@ public class MainActivity extends AppCompatActivity {
 
         etWidthCm.addTextChangedListener(liveWatcher);
         etHeightCm.addTextChangedListener(liveWatcher);
+        etDepthCm.addTextChangedListener(liveWatcher);
         etCornerRadius.addTextChangedListener(liveWatcher);
         etLaborCost.addTextChangedListener(liveWatcher);
         etConsumables.addTextChangedListener(liveWatcher);
@@ -824,7 +861,8 @@ public class MainActivity extends AppCompatActivity {
                 ProjectModel.ShapeType.ROUNDED.label,
                 ProjectModel.ShapeType.STAIR_GUARD.label,
                 ProjectModel.ShapeType.STAIR_RAIL.label,
-                ProjectModel.ShapeType.STAIR_HELICAL.label
+                ProjectModel.ShapeType.STAIR_HELICAL.label,
+                ProjectModel.ShapeType.CUBE.label
         };
         spShape.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, shapes));
 
@@ -1253,6 +1291,10 @@ public class MainActivity extends AppCompatActivity {
                 changeStepBars(-1);
                 return;
             }
+            if (templateTurn()) {
+                findViewById(R.id.btnMinusBar).performClick();
+                return;
+            }
             ProjectModel.CustomStroke s = activeStroke();
             // Pincel intercalado: la cantidad sube y baja de 2 en 2 (centro + uno distinto a cada lado).
             int step = (s != null && s.altMaterial) ? 2 : 1;
@@ -1266,6 +1308,10 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.btnStrokePlus).setOnClickListener(v -> {
             if (model.shape.isHelical()) {
                 changeStepBars(1);
+                return;
+            }
+            if (templateTurn()) {
+                findViewById(R.id.btnPlusBar).performClick();
                 return;
             }
             ProjectModel.CustomStroke s = activeStroke();
@@ -1291,6 +1337,10 @@ public class MainActivity extends AppCompatActivity {
                 changeHelTilt(-5.0);
                 return;
             }
+            if (model.shape.isCube()) {
+                changeDoorSize(-1);
+                return;
+            }
             if (stairFrameTiltTurn()) {
                 changeStairTilt(-5.0);
                 return;
@@ -1307,6 +1357,10 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.btnTiltPlus).setOnClickListener(v -> {
             if (model.shape.isHelical()) {
                 changeHelTilt(5.0);
+                return;
+            }
+            if (model.shape.isCube()) {
+                changeDoorSize(1);
                 return;
             }
             if (stairFrameTiltTurn()) {
@@ -1597,12 +1651,22 @@ public class MainActivity extends AppCompatActivity {
     /** Muestra u oculta lo que la plantilla activa no usa (en la escalera helicoidal solo queda lo que se ocupa). */
     private void applyShapeVisibility() {
         boolean hel = model.shape.isHelical();
+        boolean cube = model.shape.isCube();
         int gone = hel ? View.GONE : View.VISIBLE;
-        llBrushRow.setVisibility(gone);
+        // Cubo: sin pincel ni interior; el renglon de inclinacion pasa a ser el tamaño de la puerta.
+        int noCube = (hel || cube) ? View.GONE : View.VISIBLE;
+        llBrushRow.setVisibility(noCube);
         // Artefactos / aditamentos: solo en marco cuadrado / rectangular y de 3 lados.
         llHardwareBlock.setVisibility(Hardware.enabled(model) ? View.VISIBLE : View.GONE);
-        llPostRow.setVisibility(gone);
-        llShortRow.setVisibility(gone);
+        llPostRow.setVisibility(noCube);
+        llShortRow.setVisibility(noCube);
+        llInfillSection.setVisibility(cube ? View.GONE : View.VISIBLE);
+        etDepthCm.setVisibility(cube ? View.VISIBLE : View.GONE);
+        llLockBlock.setVisibility(cube ? View.GONE : View.VISIBLE);
+        int strokeBtns = cube ? View.GONE : View.VISIBLE;
+        btnStrokeMinus.setVisibility(strokeBtns);
+        btnStrokePlus.setVisibility(strokeBtns);
+        tvStrokeCount.setVisibility(strokeBtns);
         llSizeRow.setVisibility(gone);
         llMeasureRow.setVisibility(gone);
         spFrameMaterial.setVisibility(gone);
@@ -1620,7 +1684,26 @@ public class MainActivity extends AppCompatActivity {
         }
         llHelicalBlock.setVisibility(hel ? View.VISIBLE : View.GONE);
         llPlateBlock.setVisibility((hel || model.shape.isStair()) ? View.VISIBLE : View.GONE);
-        llPostBlock.setVisibility(model.shape.isStair() ? View.VISIBLE : View.GONE);
+        llPostBlock.setVisibility((model.shape.isStair() || cube) ? View.VISIBLE : View.GONE);
+        // Cubo: del bloque de postes solo queda el material (de los postes de las esquinas).
+        llPostCountRow.setVisibility(cube ? View.GONE : View.VISIBLE);
+        tvPostInfo.setVisibility(cube ? View.GONE : View.VISIBLE);
+        cbPostOther.setVisibility(cube ? View.GONE : View.VISIBLE);
+        tvPostMatLabel.setVisibility(cube ? View.VISIBLE : View.GONE);
+        llPostMat.setVisibility((cube || cbPostOther.isChecked()) ? View.VISIBLE : View.GONE);
+        postPicker.refreshWide();
+        if (cube != prevCube) {
+            prevCube = cube;
+            if (cube) {
+                workshop3DView.setBrushMode(false, null);
+                workshop3DView.setDeletePostMode(false, null);
+                // Puerta del cubo: 2 bisagras por defecto (tubular de 1/2" si no habia), del lado izquierdo, a 5 cm.
+                model.hwHingeCount = 2;
+                model.hwHingeSide = 0;
+                model.hwHingeMarginCm = 5.0;
+                if (spHingeType.getSelectedItemPosition() <= 0) spHingeType.setSelection(5);
+            }
+        }
         if (hel != prevHelical) {
             prevHelical = hel;
             if (hel) {
@@ -1653,6 +1736,18 @@ public class MainActivity extends AppCompatActivity {
 
     /** Aumenta (+1) o disminuye (-1) el tamano de los postes cortos del grupo activo. */
     private void changeShortLen(int dir) {
+        if (templateTurn()) {
+            // Plantilla intercalada: largo de los tramos cortos, de cm en cm (1/4" en pulgadas).
+            double max = Math.max(2.0, Math.max(model.innerWidthCm, model.innerHeightCm) / 2.0 - 1.0);
+            double next = Math.max(1.0, Math.min(max, model.altShortLenCm + dir * shortStepCm()));
+            model.altShortLenCm = next;
+            syncingInputs = true;
+            etAltShortLen.setText(String.format(Locale.US, "%.1f",
+                    LocalizationHelper.fromCmToInput(next, model.unitSystem)));
+            syncingInputs = false;
+            recalculateAll();
+            return;
+        }
         ProjectModel.CustomStroke s = activeStroke();
         if (s == null || s.postMode == 0 || s.postMode == 3) {
             Toast.makeText(this, "Dibuja o elige un grupo de postes cortos para cambiar su tamaño",
@@ -1661,6 +1756,27 @@ public class MainActivity extends AppCompatActivity {
         }
         double max = Math.max(10.0, Math.hypot(model.innerWidthCm, model.innerHeightCm));
         s.shortLenCm = Math.max(1.0, Math.min(max, shortLenOf(s) + dir * shortStepCm()));
+        recalculateAll();
+    }
+
+    /**
+     * Plantilla intercalada elegida y todavia sin grupos dibujados con el pincel: los botones de "Grupo" y de "Tamaño
+     * poste corto" mueven la plantilla. En cuanto se dibuja con el pincel, regresan a los grupos en turno.
+     */
+    private boolean templateTurn() {
+        return model.altTemplate != 0 && model.customStrokes.isEmpty()
+                && !model.shape.isHelical() && !model.shape.isCube();
+    }
+
+    /** Cubo: agranda (+1) o achica (-1) la puerta de 5 en 5 % del hueco del frente. */
+    private void changeDoorSize(int dir) {
+        int next = Math.max(CubeBox.PCT_MIN, Math.min(CubeBox.PCT_MAX, model.cubeDoorPct + dir * CubeBox.PCT_STEP));
+        if (next == model.cubeDoorPct) {
+            Toast.makeText(this, dir > 0 ? "La puerta ya llena el frente del cubo"
+                    : "La puerta ya está en su tamaño mínimo", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        model.cubeDoorPct = next;
         recalculateAll();
     }
 
@@ -1691,7 +1807,8 @@ public class MainActivity extends AppCompatActivity {
         else if (sIdx == 6) model.shape = ProjectModel.ShapeType.ROUNDED;
         else if (sIdx == 7) model.shape = ProjectModel.ShapeType.STAIR_GUARD;
         else if (sIdx == 8) model.shape = ProjectModel.ShapeType.STAIR_RAIL;
-        else model.shape = ProjectModel.ShapeType.STAIR_HELICAL;
+        else if (sIdx == 9) model.shape = ProjectModel.ShapeType.STAIR_HELICAL;
+        else model.shape = ProjectModel.ShapeType.CUBE;
         // El poste de anclaje solo existe en las plantillas de barandal de escalera.
         if (model.brushPostMode == 3 && !model.shape.isStair()) model.brushPostMode = 0;
         etCornerRadius.setVisibility(model.shape == ProjectModel.ShapeType.ROUNDED ? View.VISIBLE : View.GONE);
@@ -1746,6 +1863,7 @@ public class MainActivity extends AppCompatActivity {
         double rawH = parseDouble(etHeightCm, 100.0);
         model.widthCm = LocalizationHelper.toCmFromInput(rawW, model.unitSystem);
         model.heightCm = LocalizationHelper.toCmFromInput(rawH, model.unitSystem);
+        model.cubeDepthCm = Math.max(1.0, LocalizationHelper.toCmFromInput(parseDouble(etDepthCm, 50.0), model.unitSystem));
         model.cornerRadiusCm = Math.max(0.0, LocalizationHelper.toCmFromInput(parseDouble(etCornerRadius, 10.0), model.unitSystem));
 
         model.isOuterMeasure = cbOuterMeasure.isChecked();
@@ -1769,7 +1887,8 @@ public class MainActivity extends AppCompatActivity {
         model.consumablesCost = Math.max(0.0, parseDouble(etConsumables, 0.0));
         model.paintCost = Math.max(0.0, parseDouble(etPaintCost, 0.0));
         model.plateThickCm = spPlateThick.getSelectedItemPosition() == 1 ? 1.27 : ProjectModel.PLATE_THICK_CM;
-        model.postOther = cbPostOther.isChecked() && model.shape.isStair();
+        // Cubo: los postes de las esquinas siempre llevan su propio material (puede ser el mismo que el del marco).
+        model.postOther = (cbPostOther.isChecked() && model.shape.isStair()) || model.shape.isCube();
         MaterialCatalog.Size pz = postPicker.size();
         model.postProfileName = pz.profileName;
         model.postSideAIn = pz.sideAIn;

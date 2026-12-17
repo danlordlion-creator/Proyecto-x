@@ -3,7 +3,8 @@ package com.proyectox.herreria;
 import java.util.Locale;
 
 /**
- * Artefactos / aditamentos: bisagras y cerraduras (chapas) sobre marcos cuadrados / rectangulares y de 3 lados.
+ * Artefactos / aditamentos: bisagras y cerraduras (chapas) sobre marcos cuadrados / rectangulares y de 3 lados, y
+ * bisagras en la puerta del cubo / cajon (ahi el "marco" es la puerta: centro en (ox, oy), frente en z = zFront).
  * Java puro (sin Android): catalogo con medidas, acomodo en el lado del marco, base para la chapa, renglones de la lista
  * y costo. La vista 3D solo dibuja lo que aqui se calcula.
  *
@@ -110,6 +111,12 @@ final class Hardware {
         /** Altura del piso (abajo del marco o, en la puerta de 3 lados, abajo de los lados). */
         double floorY;
         boolean door;
+        /** Centro del marco (en el cubo: centro de la puerta) y cara del frente (z). */
+        double ox;
+        double oy;
+        double zFront;
+        /** true = puerta del cubo (solo bisagras). */
+        boolean cube;
 
         HingeType hinge;
         int hingeSide;
@@ -133,32 +140,34 @@ final class Hardware {
 
         /** Principio y fin del lado s (a lo largo). */
         double sideStart(int s) {
-            return (s <= 1) ? floorY : -hwOut;
+            return (s <= 1) ? floorY : ox - hwOut;
         }
 
         double sideEnd(int s) {
-            return (s <= 1) ? hhOut : hwOut;
+            return (s <= 1) ? oy + hhOut : ox + hwOut;
         }
 
         /** Punto del marco: s = a lo largo del lado, o = hacia afuera desde la orilla. {x, y}. */
         double[] toWorld(int side, double s, double o) {
             switch (side) {
-                case 0: return new double[]{-hwOut - o, s};
-                case 1: return new double[]{hwOut + o, s};
-                case 2: return new double[]{s, hhOut + o};
-                default: return new double[]{s, -hhOut - o};
+                case 0: return new double[]{ox - hwOut - o, s};
+                case 1: return new double[]{ox + hwOut + o, s};
+                case 2: return new double[]{s, oy + hhOut + o};
+                default: return new double[]{s, oy - hhOut - o};
             }
         }
     }
 
     /** La seccion solo existe en marcos cuadrados / rectangulares y de 3 lados. */
     static boolean enabled(ProjectModel m) {
-        return m.shape == ProjectModel.ShapeType.RECTANGLE || m.shape == ProjectModel.ShapeType.DOOR3;
+        return m.shape == ProjectModel.ShapeType.RECTANGLE || m.shape == ProjectModel.ShapeType.DOOR3
+                || m.shape.isCube();
     }
 
     /** Lados donde se puede poner: bisagra en cualquiera (abajo solo con 4 lados); chapa solo en los lados verticales. */
     static boolean sideAllowed(ProjectModel m, int side, boolean lock) {
         if (side < 0 || side > 3) return false;
+        if (m.shape.isCube()) return !lock; // en el cubo solo bisagras, en cualquier lado de la puerta
         if (lock) return side <= 1;
         return side != 3 || m.shape == ProjectModel.ShapeType.RECTANGLE;
     }
@@ -218,13 +227,33 @@ final class Hardware {
         }
         Data d = new Data();
         d.door = m.shape == ProjectModel.ShapeType.DOOR3;
+        d.cube = m.shape.isCube();
         d.face = Math.max(0.3, m.frameFaceCm);
         d.depth = Math.max(0.3, m.frameDepthCm);
-        d.hwIn = m.innerWidthCm / 2.0;
-        d.hhIn = m.innerHeightCm / 2.0;
-        d.hwOut = d.hwIn + d.face;
-        d.hhOut = d.hhIn + d.face;
-        d.floorY = d.door ? -d.hhIn : -d.hhOut;
+        if (d.cube) {
+            // Puerta del cubo: las bisagras van en la orilla de la puerta (en la holgura de 1/8").
+            CubeBox.Data c = m.cubeData;
+            if (c == null) {
+                m.hwData = null;
+                return;
+            }
+            d.hwOut = c.doorW / 2.0;
+            d.hhOut = c.doorH / 2.0;
+            d.hwIn = d.hwOut - d.face;
+            d.hhIn = d.hhOut - d.face;
+            d.ox = 0.0;
+            d.oy = c.doorCy;
+            d.floorY = c.doorCy - d.hhOut;
+            d.zFront = c.D / 2.0;
+        } else {
+            d.hwIn = m.innerWidthCm / 2.0;
+            d.hhIn = m.innerHeightCm / 2.0;
+            d.hwOut = d.hwIn + d.face;
+            d.hhOut = d.hhIn + d.face;
+            d.floorY = d.door ? -d.hhIn : -d.hhOut;
+            d.zFront = d.depth / 2.0;
+        }
+        String fromBottom = d.cube ? " de la orilla de abajo de la puerta" : " del piso";
         StringBuilder info = new StringBuilder();
 
         // ---- Bisagras: repartidas parejo, a la misma distancia de las dos esquinas del lado ----
@@ -261,11 +290,11 @@ final class Hardware {
                 if (i > 0) info.append(", ");
                 info.append(len(m, d.hingeCenters[i] - s0));
             }
-            info.append(side <= 1 ? " del piso" : " de la esquina izquierda");
+            info.append(side <= 1 ? fromBottom : " de la esquina izquierda");
         }
 
         // ---- Chapa: en un lado vertical, a la altura que se pida (al centro), con su base ----
-        if (m.hwLockType > 0 && m.hwLockType <= LOCKS.length) {
+        if (!d.cube && m.hwLockType > 0 && m.hwLockType <= LOCKS.length) {
             LockType t = LOCKS[m.hwLockType - 1];
             d.lock = t;
             int side = sideAllowed(m, m.hwLockSide, true) ? m.hwLockSide : 1;
@@ -316,9 +345,11 @@ final class Hardware {
                 if (i > 0) pos.append(", ");
                 pos.append(len(m, d.hingeCenters[i] - d.sideStart(d.hingeSide)));
             }
-            String desc = String.format(Locale.US, "%s | Pieza comprada | Lado %s, por fuera del marco | A %s de las esquinas | Centros a %s %s",
-                    d.hinge.name, SIDE_NAMES[d.hingeSide], len(m, d.hingeMargin), pos,
-                    d.hingeSide <= 1 ? "del piso" : "de la esquina izquierda");
+            String desc = String.format(Locale.US, "%s | Pieza comprada | Lado %s, %s | A %s de las esquinas | Centros a %s %s",
+                    d.hinge.name, SIDE_NAMES[d.hingeSide],
+                    d.cube ? "en la orilla de la puerta (holgura de 1/8\")" : "por fuera del marco",
+                    len(m, d.hingeMargin), pos,
+                    d.hingeSide <= 1 ? (d.cube ? "de la orilla de abajo de la puerta" : "del piso") : "de la esquina izquierda");
             ProjectModel.CutPiece p = new ProjectModel.CutPiece("Aditam.", d.hinge.barrel ? "Bisagra tubular" : "Bisagra de libro",
                     d.hingeCount, d.hinge.len, desc, 0, 0, 0, 0);
             p.label = "AB1";

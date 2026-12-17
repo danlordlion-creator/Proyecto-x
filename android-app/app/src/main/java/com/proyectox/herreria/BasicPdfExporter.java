@@ -161,6 +161,9 @@ public class BasicPdfExporter {
         if (m.shape.isHelical()) {
             c.drawText("Diámetro: " + lenText(m.helDiamCm) + "     Altura: " + lenText(m.helSteps * m.helRiseCm)
                     + "     Peldaños: " + m.helSteps, 44f, infoTop + 40f, blue);
+        } else if (m.shape.isCube() && m.cubeData != null) {
+            c.drawText("Ancho: " + lenText(m.cubeData.W) + "     Alto: " + lenText(m.cubeData.H)
+                    + "     Fondo: " + lenText(m.cubeData.D), 44f, infoTop + 40f, blue);
         } else {
             c.drawText("Ancho: " + lenText(extW) + "     Alto: " + lenText(extH), 44f, infoTop + 40f, blue);
         }

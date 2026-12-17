@@ -327,7 +327,7 @@ public class Workshop3DView extends View {
         if (d == null || lastScale <= 0f) return 0;
         float best = 70f;
         int hit = 0;
-        double zf = d.depth / 2.0;
+        double zf = d.zFront;
         if (d.lock != null) {
             float[] p = project3D(d.lockX, d.lockY, zf, lastRx, lastRy, lastScale, lastCx, lastCy);
             float dd = (float) Math.hypot(p[0] - sx, p[1] - sy);
@@ -350,14 +350,19 @@ public class Workshop3DView extends View {
         return hit;
     }
 
-    /** Punto de la pantalla llevado al plano del marco (z = 0), tomando en cuenta el giro de la vista. {x, y} cm. */
+    /**
+     * Punto de la pantalla llevado al plano del frente de los aditamentos (z = cara del frente del marco o de la
+     * puerta del cubo), tomando en cuenta el giro de la vista. {x, y} cm.
+     */
     private double[] screenToFramePlane(float sx, float sy) {
+        double z = (model != null && model.hwData != null) ? model.hwData.zFront : 0.0;
         double cr = Math.cos(lastRy);
         double cx2 = Math.cos(lastRx);
         if (Math.abs(cr) < 0.15) cr = cr < 0 ? -0.15 : 0.15;
         if (Math.abs(cx2) < 0.15) cx2 = 0.15;
-        double x = (sx - lastCx) / (lastScale * cr);
-        double y = ((lastCy - sy) / lastScale - x * Math.sin(lastRy) * Math.sin(lastRx)) / cx2;
+        double x = ((sx - lastCx) / lastScale - z * Math.sin(lastRy)) / cr;
+        double z1 = -x * Math.sin(lastRy) + z * Math.cos(lastRy);
+        double y = ((lastCy - sy) / lastScale + z1 * Math.sin(lastRx)) / cx2;
         return new double[]{x, y};
     }
 
@@ -533,6 +538,10 @@ public class Workshop3DView extends View {
 
         if (model.shape.isHelical()) {
             drawHelicalStair(canvas, w, h);
+            return;
+        }
+        if (model.shape.isCube()) {
+            drawCube(canvas, w, h);
             return;
         }
 
@@ -822,6 +831,77 @@ public class Workshop3DView extends View {
         double[][] o = new double[c.length][];
         for (int i = 0; i < c.length; i++) o[i] = stepToPlan(c[i][0], c[i][1], phi);
         return o;
+    }
+
+    /** Cubo / cajon: postes, marcos de arriba y abajo, puerta (y su marco, si lleva) y bisagras. */
+    private void drawCube(Canvas canvas, int w, int h) {
+        CubeBox.Data d = model.cubeData;
+        if (d == null) return;
+        double maxDim = Math.max(40.0, Math.max(d.W, Math.max(d.H, d.D)));
+        float scale = (float) (Math.min(w, h) * 0.55 / maxDim) * zoom;
+        float cx = w / 2f + panX;
+        float cy = h / 2f + 12f + panY;
+        double rx = Math.toRadians(rotX);
+        double ry = Math.toRadians(rotY);
+        this.lastScale = scale;
+        this.lastCx = cx;
+        this.lastCy = cy;
+        this.lastRx = rx;
+        this.lastRy = ry;
+
+        int[] fc = paintTriple(model.paintFrameColor, "#CBD5E1", "#64748B", "#1E293B");
+        frameCol = fc;
+        int postBase = Color.parseColor("#94A3B8");
+        int postEdge = Color.parseColor("#1E293B");
+        int doorBase = shadeColor(fc[0], 1.06);
+        List<Quad3D> quads = new ArrayList<>();
+        for (CubeBox.Part p : d.parts) {
+            if (p.kind == CubeBox.K_POST && p.round) {
+                addCylW(quads, 'y', (p.x0 + p.x1) / 2.0, (p.z0 + p.z1) / 2.0, Math.abs(p.x1 - p.x0) / 2.0,
+                        p.y0, p.y1, postBase, rx, ry, scale, cx, cy);
+            } else if (p.kind == CubeBox.K_POST) {
+                addBoxW(quads, p.x0, p.x1, p.y0, p.y1, p.z0, p.z1, postBase, postEdge, rx, ry, scale, cx, cy);
+            } else {
+                addBoxW(quads, p.x0, p.x1, p.y0, p.y1, p.z0, p.z1, p.kind == CubeBox.K_DOOR ? doorBase : fc[0], fc[2],
+                        rx, ry, scale, cx, cy);
+            }
+        }
+        Hardware.Data hwd = model.hwData;
+        if (hwd != null) addHardwareQuads(quads, hwd, rx, ry, scale, cx, cy);
+        drawZBuffered(canvas, quads, w, h);
+
+        // Ingletes de la puerta (lineas de 45° en el frente).
+        double zf = d.D / 2.0;
+        double hw = d.doorW / 2.0;
+        double hh = d.doorH / 2.0;
+        double f = d.fc;
+        double[][] corners = {
+                {-hw, d.doorCy - hh, -hw + f, d.doorCy - hh + f},
+                {hw, d.doorCy - hh, hw - f, d.doorCy - hh + f},
+                {hw, d.doorCy + hh, hw - f, d.doorCy + hh - f},
+                {-hw, d.doorCy + hh, -hw + f, d.doorCy + hh - f}};
+        for (double[] cn : corners) {
+            float[] a = project3D(cn[0], cn[1], zf, rx, ry, scale, cx, cy);
+            float[] b = project3D(cn[2], cn[3], zf, rx, ry, scale, cx, cy);
+            canvas.drawLine(a[0], a[1], b[0], b[1], miterLinePaint);
+        }
+        if (hwd != null) drawHardwareMarks(canvas, hwd, rx, ry, scale, cx, cy);
+
+        String hud = zoomMode
+                ? String.format(Locale.US, "ZOOM x%.1f · 2 dedos = zoom · 1 dedo = mover", zoom)
+                : String.format(Locale.US, "Cubo %s x %s x %s | 3D (%.0f°, %.0f°)",
+                LocalizationHelper.formatShortLength(d.W, model.unitSystem),
+                LocalizationHelper.formatShortLength(d.H, model.unitSystem),
+                LocalizationHelper.formatShortLength(d.D, model.unitSystem), rotX, rotY);
+        canvas.drawText(hud, 18f, 42f, textPaint);
+        Paint hp = new Paint(Paint.ANTI_ALIAS_FLAG);
+        hp.setColor(Color.parseColor("#38BDF8"));
+        hp.setTextSize(26f);
+        String low = String.format(Locale.US, "Puerta %d%%: %s x %s", d.pct,
+                LocalizationHelper.formatShortLength(d.doorW, model.unitSystem),
+                LocalizationHelper.formatShortLength(d.doorH, model.unitSystem))
+                + ((d.jambs || d.heads) ? " | con marco de puerta" : " | la cara del cubo es su marco");
+        canvas.drawText(low, 18f, h - 22f, hp);
     }
 
     private void drawHelicalStair(Canvas canvas, int w, int h) {
@@ -1249,7 +1329,7 @@ public class Workshop3DView extends View {
     private void addHardwareQuads(List<Quad3D> out, Hardware.Data d, double rx, double ry, float scale, float cx, float cy) {
         int steel = Color.parseColor("#C9CED6");
         int steelEdge = Color.parseColor("#3F4650");
-        double zf = d.depth / 2.0;
+        double zf = d.zFront;
         if (d.hinge != null) {
             Hardware.HingeType h = d.hinge;
             int side = d.hingeSide;
@@ -1262,6 +1342,11 @@ public class Workshop3DView extends View {
                     double r = h.width / 2.0;
                     double zc = Math.max(-zf + r, zf - r);
                     double[] cw = d.toWorld(side, 0.0, r);
+                    if (d.cube) {
+                        // Puerta del cubo: el barril va soldado sobre la junta (en la holgura), por delante del frente.
+                        zc = zf + r;
+                        cw = d.toWorld(side, 0.0, CubeBox.GAP_CM / 2.0);
+                    }
                     double a = side <= 1 ? cw[0] : cw[1];
                     double gap = Math.min(0.12, h.len * 0.03);
                     addCylW(out, axis, a, zc, r, s0, c - gap, steel, rx, ry, scale, cx, cy);
@@ -1362,7 +1447,7 @@ public class Workshop3DView extends View {
         tx.setColor(Color.parseColor("#F9A8D4"));
         tx.setTextSize(24f);
         tx.setFakeBoldText(true);
-        double zf = d.depth / 2.0;
+        double zf = d.zFront;
         if (d.hinge != null && d.hingeCenters.length > 0) {
             int side = d.hingeSide;
             double off = (d.hinge.barrel ? d.hinge.width : d.hinge.width / 2.0) + 4.0;

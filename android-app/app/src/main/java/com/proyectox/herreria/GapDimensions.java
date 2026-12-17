@@ -255,6 +255,7 @@ public final class GapDimensions {
      * sin agrupar. Sirve para que el editor de cotas deje agregar una cota en cualquier espacio.
      */
     public static List<Gap> computeCandidates(ProjectModel m) {
+        if (m.shape.isCube()) return new ArrayList<>();
         if (isCirclePizza(m)) return radialGaps(m);
         Collected c = collect(m);
         List<Gap> out = new ArrayList<>();
@@ -444,6 +445,8 @@ public final class GapDimensions {
 
     /** Cotas automaticas: las de los espacios entre postes y, en todos los diseños, las medidas exteriores. */
     public static List<Gap> compute(ProjectModel m) {
+        // Cubo / cajon: sus medidas van en la lista y en el cuadro de datos (no hay luces entre barrotes).
+        if (m.shape.isCube()) return new ArrayList<>();
         List<Gap> result = computeInterior(m);
         addExteriorGaps(m, result);
         return result;

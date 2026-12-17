@@ -143,6 +143,9 @@ public class BlueprintPdfExporter {
         if (m.shape.isHelical()) {
             c.drawText(PdfDesignPainter.fit(String.format(Locale.US, "Un peldaño de %d | Ancho mayor %.1f cm | Ø %.0f cm | Sube %.1f cm",
                     m.helSteps, m.helTreadWideCm, m.helDiamCm, m.helRiseCm), dimP, drawRight - 50f), 42, 336, dimP);
+        } else if (m.shape.isCube() && m.cubeData != null) {
+            c.drawText(String.format(Locale.US, "Cubo: %.1f x %.1f x %.1f cm (ancho x alto x fondo, exterior) | Puerta %.1f x %.1f cm",
+                    m.cubeData.W, m.cubeData.H, m.cubeData.D, m.cubeData.doorW, m.cubeData.doorH), 42, 336, dimP);
         } else {
             c.drawText(String.format(Locale.US, "Dimensión: %.1f x %.1f cm (%s)",
                     m.widthCm, m.heightCm, m.isOuterMeasure ? "Exterior" : "Interior"), 42, 336, dimP);
