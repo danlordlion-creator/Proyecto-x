@@ -442,6 +442,41 @@ public class ProjectModel {
     public boolean helHandSolera = false;
     public boolean helHandAngle = false;
     public double helHandPrice = 0.0;
+    /** Tipo de pasamanos: 0 = rolado en espiral, 1 = escalonado con esquinas redondeadas, 2 = escalonado a 45°. */
+    public int helHandStyle = 0;
+    /** Postes intermedios del pasamanos entre poste y poste de las esquinas (repartidos parejo). */
+    public int helMidPosts = 0;
+
+    /**
+     * Pintura por seccion: color (indice en PaintColors, 0 = sin pintura), litros y precio por litro. El herrero
+     * indica los litros; la app no los calcula. Secciones: marco, interior, poste central, postes de union, postes del
+     * pasamanos, barandas inclinadas y pasamanos.
+     */
+    public int paintFrameColor = 0;
+    public double paintFrameLiters = 0.0;
+    public double paintFramePrice = 0.0;
+    public int paintInfillColor = 0;
+    public double paintInfillLiters = 0.0;
+    public double paintInfillPrice = 0.0;
+    public int paintPoleColor = 0;
+    public double paintPoleLiters = 0.0;
+    public double paintPolePrice = 0.0;
+    public int paintLinkColor = 0;
+    public double paintLinkLiters = 0.0;
+    public double paintLinkPrice = 0.0;
+    public int paintPostColor = 0;
+    public double paintPostLiters = 0.0;
+    public double paintPostPrice = 0.0;
+    public int paintBarColor = 0;
+    public double paintBarLiters = 0.0;
+    public double paintBarPrice = 0.0;
+    public int paintHandColor = 0;
+    public double paintHandLiters = 0.0;
+    public double paintHandPrice = 0.0;
+    /** Calculado: costo de la pintura por color (litros x precio) y su detalle para la lista y el PDF. */
+    public double paintColorsCost = 0.0;
+    public String paintSummary = "";
+
     /** Escalera helicoidal (calculado): geometria de los postes de union y del pasamanos. No se guarda. */
     public HelicalRail.Data helRailData = null;
     /** Contorno interior (sentido antihorario, centrado) de ARCH / ROUNDED / STAIR_RAIL y cuales aristas son curvas. */

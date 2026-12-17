@@ -192,12 +192,9 @@ final class HelicalOverview {
         }
         if (rd != null && rd.railOn) {
             rowList.add(new String[]{"Pasamanos (sobre el escalón)", len(m, rd.heightCm) + ", " + rd.hand.profileName});
-            rowList.add(new String[]{"Rolado del pasamanos", String.format(Locale.US, "radio %s, %.1f°, largo %s",
-                    len(m, rd.handrail.rollRadius), rd.handrail.slopeDeg, len(m, rd.handrail.length))});
-            double pl = 0.0;
-            for (double[] sg : rd.postSegs) pl += sg[1] - sg[0];
-            rowList.add(new String[]{"Postes del pasamanos", String.format(Locale.US, "%d de %s%s", m.helSteps, len(m, pl),
-                    rd.postSegs.size() > 1 ? String.format(Locale.US, " (%d tramos)", rd.postSegs.size()) : "")});
+            rowList.add(new String[]{"Tipo de pasamanos", HelicalRail.handShort(m, rd)});
+            rowList.add(new String[]{"Postes del pasamanos", String.format(Locale.US, "%d (%d intermedios por escalón)%s",
+                    rd.posts.size(), rd.midPosts, rd.postSegs.size() > 1 ? ", en tramos" : ", enteros")});
             rowList.add(new String[]{rd.wholePosts ? "Soleras inclinadas" : "Barandas inclinadas",
                     rd.bars.isEmpty() ? "ninguna" : String.format(Locale.US, "%d de %s, %s", rd.bars.size(),
                             len(m, rd.bars.get(0).length), rd.bar.profileName)});
@@ -269,24 +266,35 @@ final class HelicalOverview {
 
         // Pasamanos (arco) y postes en la esquina trasera de cada peldaño.
         HelicalRail.Data rd = m.helRailData;
-        if (rd != null && rd.railOn && rd.handrail != null) {
+        if (rd != null && rd.railOn) {
             Paint hand = paint(Color.parseColor("#0F766E"), Paint.Style.STROKE, 1.6f);
-            double a0 = Math.toRadians(-90.0) - rd.postBeta - rd.extRad;
-            double a1 = Math.toRadians(-90.0) + (n - 1) * theta - rd.postBeta + rd.extRad;
             Path hp = new Path();
-            int segs = Math.max(8, (int) Math.ceil(Math.abs(a1 - a0) / Math.toRadians(3.0)));
-            for (int k = 0; k <= segs; k++) {
-                double a = a0 + (a1 - a0) * k / segs;
-                float px = cx + (float) (rd.handrail.radius * Math.cos(a)) * sc;
-                float py = cy + (float) (rd.handrail.radius * Math.sin(a)) * sc;
-                if (k == 0) hp.moveTo(px, py);
-                else hp.lineTo(px, py);
+            if (rd.style == 0 && rd.handrail != null) {
+                double a0 = Math.toRadians(-90.0) - rd.postBeta - rd.extRad;
+                double a1 = Math.toRadians(-90.0) + (n - 1) * theta - rd.postBeta + rd.extRad;
+                int segs = Math.max(8, (int) Math.ceil(Math.abs(a1 - a0) / Math.toRadians(3.0)));
+                for (int k = 0; k <= segs; k++) {
+                    double a = a0 + (a1 - a0) * k / segs;
+                    float px = cx + (float) (rd.handrail.radius * Math.cos(a)) * sc;
+                    float py = cy + (float) (rd.handrail.radius * Math.sin(a)) * sc;
+                    if (k == 0) hp.moveTo(px, py);
+                    else hp.lineTo(px, py);
+                }
+            } else {
+                // Escalonado: tramos rectos de poste a poste.
+                List<double[]> path = rd.steppedPath(m.helRiseCm);
+                for (int k = 0; k < path.size(); k++) {
+                    float px = cx + (float) path.get(k)[0] * sc;
+                    float py = cy + (float) path.get(k)[1] * sc;
+                    if (k == 0) hp.moveTo(px, py);
+                    else hp.lineTo(px, py);
+                }
             }
             c.drawPath(hp, hand);
             Paint postF = paint(Color.parseColor("#0F766E"), Paint.Style.FILL, 1f);
-            for (int i = 1; i <= n; i++) {
-                double phi = Math.toRadians(-90.0) + (i - 1) * theta;
-                drawPoly(c, rd.postPoly, phi, cx, cy, sc, postF);
+            for (HelicalRail.Post pst : rd.posts) {
+                double phi = Math.toRadians(-90.0) + (pst.step - 1) * theta;
+                drawPoly(c, pst.poly, phi, cx, cy, sc, postF);
             }
         }
         if (rd != null && rd.linkOn && rd.linkPoly != null) {
@@ -418,13 +426,14 @@ final class HelicalOverview {
                         floor - (float) (i * rise + rd.linkBotOff) * sc, lk);
             }
         }
-        if (rd != null && rd.railOn && rd.handrail != null) {
+        if (rd != null && rd.railOn) {
             Paint pp = paint(Color.parseColor("#0F766E"), Paint.Style.STROKE, 1.1f);
-            for (int i = 1; i <= n; i++) {
-                double phi = Math.toRadians(-90.0) + (i - 1) * theta;
-                float x = cx + (float) polyCenterX(rd.postPoly, phi) * sc;
-                for (double[] sg : rd.postSegs) {
-                    c.drawLine(x, floor - (float) (i * rise + sg[0]) * sc, x, floor - (float) (i * rise + sg[1]) * sc, pp);
+            for (HelicalRail.Post pst : rd.posts) {
+                double phi = Math.toRadians(-90.0) + (pst.step - 1) * theta;
+                float x = cx + (float) polyCenterX(pst.poly, phi) * sc;
+                for (double[] sg : pst.segs) {
+                    c.drawLine(x, floor - (float) (pst.step * rise + sg[0]) * sc, x,
+                            floor - (float) (pst.step * rise + sg[1]) * sc, pp);
                 }
             }
             double a0 = Math.toRadians(-90.0) - rd.postBeta - rd.extRad;
@@ -432,8 +441,20 @@ final class HelicalOverview {
             double h0 = rise - rd.extRad * rd.risePerRad;
             Paint bp2 = paint(Color.parseColor("#0F766E"), Paint.Style.STROKE, 0.8f);
             for (HelicalRail.Helix hx : rd.bars) drawHelixSide(c, hx, a0, a1, h0, rd.risePerRad, cx, floor, sc, bp2);
-            drawHelixSide(c, rd.handrail, a0, a1, h0, rd.risePerRad, cx, floor, sc,
-                    paint(Color.parseColor("#0F766E"), Paint.Style.STROKE, 1.8f));
+            Paint handP = paint(Color.parseColor("#0F766E"), Paint.Style.STROKE, 1.8f);
+            if (rd.style == 0 && rd.handrail != null) {
+                drawHelixSide(c, rd.handrail, a0, a1, h0, rd.risePerRad, cx, floor, sc, handP);
+            } else {
+                List<double[]> path = rd.steppedPath(rise);
+                Path sp = new Path();
+                for (int k = 0; k < path.size(); k++) {
+                    float px = cx + (float) path.get(k)[0] * sc;
+                    float py = floor - (float) path.get(k)[2] * sc;
+                    if (k == 0) sp.moveTo(px, py);
+                    else sp.lineTo(px, py);
+                }
+                c.drawPath(sp, handP);
+            }
         }
 
         Paint dim = paint(DIM, Paint.Style.STROKE, 0.9f);

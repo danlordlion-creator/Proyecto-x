@@ -243,7 +243,9 @@ public class GeometryEngine {
         m.totalPurchaseCost = m.frameStockResult.purchaseCost +
                 (m.infillStockResult != null ? m.infillStockResult.purchaseCost : 0.0) +
                 (m.altStockResult != null ? m.altStockResult.purchaseCost : 0.0) + extraCost;
-        m.totalExtrasCost = m.consumablesCost + m.laborCost + m.paintCost;
+        // Pintura por color (litros x precio por litro que indique el herrero) se suma a la pintura de siempre.
+        PaintColors.compute(m);
+        m.totalExtrasCost = m.consumablesCost + m.laborCost + m.paintCost + m.paintColorsCost;
         m.totalProjectQuote = m.totalPurchaseCost + m.totalExtrasCost;
 
         // Cortes reales (ingletes) de cada pieza y numeracion; no cambia largos ni costos.
@@ -756,22 +758,22 @@ public class GeometryEngine {
                             ? String.format(Locale.US, " (escalones traslapados %.1f°)", Math.toDegrees(rd.overlapRad)) : "");
         }
         if (rd.railOn) {
-            m.cornerAngleSummary += String.format(Locale.US, " | Pasamanos a %s, rolado a radio %s",
-                    fmtLen(m, rd.heightCm), fmtLen(m, rd.handrail.rollRadius));
+            m.cornerAngleSummary += String.format(Locale.US, " | Pasamanos a %s, %s",
+                    fmtLen(m, rd.heightCm), HelicalRail.handShort(m, rd));
         }
     }
 
     /**
-     * Escalera helicoidal (angulo de siempre, cara ancha arriba): quita las piezas del interior que quedan tapadas
-     * por la pestaña del angulo en MAS de la mitad (ej. tramos chicos de una cuadricula junto al marco). No salen en el
-     * dibujo, en la numeracion ni en la lista de cortes.
+     * Escalera helicoidal (angulo de siempre, cara ancha arriba): quita los tramos del interior que quedan COMPLETAMENTE
+     * tapados por la pestaña del angulo. (Los barrotes tapados en mas de la mitad ya no se generan: ver hiddenBars; asi
+     * los tramos que llegan al marco nunca se quitan y nada queda despegado.)
      */
     private static void removeHiddenUnderFlange(ProjectModel m) {
         double[][] open = m.helOpenPoly;
         if (open == null || open.length < 3) return;
         for (int i = m.innerSegments.size() - 1; i >= 0; i--) {
             ProjectModel.CutPiece p = m.innerSegments.get(i);
-            if (pieceSeenFraction(p, Math.max(0.15, m.faceOf(p) / 2.0), open) >= 0.5) continue;
+            if (pieceSeenFraction(p, Math.max(0.15, m.faceOf(p) / 2.0), open) > 0.0) continue;
             m.innerSegments.remove(i);
             for (int k = m.cutList.size() - 1; k >= 0; k--) {
                 ProjectModel.CutPiece r = m.cutList.get(k);
@@ -1604,6 +1606,76 @@ public class GeometryEngine {
     }
 
     /** Barras paralelas a rotDeg repartidas con la misma luz libre dentro de un contorno cualquiera (convexo). */
+    /**
+     * Barrotes que NO se generan (escalera helicoidal): indice i-1 = true si ese barrote completo queda tapado por la
+     * pestaña del angulo en mas de la mitad. null = se generan todos.
+     */
+    private static boolean[] genSkip = null;
+
+    /**
+     * Contorno sobre el que se reparten los barrotes (null = el mismo contorno donde se recortan). En la escalera
+     * helicoidal con el angulo de siempre se reparten entre los filos de las pestañas (lo que se ve desde arriba) y
+     * despues se alargan por debajo de la pestaña hasta el ala que cuelga, asi quedan unidos al marco.
+     */
+    private static double[][] genSpan = null;
+
+    /**
+     * Escalera helicoidal con el angulo de siempre (la pestaña tapa por arriba) y relleno que no es solera: marca los
+     * barrotes completos (antes de partirse en tramos) que quedan tapados en mas de la mitad. Se decide por barrote
+     * entero, no por tramo, para que los tramos que llegan al marco no se quiten y no queden piezas despegadas.
+     */
+    private static boolean[] hiddenBars(ProjectModel m, double[][] poly, double rotDeg, int count, double barW) {
+        if (count <= 0 || !m.shape.isHelical() || m.helAngleInverted || m.infillSolera) return null;
+        double[][] open = m.helOpenPoly;
+        if (open == null || open.length < 3) return null;
+        double rad = Math.toRadians(rotDeg);
+        double cosR = Math.cos(rad);
+        double sinR = Math.sin(rad);
+        int n = poly.length;
+        double[][] rot = new double[n][2];
+        double minY = Double.MAX_VALUE;
+        double maxY = -Double.MAX_VALUE;
+        for (int i = 0; i < n; i++) {
+            rot[i][0] = poly[i][0] * cosR + poly[i][1] * sinR;
+            rot[i][1] = -poly[i][0] * sinR + poly[i][1] * cosR;
+            minY = Math.min(minY, rot[i][1]);
+            maxY = Math.max(maxY, rot[i][1]);
+        }
+        if (genSpan != null) {
+            double[] ext = rotExtent(genSpan, cosR, sinR);
+            minY = ext[0];
+            maxY = ext[1];
+        }
+        double stepY = (maxY - minY) / (count + 1);
+        boolean[] out = new boolean[count];
+        boolean any = false;
+        for (int i = 1; i <= count; i++) {
+            double yLine = minY + i * stepY;
+            double[] xr = intersectPolygonHorizontal(rot, yLine);
+            if (xr == null || xr[1] - xr[0] <= 1.0) continue;
+            ProjectModel.CutPiece t = new ProjectModel.CutPiece("Interior", "", 1, xr[1] - xr[0], "",
+                    xr[0] * cosR - yLine * sinR, xr[0] * sinR + yLine * cosR,
+                    xr[1] * cosR - yLine * sinR, xr[1] * sinR + yLine * cosR);
+            if (pieceSeenFraction(t, Math.max(0.15, barW / 2.0), open) < 0.5) {
+                out[i - 1] = true;
+                any = true;
+            }
+        }
+        return any ? out : null;
+    }
+
+    /** Menor y mayor coordenada (girada) de un contorno: {min, max}. */
+    private static double[] rotExtent(double[][] pts, double cosR, double sinR) {
+        double lo = Double.MAX_VALUE;
+        double hi = -Double.MAX_VALUE;
+        for (double[] p : pts) {
+            double y = -p[0] * sinR + p[1] * cosR;
+            lo = Math.min(lo, y);
+            hi = Math.max(hi, y);
+        }
+        return new double[]{lo, hi};
+    }
+
     private static double addGenBars(ProjectModel m, double[][] poly, boolean[] curved, double rotDeg,
                                      int count, double barW, List<ProjectModel.CutPiece> against) {
         double rad = Math.toRadians(rotDeg);
@@ -1619,6 +1691,11 @@ public class GeometryEngine {
             if (rot[i][1] < minY) minY = rot[i][1];
             if (rot[i][1] > maxY) maxY = rot[i][1];
         }
+        if (genSpan != null) {
+            double[] ext = rotExtent(genSpan, cosR, sinR);
+            minY = ext[0];
+            maxY = ext[1];
+        }
         double stepY = (maxY - minY) / (count + 1);
         boolean[] altP = templatePlan(m, count);
         boolean mixedP = anyAlt(altP);
@@ -1630,7 +1707,9 @@ public class GeometryEngine {
             mixedGap = gapBox[0];
         }
         String tag = tagForRot(rotDeg);
+        boolean[] skip = genSkip;
         for (int i = 1; i <= count; i++) {
+            if (skip != null && i - 1 < skip.length && skip[i - 1]) continue;
             double yLine = mixedP ? (minY + centersP[i - 1]) : (minY + i * stepY);
             boolean altPiece = altP[i - 1];
             double pieceW = altPiece ? m.altFaceCm : barW;
@@ -1737,6 +1816,23 @@ public class GeometryEngine {
     }
 
     private static void buildCustomInterior(ProjectModel m) {
+        genSpan = (m.shape.isHelical() && !m.helAngleInverted && m.helOpenPoly != null && m.helOpenPoly.length >= 3)
+                ? m.helOpenPoly : null;
+        genSkip = null;
+        try {
+            buildCustomInteriorIn(m);
+        } finally {
+            genSpan = null;
+            genSkip = null;
+        }
+    }
+
+    /** Extension del contorno sobre el que se reparten los barrotes (ver genSpan). */
+    private static double spanExtent(double[][] poly, double rotDeg) {
+        return polyExtent(genSpan != null ? genSpan : poly, rotDeg);
+    }
+
+    private static void buildCustomInteriorIn(ProjectModel m) {
         if (m.infillType == ProjectModel.InfillType.CUSTOM_BRUSH || m.infillType == ProjectModel.InfillType.NONE) return;
         double[][] poly = m.shapeInnerPoly;
         boolean[] curved = m.shapeInnerCurved;
@@ -1745,8 +1841,8 @@ public class GeometryEngine {
         double barW = m.infillFaceCm;
 
         if (m.infillType == ProjectModel.InfillType.CROSS_HV) {
-            double extV = polyExtent(poly, 90.0);
-            double extH = polyExtent(poly, 0.0);
+            double extV = spanExtent(poly, 90.0);
+            double extH = spanExtent(poly, 0.0);
             int nV;
             int nH;
             if (m.enableSecondDirection) {
@@ -1757,9 +1853,12 @@ public class GeometryEngine {
                 nH = nV;
             }
             int s0 = m.innerSegments.size();
+            genSkip = hiddenBars(m, poly, 90.0, nV, barW);
             double gapV = nV > 0 ? addGenBars(m, poly, curved, 90.0, nV, barW, null) : -1.0;
             List<ProjectModel.CutPiece> fullV = new ArrayList<>(m.innerSegments.subList(s0, m.innerSegments.size()));
+            genSkip = hiddenBars(m, poly, 0.0, nH, barW);
             double gapH = nH > 0 ? addGenBars(m, poly, curved, 0.0, nH, barW, fullV) : -1.0;
+            genSkip = null;
             applyGridSpacing(m, nV, nH, gapV, gapH, barW);
             if (nV == 1 && nH == 1) m.spacingAdvisory = "Cruz (+): 1 vertical entera y 1 horizontal en 2 tramos.";
             return;
@@ -1799,20 +1898,24 @@ public class GeometryEngine {
             rotDeg += m.helBarTiltDeg;
             otherRot += m.helBarTiltDeg;
         }
-        count = clampCountC(m, false, count, polyExtent(poly, rotDeg), fitWidth(m, barW));
+        count = clampCountC(m, false, count, spanExtent(poly, rotDeg), fitWidth(m, barW));
         List<ProjectModel.CutPiece> full = new ArrayList<>();
         if (count > 0) {
-            double span = polyExtent(poly, rotDeg);
+            double span = spanExtent(poly, rotDeg);
+            genSkip = hiddenBars(m, poly, rotDeg, count, barW);
             double gap = addGenBars(m, poly, curved, rotDeg, count, barW, null);
+            genSkip = null;
             m.clearSpacingCm = gap;
             m.centerToCenterSpacingCm = gap + barW;
             updateSpacingAdvisory(m, gap, span, barW);
             full.addAll(m.innerSegments);
         }
         if (s2On) {
-            int c2 = clampCountC(m, true, m.secondCount, polyExtent(poly, otherRot), fitWidth(m, barW));
+            int c2 = clampCountC(m, true, m.secondCount, spanExtent(poly, otherRot), fitWidth(m, barW));
             if (c2 > 0) {
+                genSkip = hiddenBars(m, poly, otherRot, c2, barW);
                 double g2 = addGenBars(m, poly, curved, otherRot, c2, barW, full);
+                genSkip = null;
                 if (m.infillType != ProjectModel.InfillType.DIAGONAL) {
                     m.clearSpacingSecondCm = g2;
                     appendSecondAdvisory(m);

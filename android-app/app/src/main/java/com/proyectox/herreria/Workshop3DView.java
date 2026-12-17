@@ -76,6 +76,8 @@ public class Workshop3DView extends View {
     private int zbW = 0;
     private int zbH = 0;
     private final Paint zbPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
+    /** Colores del marco en la vista normal: los de siempre o el color de pintura elegido {cara, lado, orilla}. */
+    private int[] frameCol = {Color.parseColor("#CBD5E1"), Color.parseColor("#64748B"), Color.parseColor("#1E293B")};
 
     private static class Quad3D {
         float[] sx = new float[4];
@@ -458,6 +460,8 @@ public class Workshop3DView extends View {
         double barFace = Math.max(model.infillFaceCm, 0.3);
         double barDepth = Math.max(model.infillDepthCm, 0.3);
 
+        frameCol = paintTriple(model.paintFrameColor, "#CBD5E1", "#64748B", "#1E293B");
+        int[] infCol = (model.paintInfillColor > 0) ? paintTriple(model.paintInfillColor, "#FBBF24", "#B45309", "#451A03") : null;
         List<Quad3D> outerQuads = new ArrayList<>();
         boolean circleRing = (model.shape == ProjectModel.ShapeType.CIRCLE)
                 && model.outerSegments != null && !model.outerSegments.isEmpty();
@@ -476,17 +480,17 @@ public class Workshop3DView extends View {
             if (model.frameRound) {
                 // Tubo redondo: cilindro sombreado (con el mismo corte a inglete que la pieza).
                 addRoundBar(outerQuads, seg, Math.max(model.frameFaceCm, 0.6) / 2.0, rx, ry, scale, cx, cy,
-                        Color.parseColor("#CBD5E1"));
+                        frameCol[0]);
                 continue;
             }
             if (seg.contour2D != null && seg.contour2D.length >= 3) {
                 // Contorno real con cortes a inglete: cada pieza empata con la vecina.
                 addPrismFromPoly(outerQuads, seg.contour2D, (seg.anchorPost ? Math.max(0.3, model.postDepthCm) : frameDepth) / 2.0, rx, ry, scale, cx, cy,
-                        Color.parseColor("#CBD5E1"), Color.parseColor("#64748B"), Color.parseColor("#1E293B"));
+                        frameCol[0], frameCol[1], frameCol[2]);
             } else {
                 addExtendedBarQuads(outerQuads, seg.x1, seg.y1, seg.x2, seg.y2,
                         frameFace, frameDepth, 0.0, rx, ry, scale, cx, cy,
-                        Color.parseColor("#CBD5E1"), Color.parseColor("#64748B"), Color.parseColor("#1E293B"));
+                        frameCol[0], frameCol[1], frameCol[2]);
             }
         }
 
@@ -528,6 +532,12 @@ public class Workshop3DView extends View {
             int cMain = Color.parseColor(seg.anchorPost ? "#CBD5E1" : (seg.alt ? "#34D399" : (isAngled ? "#F59E0B" : "#FBBF24")));
             int cSide = Color.parseColor(seg.alt ? "#047857" : "#B45309");
             int cEdge = Color.parseColor(seg.alt ? "#022C22" : "#451A03");
+            if (infCol != null && !seg.alt && !seg.anchorPost) {
+                // Color de pintura elegido para el interior.
+                cMain = infCol[0];
+                cSide = infCol[1];
+                cEdge = infCol[2];
+            }
             if (pRound) {
                 addRoundBar(isAngled ? angledQuads : primaryPostQuads, seg,
                         Math.max(model.faceOf(seg), 0.6) / 2.0, rx, ry, scale, cx, cy, cMain);
@@ -703,19 +713,29 @@ public class Workshop3DView extends View {
         // Giro entre peldaños (con el traslape de los postes de union, si los hay).
         double theta = Math.toRadians(model.helTurnDeg > 0.0 ? model.helTurnDeg : model.helStepAngleDeg);
 
-        int cFrameTop = Color.parseColor("#CBD5E1");
-        int cFrameSide = Color.parseColor("#64748B");
-        int cFrameEdge = Color.parseColor("#1E293B");
-        int cBarTop = Color.parseColor("#FBBF24");
-        int cBarSide = Color.parseColor("#B45309");
-        int cBarEdge = Color.parseColor("#451A03");
-        int cLinkTop = Color.parseColor("#93C5FD");
-        int cLinkSide = Color.parseColor("#2563EB");
-        int cLinkEdge = Color.parseColor("#172554");
-        int cPostTop = Color.parseColor("#E2E8F0");
-        int cPostSide = Color.parseColor("#94A3B8");
-        int cRailTop = Color.parseColor("#F1F5F9");
-        int cRailSide = Color.parseColor("#94A3B8");
+        // Colores de siempre, o el color de pintura elegido en cada seccion.
+        int[] fc = paintTriple(model.paintFrameColor, "#CBD5E1", "#64748B", "#1E293B");
+        int[] bc = paintTriple(model.paintInfillColor, "#FBBF24", "#B45309", "#451A03");
+        int[] lc = paintTriple(model.paintLinkColor, "#93C5FD", "#2563EB", "#172554");
+        int[] pc = paintTriple(model.paintPostColor, "#E2E8F0", "#94A3B8", "#1E293B");
+        int[] rc = paintTriple(model.paintBarColor, "#F1F5F9", "#94A3B8", "#1E293B");
+        int[] hc = paintTriple(model.paintHandColor, "#F1F5F9", "#94A3B8", "#1E293B");
+        int[] polc = paintTriple(model.paintPoleColor, "#E2E8F0", "#94A3B8", "#334155");
+        int cFrameTop = fc[0];
+        int cFrameSide = fc[1];
+        int cFrameEdge = fc[2];
+        int cBarTop = bc[0];
+        int cBarSide = bc[1];
+        int cBarEdge = bc[2];
+        int cLinkTop = lc[0];
+        int cLinkSide = lc[1];
+        int cLinkEdge = lc[2];
+        int cPostTop = pc[0];
+        int cPostSide = pc[1];
+        int cPostEdge = pc[2];
+        int cRailTop = rc[0];
+        int cRailSide = rc[1];
+        int cRailEdge = rc[2];
 
         List<Quad3D> quads = new ArrayList<>();
 
@@ -729,8 +749,7 @@ public class Workshop3DView extends View {
             double a = 2.0 * Math.PI * i / facets;
             circ[i] = new double[]{rho * Math.cos(a), rho * Math.sin(a)};
         }
-        addSolidXZ(quads, circ, pt, pt + L, yMid, rx, ry, scale, cx, cy,
-                Color.parseColor("#E2E8F0"), Color.parseColor("#94A3B8"), Color.parseColor("#334155"));
+        addSolidXZ(quads, circ, pt, pt + L, yMid, rx, ry, scale, cx, cy, polc[0], polc[1], polc[2]);
 
         boolean inv = model.helAngleInverted;
         // Cada peldaño: mismo marco e interior, girado y subido.
@@ -832,27 +851,35 @@ public class Workshop3DView extends View {
                     addSolidXZ(quads, stepPoly(rd.linkPoly, phi), yTop + rd.linkBotOff, yTop + rd.linkTopOff, yMid,
                             rx, ry, scale, cx, cy, cLinkTop, cLinkSide, cLinkEdge);
                 }
-                // Poste del pasamanos (entero o en tramos entre barandas).
-                if (rd.railOn && rd.postPoly != null) {
-                    for (double[] sg : rd.postSegs) {
-                        addSolidXZ(quads, stepPoly(rd.postPoly, phi), yTop + sg[0], yTop + sg[1], yMid,
-                                rx, ry, scale, cx, cy, cPostTop, cPostSide, cFrameEdge);
+                // Postes del pasamanos de este escalon (esquina e intermedios; enteros o en tramos entre barandas).
+                if (rd.railOn) {
+                    for (HelicalRail.Post hp : rd.posts) {
+                        if (hp.step != i || hp.poly == null) continue;
+                        for (double[] sg : hp.segs) {
+                            addSolidXZ(quads, stepPoly(hp.poly, phi), yTop + sg[0], yTop + sg[1], yMid,
+                                    rx, ry, scale, cx, cy, cPostTop, cPostSide, cPostEdge);
+                        }
                     }
                 }
             }
         }
 
-        // Pasamanos y barandas inclinadas: piezas roladas en espiral de la primera a la ultima esquina.
-        if (rd != null && rd.railOn && rd.handrail != null) {
+        // Barandas inclinadas (roladas, de la primera a la ultima esquina) y pasamanos (rolado o escalonado).
+        if (rd != null && rd.railOn) {
             double a0 = Math.toRadians(-90.0) - rd.postBeta - rd.extRad;
             double a1 = Math.toRadians(-90.0) + (n - 1) * theta - rd.postBeta + rd.extRad;
             double h0 = rise - rd.extRad * rd.risePerRad;
             for (HelicalRail.Helix b : rd.bars) {
                 addHelixSweep(quads, b, a0, a1, h0, rd.risePerRad, yMid, rx, ry, scale, cx, cy,
-                        cRailTop, cRailSide, cFrameEdge);
+                        cRailTop, cRailSide, cRailEdge);
             }
-            addHelixSweep(quads, rd.handrail, a0, a1, h0, rd.risePerRad, yMid, rx, ry, scale, cx, cy,
-                    cRailTop, cRailSide, cFrameEdge);
+            if (rd.style == 0 && rd.handrail != null) {
+                addHelixSweep(quads, rd.handrail, a0, a1, h0, rd.risePerRad, yMid, rx, ry, scale, cx, cy,
+                        hc[0], hc[1], hc[2]);
+            } else if (rd.style != 0) {
+                addPathSweep(quads, rd.steppedPath(rise), rd.handW, rd.handV, rd.handRound,
+                        rd.style == 1 ? rd.bendRadius : 0.0, yMid, rx, ry, scale, cx, cy, hc[0], hc[1], hc[2]);
+            }
         }
 
         drawZBuffered(canvas, quads, w, h);
@@ -929,6 +956,154 @@ public class Workshop3DView extends View {
                 out.add(makeQuad(r[0], r[j], r[j + 1], r[j + 1], sideColor, sideColor));
             }
         }
+    }
+
+    /** {arriba, lado, orilla}: el color de pintura elegido (indice de PaintColors) o los colores de siempre. */
+    private static int[] paintTriple(int idx, String top, String side, String edge) {
+        int c = PaintColors.color(idx);
+        if (c == 0) return new int[]{Color.parseColor(top), Color.parseColor(side), Color.parseColor(edge)};
+        int r = Color.red(c);
+        int g = Color.green(c);
+        int b = Color.blue(c);
+        double lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0;
+        int sideC = (lum < 0.25)
+                ? Color.rgb(Math.min(255, r + 40), Math.min(255, g + 40), Math.min(255, b + 40))
+                : Color.rgb((int) (r * 0.72), (int) (g * 0.72), (int) (b * 0.72));
+        int edgeC = (lum < 0.35) ? Color.parseColor("#94A3B8") : Color.rgb((int) (r * 0.35), (int) (g * 0.35), (int) (b * 0.35));
+        return new int[]{c, sideC, edgeC};
+    }
+
+    /**
+     * Pieza que sigue un camino de puntos {X, Z, altura} (pasamanos escalonado). bend &gt; 0 = esquinas redondeadas con
+     * ese radio (dobladas); bend = 0 = esquinas cuadradas con corte a 45° (inglete).
+     */
+    private void addPathSweep(List<Quad3D> out, List<double[]> raw, double w, double v, boolean round, double bend,
+                              double yMid, double rx, double ry, float scale, float cx, float cy,
+                              int topColor, int sideColor, int edgeColor) {
+        if (raw == null || raw.size() < 2) return;
+        // Puntos en 3D (x, altura, z) y esquinas redondeadas si se pide.
+        List<double[]> pts = new ArrayList<>();
+        List<Boolean> sharp = new ArrayList<>();
+        for (int i = 0; i < raw.size(); i++) {
+            double[] q = raw.get(i);
+            double[] p = {q[0], q[2], q[1]};
+            boolean end = (i == 0 || i == raw.size() - 1);
+            if (end || bend <= 0.0) {
+                pts.add(p);
+                sharp.add(true);
+                continue;
+            }
+            double[] a = {raw.get(i - 1)[0], raw.get(i - 1)[2], raw.get(i - 1)[1]};
+            double[] b = {raw.get(i + 1)[0], raw.get(i + 1)[2], raw.get(i + 1)[1]};
+            double[] u1 = norm3(sub3(p, a));
+            double[] u2 = norm3(sub3(b, p));
+            double cosT = Math.max(-1.0, Math.min(1.0, dot3(u1, u2)));
+            double th = Math.acos(cosT);
+            double t = Math.min(bend * Math.tan(th / 2.0),
+                    0.49 * Math.min(len3(sub3(p, a)), len3(sub3(b, p))));
+            double[] p1 = {p[0] - u1[0] * t, p[1] - u1[1] * t, p[2] - u1[2] * t};
+            double[] p2 = {p[0] + u2[0] * t, p[1] + u2[1] * t, p[2] + u2[2] * t};
+            int kk = 6;
+            for (int k = 0; k <= kk; k++) {
+                double s = (double) k / kk;
+                double c0 = (1 - s) * (1 - s);
+                double c1 = 2 * s * (1 - s);
+                double c2 = s * s;
+                pts.add(new double[]{c0 * p1[0] + c1 * p[0] + c2 * p2[0], c0 * p1[1] + c1 * p[1] + c2 * p2[1],
+                        c0 * p1[2] + c1 * p[2] + c2 * p2[2]});
+                sharp.add(false);
+            }
+        }
+        // Seccion: rectangulo (ancho hacia afuera x alto) o tubo redondo.
+        double[][] sec;
+        if (round) {
+            int nf = 12;
+            sec = new double[nf][];
+            for (int i = 0; i < nf; i++) {
+                double an = 2.0 * Math.PI * i / nf;
+                sec[i] = new double[]{w / 2.0 * Math.cos(an), w / 2.0 * Math.sin(an)};
+            }
+        } else {
+            sec = new double[][]{{-w / 2.0, -v / 2.0}, {w / 2.0, -v / 2.0}, {w / 2.0, v / 2.0}, {-w / 2.0, v / 2.0}};
+        }
+        int np = pts.size();
+        int ns = sec.length;
+        double[][][] ring = new double[np][ns][];
+        double[][][] world = new double[np][ns][];
+        double[] prevV = null;
+        for (int i = 0; i < np; i++) {
+            double[] p = pts.get(i);
+            double[] t1 = (i > 0) ? norm3(sub3(p, pts.get(i - 1))) : norm3(sub3(pts.get(i + 1), p));
+            double[] t2 = (i < np - 1) ? norm3(sub3(pts.get(i + 1), p)) : t1;
+            double[] bis = norm3(new double[]{t1[0] + t2[0], t1[1] + t2[1], t1[2] + t2[2]});
+            // Hacia afuera: horizontal desde el centro de la escalera, perpendicular al camino.
+            double[] radial = norm3(new double[]{p[0], 0.0, p[2]});
+            double dr = dot3(radial, bis);
+            double[] wv = norm3(new double[]{radial[0] - dr * bis[0], radial[1] - dr * bis[1], radial[2] - dr * bis[2]});
+            double[] vv = norm3(cross3(bis, wv));
+            // El "alto" de la seccion empieza hacia arriba y se voltea parejo en cada esquina (sin torcerse).
+            if (prevV == null ? vv[1] < 0.0 : dot3(vv, prevV) < 0.0) vv = new double[]{-vv[0], -vv[1], -vv[2]};
+            prevV = vv;
+            double[] bendDir = sub3(t2, t1);
+            double bl = len3(bendDir);
+            double cosHalf = Math.max(0.2, dot3(t1, bis));
+            for (int j = 0; j < ns; j++) {
+                double[] o = {sec[j][0] * wv[0] + sec[j][1] * vv[0], sec[j][0] * wv[1] + sec[j][1] * vv[1],
+                        sec[j][0] * wv[2] + sec[j][1] * vv[2]};
+                if (bl > 1e-6) {
+                    // Inglete: la seccion se alarga en la direccion del doblez para cerrar la esquina.
+                    double[] nb = {bendDir[0] / bl, bendDir[1] / bl, bendDir[2] / bl};
+                    double k = dot3(o, nb) * (1.0 / cosHalf - 1.0);
+                    o = new double[]{o[0] + k * nb[0], o[1] + k * nb[1], o[2] + k * nb[2]};
+                }
+                double[] wp = {p[0] + o[0], p[1] + o[1], p[2] + o[2]};
+                world[i][j] = wp;
+                ring[i][j] = project3DWithZ(wp[0], wp[1] - yMid, wp[2], rx, ry, scale, cx, cy);
+            }
+        }
+        for (int i = 0; i < np - 1; i++) {
+            for (int j = 0; j < ns; j++) {
+                int j2 = (j + 1) % ns;
+                double[] mid = {(world[i][j][0] + world[i][j2][0]) / 2.0 - pts.get(i)[0],
+                        (world[i][j][1] + world[i][j2][1]) / 2.0 - pts.get(i)[1],
+                        (world[i][j][2] + world[i][j2][2]) / 2.0 - pts.get(i)[2]};
+                double ml = Math.max(1e-6, len3(mid));
+                int col;
+                if (round) {
+                    col = shadeColor(topColor, 0.55 + 0.45 * (mid[1] / ml));
+                } else {
+                    col = (mid[1] / ml > 0.6) ? topColor : sideColor;
+                }
+                Quad3D q = makeQuad(ring[i][j], ring[i][j2], ring[i + 1][j2], ring[i + 1][j], col, round ? col : edgeColor);
+                if (!round) q.edgeMask = new boolean[]{sharp.get(i), true, sharp.get(i + 1), true};
+                out.add(q);
+            }
+        }
+        for (int e = 0; e < 2; e++) {
+            double[][] r = ring[e == 0 ? 0 : np - 1];
+            for (int j = 1; j + 1 < ns; j++) out.add(makeQuad(r[0], r[j], r[j + 1], r[j + 1], sideColor, sideColor));
+        }
+    }
+
+    private static double[] sub3(double[] a, double[] b) {
+        return new double[]{a[0] - b[0], a[1] - b[1], a[2] - b[2]};
+    }
+
+    private static double dot3(double[] a, double[] b) {
+        return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    }
+
+    private static double len3(double[] a) {
+        return Math.sqrt(dot3(a, a));
+    }
+
+    private static double[] norm3(double[] a) {
+        double l = Math.max(1e-9, len3(a));
+        return new double[]{a[0] / l, a[1] / l, a[2] / l};
+    }
+
+    private static double[] cross3(double[] a, double[] b) {
+        return new double[]{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
     }
 
     // ------------------------------------------------------------------
@@ -1210,9 +1385,9 @@ public class Workshop3DView extends View {
     /** Aro continuo (curva de una sola pieza): facetas finas sin lineas de union; solo se dibujan los bordes reales. */
     private void addCircleRing(List<Quad3D> out, double rOut, double rIn, double depth, boolean round,
                                double rx, double ry, float scale, float cx, float cy) {
-        int front = Color.parseColor("#CBD5E1");
-        int side = Color.parseColor("#64748B");
-        int edge = Color.parseColor("#1E293B");
+        int front = frameCol[0];
+        int side = frameCol[1];
+        int edge = frameCol[2];
         if (round) {
             // Tubo redondo rolado: toro sombreado.
             double rc = (rOut + rIn) / 2.0;
@@ -1308,14 +1483,14 @@ public class Workshop3DView extends View {
                 ProjectModel.CutPiece tmp = new ProjectModel.CutPiece("Marco", "", 1, l, "", a[0], a[1], b[0], b[1]);
                 tmp.contour2D = new double[][]{{a[0] + nx, a[1] + ny}, {b[0] + nx, b[1] + ny},
                         {b[0] - nx, b[1] - ny}, {a[0] - nx, a[1] - ny}};
-                addRoundBar(out, tmp, r, rx, ry, scale, cx, cy, Color.parseColor("#CBD5E1"));
+                addRoundBar(out, tmp, r, rx, ry, scale, cx, cy, frameCol[0]);
             }
             return;
         }
         double hz = depth / 2.0;
-        int front = Color.parseColor("#CBD5E1");
-        int side = Color.parseColor("#64748B");
-        int edge = Color.parseColor("#1E293B");
+        int front = frameCol[0];
+        int side = frameCol[1];
+        int edge = frameCol[2];
         int n = seg.slices.size();
         for (int i = 0; i < n; i++) {
             double[][] q = seg.slices.get(i);

@@ -257,6 +257,30 @@ public class MainActivity extends AppCompatActivity {
     private EditText etHelRailHeight, etHelLinkPrice, etHelPostPrice, etHelBarPrice, etHelHandPrice;
     private TextView tvHelBars, tvHelRailInfo;
     private MaterialPicker helLinkPicker, helPostPicker, helBarPicker, helHandPicker;
+    /** Tipo de pasamanos (rolado / escalonado redondeado / escalonado a 45°) y postes intermedios. */
+    private Spinner spHelHandStyle;
+    private TextView tvHelMid;
+
+    /** Plantillas del interior: todas, o solo vertical / horizontal / cruz en la escalera helicoidal. */
+    private static final ProjectModel.InfillType[] INFILL_ALL = {
+            ProjectModel.InfillType.VERTICAL, ProjectModel.InfillType.HORIZONTAL, ProjectModel.InfillType.DIAGONAL,
+            ProjectModel.InfillType.CROSS_HV, ProjectModel.InfillType.CROSS_X, ProjectModel.InfillType.PIZZA_RADIAL,
+            ProjectModel.InfillType.CUSTOM_BRUSH, ProjectModel.InfillType.NONE};
+    private static final ProjectModel.InfillType[] INFILL_HEL = {
+            ProjectModel.InfillType.VERTICAL, ProjectModel.InfillType.HORIZONTAL, ProjectModel.InfillType.CROSS_HV};
+    private ProjectModel.InfillType[] infillOpts = INFILL_ALL;
+
+    /** Pintura de una seccion: color, litros y precio por litro. */
+    private static final class PaintRow {
+        Spinner sp;
+        EditText liters;
+        EditText price;
+        View inputs;
+        int last = 0;
+    }
+
+    /** Secciones con pintura (mismo orden que PaintColors.SECTIONS). */
+    private final PaintRow[] paintRows = new PaintRow[7];
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -380,12 +404,15 @@ public class MainActivity extends AppCompatActivity {
         etHelHandPrice = findViewById(R.id.etHelHandPrice);
         tvHelBars = findViewById(R.id.tvHelBars);
         tvHelRailInfo = findViewById(R.id.tvHelRailInfo);
+        spHelHandStyle = findViewById(R.id.spHelHandStyle);
+        tvHelMid = findViewById(R.id.tvHelMid);
 
         setupLocaleAndUnitsSpinners();
         setupSpinners();
         addFieldLabels();
         setupLiveTextWatchers();
         setupButtons();
+        setupPaintRows();
         recalculateAll();
         refreshActiveProject();
         disclaimerOk = savedInstanceState != null && savedInstanceState.getBoolean("aviso_ok", false);
@@ -418,7 +445,9 @@ public class MainActivity extends AppCompatActivity {
         }
         if (model.shape.isHelical()) {
             // Escalera helicoidal: cantidad e inclinacion actuan sobre los barrotes de los peldaños.
-            tvBrushStrokeLabel.setText("Barrotes del peldaño:");
+            String tn = model.infillType == ProjectModel.InfillType.HORIZONTAL ? "horizontales"
+                    : (model.infillType == ProjectModel.InfillType.CROSS_HV ? "cruz" : "verticales");
+            tvBrushStrokeLabel.setText("Barrotes del peldaño (" + tn + "):");
             tvStrokeCount.setText(String.valueOf(model.infillCount));
             tvTiltAngle.setText(String.format(Locale.US, "%+.0f°", model.helBarTiltDeg));
         }
@@ -734,17 +763,8 @@ public class MainActivity extends AppCompatActivity {
         };
         spShape.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, shapes));
 
-        String[] infills = new String[]{
-                ProjectModel.InfillType.VERTICAL.label,
-                ProjectModel.InfillType.HORIZONTAL.label,
-                ProjectModel.InfillType.DIAGONAL.label,
-                ProjectModel.InfillType.CROSS_HV.label,
-                ProjectModel.InfillType.CROSS_X.label,
-                ProjectModel.InfillType.PIZZA_RADIAL.label,
-                ProjectModel.InfillType.CUSTOM_BRUSH.label,
-                ProjectModel.InfillType.NONE.label
-        };
-        spInfillType.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, infills));
+        spInfillType.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, infillLabels(INFILL_ALL)));
+        spHelHandStyle.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, HelicalRail.HAND_STYLES));
 
         // Marco: por defecto PTR Rectangular 2" x 1" Cal. 16 (igual que antes). Relleno: PTR Cuadrado 1" x 1" Cal. 18.
         int fCat = MaterialCatalog.categoryIndex("Perfil Rectangular (PTR)");
@@ -841,18 +861,20 @@ public class MainActivity extends AppCompatActivity {
                     silentInfillPos = -1;
                     if (position == expected) return; // cambio hecho por codigo (Pincel / Borrar): no tocar los modos
                 }
-                if (parent == spInfillType && position == 6 && !model.shape.isHelical()) {
+                if (parent == spInfillType && infillAt(position) == ProjectModel.InfillType.CUSTOM_BRUSH) {
                     enableBrush(true);
                     return;
                 }
-                if (parent == spInfillType && position == 4 && model.infillType != ProjectModel.InfillType.CROSS_X) {
+                if (parent == spInfillType && infillAt(position) == ProjectModel.InfillType.CROSS_X
+                        && model.infillType != ProjectModel.InfillType.CROSS_X) {
                     // Equis: arranca con 1 y 1 (la X de siempre); con + / - de Sentido 1 y 2 se arma la cuadricula.
                     model.infillCount = 1;
                     model.secondCount = 1;
                     tvBarCount.setText("1");
                     tvSecondCount.setText("1");
                 }
-                if (parent == spInfillType && position == 3 && model.infillType != ProjectModel.InfillType.CROSS_HV) {
+                if (parent == spInfillType && infillAt(position) == ProjectModel.InfillType.CROSS_HV
+                        && model.infillType != ProjectModel.InfillType.CROSS_HV) {
                     // Cruz: arranca con 1 vertical y 1 horizontal (la cruz de siempre); con + / - de
                     // Sentido 1 y Sentido 2 se agregan o quitan barrotes repartidos parejo.
                     model.infillCount = 1;
@@ -872,6 +894,7 @@ public class MainActivity extends AppCompatActivity {
         spInfillType.setOnItemSelectedListener(recalcListener);
         spPlateThick.setOnItemSelectedListener(recalcListener);
         spHelFront.setOnItemSelectedListener(recalcListener);
+        spHelHandStyle.setOnItemSelectedListener(recalcListener);
     }
 
     /** Lista de material (tipo, medida, calibre) con una seleccion inicial buscada por nombre. */
@@ -885,9 +908,181 @@ public class MainActivity extends AppCompatActivity {
 
     /** Pone "Dibujo libre con Pincel" por codigo sin que el aviso diferido del Spinner cambie el modo activo. */
     private void selectBrushInfillSilently() {
-        if (spInfillType.getSelectedItemPosition() != 6) {
-            silentInfillPos = 6;
-            spInfillType.setSelection(6);
+        int bp = infillPos(ProjectModel.InfillType.CUSTOM_BRUSH);
+        if (bp < 0) return;
+        if (spInfillType.getSelectedItemPosition() != bp) {
+            silentInfillPos = bp;
+            spInfillType.setSelection(bp);
+        }
+    }
+
+    private static String[] infillLabels(ProjectModel.InfillType[] opts) {
+        String[] l = new String[opts.length];
+        for (int i = 0; i < opts.length; i++) l[i] = opts[i].label;
+        return l;
+    }
+
+    /** Plantilla del interior que esta en la posicion pos de la lista actual. */
+    private ProjectModel.InfillType infillAt(int pos) {
+        if (pos < 0 || pos >= infillOpts.length) return infillOpts[0];
+        return infillOpts[pos];
+    }
+
+    private int infillPos(ProjectModel.InfillType t) {
+        for (int i = 0; i < infillOpts.length; i++) {
+            if (infillOpts[i] == t) return i;
+        }
+        return -1;
+    }
+
+    /** Cambia la lista de plantillas del interior (completa o la de la escalera) conservando la elegida si existe. */
+    private void setInfillOptions(boolean helical) {
+        ProjectModel.InfillType[] want = helical ? INFILL_HEL : INFILL_ALL;
+        if (want == infillOpts) return;
+        ProjectModel.InfillType cur = infillAt(spInfillType.getSelectedItemPosition());
+        infillOpts = want;
+        int pos = Math.max(0, infillPos(cur));
+        silentInfillPos = pos;
+        spInfillType.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, infillLabels(want)));
+        spInfillType.setSelection(pos);
+    }
+
+    /** Escalera helicoidal: el + / - de barrotes del peldaño sube o baja los barrotes de la plantilla elegida. */
+    private void changeStepBars(int dir) {
+        findViewById(dir > 0 ? R.id.btnPlusBar : R.id.btnMinusBar).performClick();
+        if (model.infillType == ProjectModel.InfillType.CROSS_HV && model.enableSecondDirection) {
+            // Cruz con doble sentido: tambien los del otro sentido, para que la cruz crezca pareja.
+            findViewById(dir > 0 ? R.id.btnPlusSecond : R.id.btnMinusSecond).performClick();
+        }
+    }
+
+    /** Arma los renglones de pintura (color, litros y precio por litro) de cada seccion. */
+    private void setupPaintRows() {
+        int[] ids = {R.id.llPaintFrame, R.id.llPaintInfill, R.id.llPaintPole, R.id.llPaintLink, R.id.llPaintPost,
+                R.id.llPaintBar, R.id.llPaintHand};
+        for (int k = 0; k < ids.length; k++) {
+            paintRows[k] = buildPaintRow(findViewById(ids[k]), "Color / pintura: " + PaintColors.SECTIONS[k]);
+        }
+    }
+
+    private PaintRow buildPaintRow(LinearLayout box, String title) {
+        final PaintRow r = new PaintRow();
+        TextView tv = new TextView(this);
+        tv.setText(title);
+        tv.setTextColor(android.graphics.Color.parseColor("#CBD5E1"));
+        tv.setTextSize(11f);
+        LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+        tl.topMargin = dp(6);
+        box.addView(tv, tl);
+
+        r.sp = new Spinner(this);
+        ArrayAdapter<String> ad = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item, PaintColors.NAMES) {
+            @Override
+            public View getView(int pos, View cv, android.view.ViewGroup parent) {
+                return tintColorItem(super.getView(pos, cv, parent), pos);
+            }
+
+            @Override
+            public View getDropDownView(int pos, View cv, android.view.ViewGroup parent) {
+                return tintColorItem(super.getDropDownView(pos, cv, parent), pos);
+            }
+        };
+        r.sp.setAdapter(ad);
+        r.sp.setBackgroundColor(android.graphics.Color.parseColor("#1E293B"));
+        box.addView(r.sp, new LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        r.liters = paintField("Litros a usar");
+        r.price = paintField("Precio por litro $");
+        LinearLayout.LayoutParams l1 = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        LinearLayout.LayoutParams l2 = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        l2.setMarginStart(dp(6));
+        row.addView(r.liters, l1);
+        row.addView(r.price, l2);
+        LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+        rl.topMargin = dp(4);
+        box.addView(row, rl);
+        r.inputs = row;
+        row.setVisibility(View.GONE);
+
+        r.sp.setOnItemSelectedListener(new SimpleSelect() {
+            @Override
+            void picked(int pos) {
+                if (pos == r.last) return;
+                r.last = pos;
+                r.inputs.setVisibility(pos > 0 ? View.VISIBLE : View.GONE);
+                recalculateAll();
+            }
+        });
+        TextWatcher tw = new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence cs, int a, int b, int c) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence cs, int a, int b, int c) {
+                if (!syncingInputs) recalculateAll();
+            }
+
+            @Override
+            public void afterTextChanged(Editable e) {
+            }
+        };
+        r.liters.addTextChangedListener(tw);
+        r.price.addTextChangedListener(tw);
+        return r;
+    }
+
+    private EditText paintField(String hint) {
+        EditText et = new EditText(this);
+        et.setHint(hint);
+        et.setHintTextColor(android.graphics.Color.parseColor("#64748B"));
+        et.setTextColor(android.graphics.Color.WHITE);
+        et.setBackgroundColor(android.graphics.Color.parseColor("#1E293B"));
+        et.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        et.setPadding(dp(8), dp(4), dp(8), dp(4));
+        et.setTextSize(13f);
+        return et;
+    }
+
+    /** Muestra cada color de la lista con su propio color de fondo. */
+    private View tintColorItem(View v, int pos) {
+        if (v instanceof TextView) {
+            TextView t = (TextView) v;
+            int c = PaintColors.color(pos);
+            if (c == 0) {
+                t.setBackgroundColor(android.graphics.Color.parseColor("#1E293B"));
+                t.setTextColor(android.graphics.Color.WHITE);
+            } else {
+                t.setBackgroundColor(c);
+                int lum = (android.graphics.Color.red(c) * 299 + android.graphics.Color.green(c) * 587
+                        + android.graphics.Color.blue(c) * 114) / 1000;
+                t.setTextColor(lum > 140 ? android.graphics.Color.BLACK : android.graphics.Color.WHITE);
+            }
+        }
+        return v;
+    }
+
+    /** Pasa los renglones de pintura al modelo. */
+    private void readPaintRows() {
+        for (int k = 0; k < paintRows.length; k++) {
+            PaintRow r = paintRows[k];
+            if (r == null) continue;
+            int c = r.sp.getSelectedItemPosition();
+            double l = Math.max(0.0, parseDouble(r.liters, 0.0));
+            double p = Math.max(0.0, parseDouble(r.price, 0.0));
+            switch (k) {
+                case 0: model.paintFrameColor = c; model.paintFrameLiters = l; model.paintFramePrice = p; break;
+                case 1: model.paintInfillColor = c; model.paintInfillLiters = l; model.paintInfillPrice = p; break;
+                case 2: model.paintPoleColor = c; model.paintPoleLiters = l; model.paintPolePrice = p; break;
+                case 3: model.paintLinkColor = c; model.paintLinkLiters = l; model.paintLinkPrice = p; break;
+                case 4: model.paintPostColor = c; model.paintPostLiters = l; model.paintPostPrice = p; break;
+                case 5: model.paintBarColor = c; model.paintBarLiters = l; model.paintBarPrice = p; break;
+                default: model.paintHandColor = c; model.paintHandLiters = l; model.paintHandPrice = p; break;
+            }
         }
     }
 
@@ -951,7 +1146,7 @@ public class MainActivity extends AppCompatActivity {
 
         findViewById(R.id.btnStrokeMinus).setOnClickListener(v -> {
             if (model.shape.isHelical()) {
-                findViewById(R.id.btnMinusBar).performClick();
+                changeStepBars(-1);
                 return;
             }
             ProjectModel.CustomStroke s = activeStroke();
@@ -966,7 +1161,7 @@ public class MainActivity extends AppCompatActivity {
 
         findViewById(R.id.btnStrokePlus).setOnClickListener(v -> {
             if (model.shape.isHelical()) {
-                findViewById(R.id.btnPlusBar).performClick();
+                changeStepBars(1);
                 return;
             }
             ProjectModel.CustomStroke s = activeStroke();
@@ -1150,6 +1345,27 @@ public class MainActivity extends AppCompatActivity {
         cbHelInverted.setOnCheckedChangeListener((b, c) -> recalculateAll());
         cbHelLink.setOnCheckedChangeListener((b, c) -> recalculateAll());
         cbHelRail.setOnCheckedChangeListener((b, c) -> recalculateAll());
+        findViewById(R.id.btnHelMidMinus).setOnClickListener(v -> {
+            HelicalRail.Data rd = model.helRailData;
+            int cur = (rd != null && rd.railOn) ? rd.midPosts : model.helMidPosts;
+            if (cur > 0) {
+                model.helMidPosts = cur - 1;
+                recalculateAll();
+            }
+        });
+        findViewById(R.id.btnHelMidPlus).setOnClickListener(v -> {
+            HelicalRail.Data rd = model.helRailData;
+            int cur = (rd != null && rd.railOn) ? rd.midPosts : model.helMidPosts;
+            model.helMidPosts = cur + 1;
+            recalculateAll();
+            rd = model.helRailData;
+            if (rd != null && rd.railOn && rd.midPosts < model.helMidPosts) {
+                model.helMidPosts = rd.midPosts;
+                recalculateAll();
+                Toast.makeText(this, "Ya no caben más postes: deben quedar al menos 5 cm libres entre poste y poste",
+                        Toast.LENGTH_SHORT).show();
+            }
+        });
         findViewById(R.id.btnHelBarsMinus).setOnClickListener(v -> {
             if (model.helRailBars > 0) {
                 model.helRailBars--;
@@ -1299,23 +1515,9 @@ public class MainActivity extends AppCompatActivity {
         etCornerRadius.setVisibility(model.shape == ProjectModel.ShapeType.ROUNDED ? View.VISIBLE : View.GONE);
         applyShapeVisibility();
 
-        int iIdx = spInfillType.getSelectedItemPosition();
-        if (model.shape.isHelical() && (iIdx == 5 || iIdx == 6)) {
-            // En los peldaños no se dibuja con pincel ni se usa el radial: el interior sale de la seccion 3.
-            silentInfillPos = 0;
-            spInfillType.setSelection(0);
-            iIdx = 0;
-            Toast.makeText(this, "El interior del peldaño se elige aquí: verticales, horizontales, diagonales, cruz o equis.",
-                    Toast.LENGTH_SHORT).show();
-        }
-        if (iIdx == 0) model.infillType = ProjectModel.InfillType.VERTICAL;
-        else if (iIdx == 1) model.infillType = ProjectModel.InfillType.HORIZONTAL;
-        else if (iIdx == 2) model.infillType = ProjectModel.InfillType.DIAGONAL;
-        else if (iIdx == 3) model.infillType = ProjectModel.InfillType.CROSS_HV;
-        else if (iIdx == 4) model.infillType = ProjectModel.InfillType.CROSS_X;
-        else if (iIdx == 5) model.infillType = ProjectModel.InfillType.PIZZA_RADIAL;
-        else if (iIdx == 6) model.infillType = ProjectModel.InfillType.CUSTOM_BRUSH;
-        else model.infillType = ProjectModel.InfillType.NONE;
+        // En la escalera helicoidal la lista del interior solo trae vertical, horizontal y cruz (vistas desde arriba).
+        setInfillOptions(model.shape.isHelical());
+        model.infillType = infillAt(spInfillType.getSelectedItemPosition());
 
         MaterialPicker fpk = model.shape.isHelical() ? anglePicker : framePicker;
         MaterialCatalog.Size fp = fpk.size();
@@ -1446,6 +1648,8 @@ public class MainActivity extends AppCompatActivity {
         model.helHandAngle = az.angle;
         model.helHandGauge = helHandPicker.gaugeText();
         model.helHandPrice = Math.max(0.0, parseDouble(etHelHandPrice, 0.0));
+        model.helHandStyle = Math.max(0, spHelHandStyle.getSelectedItemPosition());
+        readPaintRows();
 
         GeometryEngine.calculate(model);
         if (model.countsClamped) {
@@ -1471,6 +1675,7 @@ public class MainActivity extends AppCompatActivity {
             HelicalRail.Data rd = model.helRailData;
             tvHelBars.setText(String.valueOf(rd != null && rd.railOn ? rd.bars.size() : model.helRailBars));
             tvHelRailInfo.setText(rd == null ? "" : rd.info);
+            tvHelMid.setText(String.valueOf(rd != null && rd.railOn ? rd.midPosts : model.helMidPosts));
         }
         workshop3DView.setModel(model);
 
@@ -1508,6 +1713,10 @@ public class MainActivity extends AppCompatActivity {
         sb.append("• Mano de obra:     ").append(LocalizationHelper.formatMoney(model.laborCost, model)).append("\n");
         sb.append("• Consumibles:      ").append(LocalizationHelper.formatMoney(model.consumablesCost, model)).append("\n");
         sb.append("• Pintura:          ").append(LocalizationHelper.formatMoney(model.paintCost, model)).append("\n");
+        if (model.paintColorsCost > 0.0 || !model.paintSummary.isEmpty()) {
+            sb.append("• Pintura por color: ").append(LocalizationHelper.formatMoney(model.paintColorsCost, model)).append("\n");
+            sb.append("  ").append(model.paintSummary).append("\n");
+        }
         sb.append("• TOTAL GENERAL:    ").append(LocalizationHelper.formatMoney(model.totalProjectQuote, model)).append("\n");
 
         tvResultsReport.setText(sb.toString());
