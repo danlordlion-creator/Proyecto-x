@@ -765,13 +765,36 @@ public class Workshop3DView extends View {
     private void addSolidXZ(List<Quad3D> out, double[][] poly, double y0, double y1, double yMid,
                             double rx, double ry, float scale, float cx, float cy,
                             int topColor, int sideColor, int edgeColor) {
+        addSolidXZ(out, poly, y0, y1, 0.0, 0.0, yMid, rx, ry, scale, cx, cy, topColor, sideColor, edgeColor);
+    }
+
+    /**
+     * Prisma vertical con las tapas inclinadas: cada punto de abajo / arriba sube s0 / s1 cm por cada cm a lo ancho
+     * (en el sentido del giro de la escalera), medido desde el centro de la seccion. Sirve para que los postes del
+     * pasamanos empaten contra la cara inclinada de las barandas y del pasamanos rolado.
+     */
+    private void addSolidXZ(List<Quad3D> out, double[][] poly, double y0, double y1, double s0, double s1, double yMid,
+                            double rx, double ry, float scale, float cx, float cy,
+                            int topColor, int sideColor, int edgeColor) {
         int n = poly.length;
         if (n < 3) return;
+        double mx = 0.0;
+        double mz = 0.0;
+        for (double[] v : poly) {
+            mx += v[0];
+            mz += v[1];
+        }
+        mx /= n;
+        mz /= n;
+        double ml = Math.max(1e-6, Math.hypot(mx, mz));
+        double tx = -mz / ml;
+        double tz = mx / ml;
         double[][] t = new double[n][];
         double[][] b = new double[n][];
         for (int i = 0; i < n; i++) {
-            t[i] = project3DWithZ(poly[i][0], y1 - yMid, poly[i][1], rx, ry, scale, cx, cy);
-            b[i] = project3DWithZ(poly[i][0], y0 - yMid, poly[i][1], rx, ry, scale, cx, cy);
+            double tw = (poly[i][0] - mx) * tx + (poly[i][1] - mz) * tz;
+            t[i] = project3DWithZ(poly[i][0], y1 + s1 * tw - yMid, poly[i][1], rx, ry, scale, cx, cy);
+            b[i] = project3DWithZ(poly[i][0], y0 + s0 * tw - yMid, poly[i][1], rx, ry, scale, cx, cy);
         }
         if (n == 4) {
             out.add(makeQuad(t[0], t[1], t[2], t[3], topColor, edgeColor));
@@ -970,7 +993,10 @@ public class Workshop3DView extends View {
                     for (HelicalRail.Post hp : rd.posts) {
                         if (hp.step != i || hp.poly == null) continue;
                         for (double[] sg : hp.segs) {
-                            addSolidXZ(quads, stepPoly(hp.poly, phi), yTop + sg[0], yTop + sg[1], yMid,
+                            // Puntas contra la baranda / pasamanos inclinado: cortadas a su inclinacion.
+                            double sb = sg.length > 2 ? sg[2] * hp.slope : 0.0;
+                            double st = sg.length > 3 ? sg[3] * hp.slope : 0.0;
+                            addSolidXZ(quads, stepPoly(hp.poly, phi), yTop + sg[0], yTop + sg[1], sb, st, yMid,
                                     rx, ry, scale, cx, cy, cPostTop, cPostSide, cPostEdge);
                         }
                     }
@@ -986,6 +1012,10 @@ public class Workshop3DView extends View {
             for (HelicalRail.Helix b : rd.bars) {
                 addHelixSweep(quads, b, a0, a1, h0, rd.risePerRad, yMid, rx, ry, scale, cx, cy,
                         cRailTop, cRailSide, cRailEdge);
+            }
+            // Barandas en tramos cortos rectos de poste a poste (puntas a plomo contra las caras de los postes).
+            for (HelicalRail.ShortBar sb : rd.shortList) {
+                addShortBar(quads, sb, yMid, rx, ry, scale, cx, cy, cRailTop, cRailSide, cRailEdge);
             }
             if (rd.style == 0 && rd.handrail != null) {
                 addHelixSweep(quads, rd.handrail, a0, a1, h0, rd.risePerRad, yMid, rx, ry, scale, cx, cy,
@@ -1016,6 +1046,34 @@ public class Workshop3DView extends View {
                 + " | Ø " + LocalizationHelper.formatShortLength(model.helDiamCm, model.unitSystem)
                 + " | Sube " + LocalizationHelper.formatShortLength(rise, model.unitSystem) + " por peldaño";
         canvas.drawText(low, 18f, h - 22f, hp);
+    }
+
+    /** Tramo recto de baranda entre dos postes: caras de lado y tapas (las tapas son los cortes contra los postes). */
+    private void addShortBar(List<Quad3D> out, HelicalRail.ShortBar sb, double yMid, double rx, double ry,
+                             float scale, float cx, float cy, int topColor, int sideColor, int edgeColor) {
+        int ns = sb.ringA.length;
+        if (ns < 3) return;
+        double[][] pa = new double[ns][];
+        double[][] pb = new double[ns][];
+        for (int j = 0; j < ns; j++) {
+            pa[j] = project3DWithZ(sb.ringA[j][0], sb.ringA[j][2] - yMid, sb.ringA[j][1], rx, ry, scale, cx, cy);
+            pb[j] = project3DWithZ(sb.ringB[j][0], sb.ringB[j][2] - yMid, sb.ringB[j][1], rx, ry, scale, cx, cy);
+        }
+        for (int j = 0; j < ns; j++) {
+            int j2 = (j + 1) % ns;
+            int col;
+            if (sb.round) {
+                double am = 2.0 * Math.PI * (j + 0.5) / ns;
+                col = shadeColor(topColor, 0.55 + 0.45 * Math.sin(am));
+            } else {
+                col = (j == 2) ? topColor : sideColor;
+            }
+            out.add(makeQuad(pa[j], pa[j2], pb[j2], pb[j], col, sb.round ? col : edgeColor));
+        }
+        for (int j = 1; j + 1 < ns; j++) {
+            out.add(makeQuad(pa[0], pa[j], pa[j + 1], pa[j + 1], sideColor, sideColor));
+            out.add(makeQuad(pb[0], pb[j], pb[j + 1], pb[j + 1], sideColor, sideColor));
+        }
     }
 
     /**

@@ -196,9 +196,17 @@ final class HelicalOverview {
             rowList.add(new String[]{"Postes del pasamanos", String.format(Locale.US, "%d (%d intermedios por escalón)%s",
                     rd.posts.size() + (rd.style == 1 ? rd.steps : 0), rd.midPosts,
                     rd.style == 1 ? ", de la misma pieza que el pasamanos" : (rd.postSegs.size() > 1 ? ", en tramos" : ", enteros"))});
-            rowList.add(new String[]{rd.bar.solera ? "Soleras inclinadas" : "Barandas inclinadas",
-                    rd.bars.isEmpty() ? "ninguna" : String.format(Locale.US, "%d de %s, %s", rd.bars.size(),
-                            len(m, rd.bars.get(0).length), rd.bar.profileName)});
+            String barTxt;
+            if (!rd.shortList.isEmpty()) {
+                barTxt = String.format(Locale.US, "%d hilera(s) en %d tramos cortos rectos, %s", rd.barRows,
+                        rd.shortList.size(), rd.bar.profileName);
+            } else if (rd.bars.isEmpty()) {
+                barTxt = "ninguna";
+            } else {
+                barTxt = String.format(Locale.US, "%d de %s, %s", rd.bars.size(),
+                        len(m, rd.bars.get(0).length), rd.bar.profileName);
+            }
+            rowList.add(new String[]{rd.bar.solera ? "Soleras inclinadas" : "Barandas inclinadas", barTxt});
         }
         float rowH = rowList.size() > 15 ? 12f : 14f;
         if (rowList.size() > 15) {
@@ -454,6 +462,10 @@ final class HelicalOverview {
             double h0 = rise - rd.extRad * rd.risePerRad;
             Paint bp2 = paint(Color.parseColor("#0F766E"), Paint.Style.STROKE, 0.8f);
             for (HelicalRail.Helix hx : rd.bars) drawHelixSide(c, hx, a0, a1, h0, rd.risePerRad, cx, floor, sc, bp2);
+            for (HelicalRail.ShortBar sb : rd.shortList) {
+                c.drawLine(cx + (float) sb.a[0] * sc, floor - (float) sb.a[2] * sc,
+                        cx + (float) sb.b[0] * sc, floor - (float) sb.b[2] * sc, bp2);
+            }
             Paint handP = paint(Color.parseColor("#0F766E"), Paint.Style.STROKE, 1.8f);
             if (rd.style == 0 && rd.handrail != null) {
                 drawHelixSide(c, rd.handrail, a0, a1, h0, rd.risePerRad, cx, floor, sc, handP);

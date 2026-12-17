@@ -921,6 +921,103 @@
                     android:layout_height="wrap_content"
                     android:orientation="vertical" />
 
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Material de las barandas inclinadas (con solera: postes y soleras en tramos enteros, la solera por fuera de los postes)"
+                    android:textColor="#E2E8F0"
+                    android:textSize="12sp"
+                    android:layout_marginTop="8dp" />
+
+                <TextView
+                    android:id="@+id/tvHelBarRule"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Para que la baranda inclinada salga en espiral (rolada y entera), el material de los postes del pasamanos tiene que ser igual o de menor tamaño (ancho) que el de la baranda. Si la baranda es más angosta que los postes, los postes van enteros y la baranda va en tramos cortos rectos entre poste y poste."
+                    android:textColor="#FBBF24"
+                    android:textSize="11sp"
+                    android:layout_marginTop="4dp" />
+
+                <Spinner
+                    android:id="@+id/spHelBarType"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:background="#1E293B"
+                    android:layout_marginTop="4dp" />
+
+                <Spinner
+                    android:id="@+id/spHelBarSize"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:background="#1E293B"
+                    android:layout_marginTop="4dp" />
+
+                <Spinner
+                    android:id="@+id/spHelBarGauge"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:background="#1E293B"
+                    android:layout_marginTop="4dp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:layout_marginTop="6dp">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1.2"
+                        android:text="Barandas inclinadas entre pasamanos y escalones:"
+                        android:textColor="#E2E8F0"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/btnHelBarsMinus"
+                        android:layout_width="40dp"
+                        android:layout_height="40dp"
+                        android:text="-"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:id="@+id/tvHelBars"
+                        android:layout_width="56dp"
+                        android:layout_height="wrap_content"
+                        android:gravity="center"
+                        android:text="2"
+                        android:textColor="#38BDF8"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btnHelBarsPlus"
+                        android:layout_width="40dp"
+                        android:layout_height="40dp"
+                        android:text="+"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <EditText
+                    android:id="@+id/etHelBarPrice"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="4dp"
+                    android:background="#1E293B"
+                    android:hint="Precio del tramo (barandas)"
+                    android:inputType="numberDecimal"
+                    android:padding="8dp"
+                    android:text="0"
+                    android:textColor="#FFFFFF"
+                    android:textColorHint="#64748B" />
+
+                <LinearLayout
+                    android:id="@+id/llPaintBar"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+
                 <LinearLayout
                     android:id="@+id/llHelPostMat"
                     android:layout_width="match_parent"
@@ -1016,93 +1113,6 @@
                         android:textSize="12sp" />
                 </LinearLayout>
 
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="Material de las barandas inclinadas (con solera: postes y soleras en tramos enteros, la solera por fuera de los postes)"
-                    android:textColor="#E2E8F0"
-                    android:textSize="12sp"
-                    android:layout_marginTop="8dp" />
-
-                <Spinner
-                    android:id="@+id/spHelBarType"
-                    android:layout_width="match_parent"
-                    android:layout_height="44dp"
-                    android:background="#1E293B"
-                    android:layout_marginTop="4dp" />
-
-                <Spinner
-                    android:id="@+id/spHelBarSize"
-                    android:layout_width="match_parent"
-                    android:layout_height="44dp"
-                    android:background="#1E293B"
-                    android:layout_marginTop="4dp" />
-
-                <Spinner
-                    android:id="@+id/spHelBarGauge"
-                    android:layout_width="match_parent"
-                    android:layout_height="44dp"
-                    android:background="#1E293B"
-                    android:layout_marginTop="4dp" />
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:layout_marginTop="6dp">
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1.2"
-                        android:text="Barandas inclinadas entre pasamanos y escalones:"
-                        android:textColor="#E2E8F0"
-                        android:textSize="12sp" />
-
-                    <Button
-                        android:id="@+id/btnHelBarsMinus"
-                        android:layout_width="40dp"
-                        android:layout_height="40dp"
-                        android:text="-"
-                        android:textSize="12sp" />
-
-                    <TextView
-                        android:id="@+id/tvHelBars"
-                        android:layout_width="56dp"
-                        android:layout_height="wrap_content"
-                        android:gravity="center"
-                        android:text="2"
-                        android:textColor="#38BDF8"
-                        android:textSize="13sp"
-                        android:textStyle="bold" />
-
-                    <Button
-                        android:id="@+id/btnHelBarsPlus"
-                        android:layout_width="40dp"
-                        android:layout_height="40dp"
-                        android:text="+"
-                        android:textSize="12sp" />
-                </LinearLayout>
-
-                <EditText
-                    android:id="@+id/etHelBarPrice"
-                    android:layout_width="match_parent"
-                    android:layout_height="44dp"
-                    android:layout_marginTop="4dp"
-                    android:background="#1E293B"
-                    android:hint="Precio del tramo (barandas)"
-                    android:inputType="numberDecimal"
-                    android:padding="8dp"
-                    android:text="0"
-                    android:textColor="#FFFFFF"
-                    android:textColorHint="#64748B" />
-
-                <LinearLayout
-                    android:id="@+id/llPaintBar"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical" />
 
                 <TextView
                     android:id="@+id/tvHelRailInfo"
@@ -1196,14 +1206,6 @@
             android:layout_height="wrap_content"
             android:orientation="vertical" />
 
-        <CheckBox
-            android:id="@+id/cbFrameEdgeOn"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:checked="true"
-            android:text="Perfil de canto (lado angosto al frente, ancho de fondo)"
-            android:textColor="#E2E8F0" />
-
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -1243,7 +1245,7 @@
             android:id="@+id/tvAltLabel"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Intercalar tubo redondo y cuadrado (barrotes)"
+            android:text="Plantillas intercaladas (tramos largos y cortos, todos del mismo material)"
             android:textColor="#E2E8F0"
             android:textSize="12sp"
             android:layout_marginTop="8dp" />
@@ -1254,6 +1256,20 @@
             android:layout_height="44dp"
             android:background="#1E293B"
             android:layout_marginTop="4dp" />
+
+        <EditText
+            android:id="@+id/etAltShortLen"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:layout_marginTop="4dp"
+            android:background="#1E293B"
+            android:hint="Largo de cada tramo corto"
+            android:inputType="numberDecimal"
+            android:padding="8dp"
+            android:text="15"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#64748B"
+            android:visibility="gone" />
 
         <LinearLayout
             android:id="@+id/llAltBlock"

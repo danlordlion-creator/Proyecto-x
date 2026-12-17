@@ -34,7 +34,7 @@ public class GeometryEngine {
         m.infillDepthCm = m.infillSolera ? m.infillSideAIn * INCH_TO_CM
                 : (m.infillEdgeOn ? m.infillSideAIn : m.infillSideBIn) * INCH_TO_CM;
 
-        // Material alterno (pincel intercalado y plantillas A / B)
+        // Material alterno (pincel intercalado)
         m.altFaceCm = m.altSolera ? m.altSideBIn * INCH_TO_CM
                 : (m.altEdgeOn ? m.altSideBIn : m.altSideAIn) * INCH_TO_CM;
         m.altDepthCm = m.altSolera ? m.altSideAIn * INCH_TO_CM
@@ -274,7 +274,7 @@ public class GeometryEngine {
     }
 
     // ------------------------------------------------------------------
-    // Material alterno: piezas por material, plantillas A / B y alternancia desde el centro
+    // Material alterno: piezas por material, plantillas intercaladas (tramos cortos) y alternancia desde el centro
     // ------------------------------------------------------------------
 
     // ------------------------------------------------------------------
@@ -900,19 +900,82 @@ public class GeometryEngine {
 
     /** Filas de la lista de cortes para barras iguales en largo: una fila por material. */
     private static void addListRows(ProjectModel m, boolean[] alt, double len, String desc) {
+        addListRows(m, alt, null, len, desc);
+    }
+
+    /** Igual, sin contar las posiciones marcadas en 'skip' (las que van en tramos cortos). */
+    private static void addListRows(ProjectModel m, boolean[] alt, boolean[] skip, double len, String desc) {
         int nAlt = 0;
-        for (boolean b : alt) if (b) nAlt++;
-        addListRow(m, false, alt.length - nAlt, len, desc);
+        int nNorm = 0;
+        for (int i = 0; i < alt.length; i++) {
+            if (skip != null && i < skip.length && skip[i]) continue;
+            if (alt[i]) nAlt++;
+            else nNorm++;
+        }
+        addListRow(m, false, nNorm, len, desc);
         addListRow(m, true, nAlt, len, desc);
     }
 
-    /** Plantilla A (1): el centro es el redondo. Plantilla B (2): el centro es el cuadrado. */
-    private static boolean templateCenterIsAlt(ProjectModel m) {
-        if (m.infillRound != m.altRound) {
-            boolean wantRound = (m.altTemplate == 1);
-            return m.altRound == wantRound;
+    /**
+     * Plantillas intercaladas (todas las piezas del mismo material): true = en esa posicion van dos tramos cortos, uno
+     * en cada punta (en vertical: uno arriba y uno abajo), en lugar de la pieza entera.
+     * Plantilla 1: largo, corto, largo, corto... Plantilla 2: largo, corto, corto, largo, corto, corto, largo...
+     */
+    private static boolean[] shortPlan(ProjectModel m, int n) {
+        boolean[] r = new boolean[Math.max(0, n)];
+        if (m.shape.isHelical()) return r; // en el peldaño helicoidal no hay plantillas intercaladas
+        for (int i = 0; i < r.length; i++) {
+            if (m.altTemplate == 1) r[i] = (i % 2 == 1);
+            else if (m.altTemplate == 2) r[i] = (i % 3 != 0);
         }
-        return m.altTemplate == 2;
+        return r;
+    }
+
+    /**
+     * Posicion corta de la plantilla intercalada: un tramo corto desde cada punta (contra el marco, con su corte) y la
+     * punta libre a escuadra. Si los dos tramos casi se tocan (menos de 2 cm de hueco) no se parte y regresa false
+     * (va la pieza entera). Con 'against' los tramos tambien se parten contra las piezas enteras del otro sentido.
+     */
+    private static boolean addShortPair(ProjectModel m, double x1, double y1, double x2, double y2,
+                                        double angA, double angB, double pieceW, String tag, boolean alt,
+                                        List<ProjectModel.CutPiece> against, double halfBar) {
+        double dx = x2 - x1;
+        double dy = y2 - y1;
+        double len = Math.hypot(dx, dy);
+        double s = Math.max(1.0, m.altShortLenCm);
+        if (len < 1.0 || 2.0 * s > len - 2.0) return false;
+        double ux = dx / len;
+        double uy = dy / len;
+        double ax = x1 + ux * s;
+        double ay = y1 + uy * s;
+        double bx = x2 - ux * s;
+        double by = y2 - uy * s;
+        String t = tag + " corto";
+        if (against != null) {
+            addSplitPiecesAB(m, x1, y1, ax, ay, against, halfBar, angA, 90.0, t, alt);
+            addSplitPiecesAB(m, bx, by, x2, y2, against, halfBar, 90.0, angB, t, alt);
+            return true;
+        }
+        double tipA = (angA < 89.0) ? (pieceW / 2.0) / Math.tan(Math.toRadians(angA)) : 0.0;
+        double tipB = (angB < 89.0) ? (pieceW / 2.0) / Math.tan(Math.toRadians(angB)) : 0.0;
+        double lenA = s + Math.max(0.0, tipA);
+        double lenB = s + Math.max(0.0, tipB);
+        String dA = shortDesc(angA, t);
+        String dB = shortDesc(angB, t);
+        m.innerSegments.add(newInterior(m, alt, lenA, dA, x1, y1, ax, ay));
+        m.innerSegments.add(newInterior(m, alt, lenB, dB, bx, by, x2, y2));
+        if (dA.equals(dB) && Math.abs(lenA - lenB) < 0.05) {
+            addListRow(m, alt, 2, lenA, dA);
+        } else {
+            addListRow(m, alt, 1, lenA, dA);
+            addListRow(m, alt, 1, lenB, dB);
+        }
+        return true;
+    }
+
+    private static String shortDesc(double frameAng, String tag) {
+        return String.format(Locale.US, "Marco: %s° tubo (%s° tronz.) | Punta libre: 90° tubo (0° tronz.) [%s]",
+                angTxt(frameAng), angTxt(Math.abs(90.0 - frameAng)), tag);
     }
 
     /**
@@ -934,10 +997,12 @@ public class GeometryEngine {
         return r;
     }
 
-    /** Material de cada barra de una direccion segun la plantilla A / B (todo normal si no hay plantilla). */
+    /**
+     * Material de cada barra de una direccion (true = material alterno). Las plantillas intercaladas ya no mezclan
+     * materiales (son tramos cortos y largos del mismo material, ver shortPlan): todas van del material del interior.
+     */
     private static boolean[] templatePlan(ProjectModel m, int n) {
-        if (m.altTemplate == 0) return new boolean[Math.max(0, n)];
-        return alternation(n, templateCenterIsAlt(m));
+        return new boolean[Math.max(0, n)];
     }
 
     private static double[] widthsOf(ProjectModel m, boolean[] alt) {
@@ -957,9 +1022,9 @@ public class GeometryEngine {
         return t;
     }
 
-    /** Ancho de barra para calcular cuantas caben: el mayor de los dos materiales si hay plantilla. */
+    /** Ancho de barra para calcular cuantas caben (las plantillas intercaladas usan el mismo material). */
     private static double fitWidth(ProjectModel m, double barW) {
-        return (m.altTemplate != 0) ? Math.max(barW, m.altFaceCm) : barW;
+        return barW;
     }
 
     /**
@@ -1736,6 +1801,7 @@ public class GeometryEngine {
         }
         String tag = tagForRot(rotDeg);
         boolean[] skip = genSkip;
+        boolean[] shortP = shortPlan(m, count);
         for (int i = 1; i <= count; i++) {
             if (skip != null && i - 1 < skip.length && skip[i - 1]) continue;
             double yLine = mixedP ? (minY + centersP[i - 1]) : (minY + i * stepY);
@@ -1751,6 +1817,10 @@ public class GeometryEngine {
             double y2 = xr[1] * sinR + yLine * cosR;
             double angA = endAngleAt(poly, curved, x1, y1, cosR, sinR);
             double angB = endAngleAt(poly, curved, x2, y2, cosR, sinR);
+            if (shortP[i - 1] && addShortPair(m, x1, y1, x2, y2, angA, angB, pieceW,
+                    against != null ? "Tramo" : tag, altPiece, against, barW / 2.0)) {
+                continue;
+            }
             if (against != null) {
                 addSplitPiecesAB(m, x1, y1, x2, y2, against, barW / 2.0, angA, angB, "Tramo", altPiece);
                 continue;
@@ -1795,6 +1865,8 @@ public class GeometryEngine {
             double hq = (m.faceOf(q) > 0.0) ? m.faceOf(q) / 2.0 : halfBar;
             if (sQ < -hq - 0.5 || sQ > ql + hq + 0.5) continue;
             double w = hq / Math.abs(denom);
+            // Solo las piezas que cruzan este tramo (los tramos cortos no llegan a todas).
+            if (tc + w < 0.0 || tc - w > len) continue;
             double ang = Math.toDegrees(Math.acos(Math.min(1.0, Math.abs(qux * ux + quy * uy))));
             cuts.add(new double[]{tc - w, tc + w, ang});
         }
@@ -2992,14 +3064,21 @@ public class GeometryEngine {
                 updateSpacingAdvisory(m, gap, inW, barW);
 
                 int s0 = m.innerSegments.size();
+                boolean[] shortV = shortPlan(m, count);
                 for (int i = 0; i < count; i++) {
                     double cx = centersV[i];
+                    // Plantilla intercalada: un tramo corto arriba y uno abajo.
+                    if (shortV[i]) {
+                        shortV[i] = addShortPair(m, cx, -inH / 2.0, cx, inH / 2.0, 90.0, 90.0, wV[i],
+                                "Vertical", altV[i], null, 0.0);
+                        if (shortV[i]) continue;
+                    }
                     m.innerSegments.add(newInterior(m, altV[i], inH,
                             "Arr/Abj: 90° tubo (0° tronz.) [Vertical]",
                             cx, -inH / 2.0, cx, inH / 2.0
                     ));
                 }
-                addListRows(m, altV, inH, "Arr/Abj: 90° tubo (0° tronz.) [Verticales]");
+                addListRows(m, altV, shortV, inH, "Arr/Abj: 90° tubo (0° tronz.) [Verticales]");
                 full.addAll(m.innerSegments.subList(s0, m.innerSegments.size()));
             }
             if (s2On) {
@@ -3024,14 +3103,21 @@ public class GeometryEngine {
                 updateSpacingAdvisory(m, gap, inH, barW);
 
                 int s0 = m.innerSegments.size();
+                boolean[] shortH = shortPlan(m, count);
                 for (int i = 0; i < count; i++) {
                     double cy = centersH[i];
+                    // Plantilla intercalada: un tramo corto a la izquierda y uno a la derecha.
+                    if (shortH[i]) {
+                        shortH[i] = addShortPair(m, -inW / 2.0, cy, inW / 2.0, cy, 90.0, 90.0, wH[i],
+                                "Horizontal", altH[i], null, 0.0);
+                        if (shortH[i]) continue;
+                    }
                     m.innerSegments.add(newInterior(m, altH[i], inW,
                             "Izq/Der: 90° tubo (0° tronz.) [Horizontal]",
                             -inW / 2.0, cy, inW / 2.0, cy
                     ));
                 }
-                addListRows(m, altH, inW, "Izq/Der: 90° tubo (0° tronz.) [Horizontales]");
+                addListRows(m, altH, shortH, inW, "Izq/Der: 90° tubo (0° tronz.) [Horizontales]");
                 full.addAll(m.innerSegments.subList(s0, m.innerSegments.size()));
             }
             if (s2On) {
@@ -3146,6 +3232,8 @@ public class GeometryEngine {
                 double hq = (m.faceOf(q) > 0.0) ? m.faceOf(q) / 2.0 : halfBar;
                 if (sQ < -hq - 0.5 || sQ > ql + hq + 0.5) continue;
                 double w = hq / Math.abs(denom);
+                // Solo las piezas que cruzan este tramo (los tramos cortos no llegan a todas).
+                if (tc + w < 0.0 || tc - w > len) continue;
                 double ang = Math.toDegrees(Math.acos(Math.min(1.0, Math.abs(qux * ux + quy * uy))));
                 cuts.add(new double[]{tc - w, tc + w, ang});
             }
@@ -3197,8 +3285,15 @@ public class GeometryEngine {
         boolean[] altS = templatePlan(m, count);
         double[] gapBox = new double[1];
         double[] centersS = uniformCenters(-span / 2.0, span, widthsOf(m, altS), gapBox);
+        boolean[] shortS = shortPlan(m, count);
         for (int i = 0; i < count; i++) {
             double c = centersS[i];
+            if (shortS[i]) {
+                boolean done = vertical
+                        ? addShortPair(m, c, -inH / 2.0, c, inH / 2.0, 90.0, 90.0, barW, tag, altS[i], against, barW / 2.0)
+                        : addShortPair(m, -inW / 2.0, c, inW / 2.0, c, 90.0, 90.0, barW, tag, altS[i], against, barW / 2.0);
+                if (done) continue;
+            }
             if (vertical) {
                 addSplitPieces(m, c, -inH / 2.0, c, inH / 2.0, against, barW / 2.0, 90.0, tag, altS[i]);
             } else {
@@ -3219,15 +3314,23 @@ public class GeometryEngine {
         boolean[] altB = templatePlan(m, count);
         double[] gapBox = new double[1];
         double[] centersB = uniformCenters(-span / 2.0, span, widthsOf(m, altB), gapBox);
+        boolean[] shortB = shortPlan(m, count);
+        String tagB = vertical ? "Vertical" : "Horizontal";
         for (int i = 0; i < count; i++) {
             double c = centersB[i];
+            if (shortB[i]) {
+                shortB[i] = vertical
+                        ? addShortPair(m, c, -inH / 2.0, c, inH / 2.0, 90.0, 90.0, barW, tagB, altB[i], null, 0.0)
+                        : addShortPair(m, -inW / 2.0, c, inW / 2.0, c, 90.0, 90.0, barW, tagB, altB[i], null, 0.0);
+                if (shortB[i]) continue;
+            }
             if (vertical) {
                 m.innerSegments.add(newInterior(m, altB[i], len, desc, c, -inH / 2.0, c, inH / 2.0));
             } else {
                 m.innerSegments.add(newInterior(m, altB[i], len, desc, -inW / 2.0, c, inW / 2.0, c));
             }
         }
-        addListRows(m, altB, len, desc);
+        addListRows(m, altB, shortB, len, desc);
         return gapBox[0];
     }
 
@@ -3268,7 +3371,7 @@ public class GeometryEngine {
         boolean mixed = anyAlt(altD);
         double[] centersD = null;
         if (mixed) {
-            // Plantilla A / B: luz libre pareja entre piezas de distinto ancho.
+            // Piezas de distinto ancho: luz libre pareja entre ellas.
             double[] gapBox = new double[1];
             centersD = uniformCenters(0.0, diagSpan, widthsOf(m, altD), gapBox);
             m.clearSpacingCm = Math.max(0.0, gapBox[0]);
@@ -3283,6 +3386,7 @@ public class GeometryEngine {
         double cMax = positiveSlope ? ((inW / 2.0) + (inH / 2.0)) : ((inW / 2.0) - (-inH / 2.0));
         double cStep = (cMax - cMin) / (count + 1);
 
+        boolean[] shortD = shortPlan(m, count);
         for (int i = 1; i <= count; i++) {
             double c = mixed ? (cMin + centersD[i - 1] * Math.sqrt(2.0)) : (cMin + i * cStep);
             boolean altPiece = altD[i - 1];
@@ -3291,6 +3395,10 @@ public class GeometryEngine {
                     : clipLineXMinusYEqualsC(c, -inW / 2.0, inW / 2.0, -inH / 2.0, inH / 2.0);
             if (seg != null) {
                 double len = Math.hypot(seg[2] - seg[0], seg[3] - seg[1]);
+                if (len > 1.0 && shortD[i - 1] && addShortPair(m, seg[0], seg[1], seg[2], seg[3], 45.0, 45.0,
+                        altPiece ? m.altFaceCm : barW, tag, altPiece, against, barW / 2.0)) {
+                    continue;
+                }
                 if (len > 1.0 && against != null) {
                     // Sentido 2: la diagonal va en tramos entre las diagonales enteras del Sentido 1.
                     addSplitPieces(m, seg[0], seg[1], seg[2], seg[3], against, barW / 2.0, 45.0, tag, altPiece);
@@ -3575,11 +3683,12 @@ public class GeometryEngine {
 
         double stepY = (maxY - minY) / (count + 1);
         boolean[] altP = templatePlan(m, count);
+        boolean[] shortP = shortPlan(m, count);
         boolean mixedP = anyAlt(altP);
         double[] centersP = null;
         double mixedGap = 0.0;
         if (mixedP) {
-            // Plantilla A / B: luz libre pareja entre piezas de distinto ancho.
+            // Piezas de distinto ancho: luz libre pareja entre ellas.
             double[] gapBox = new double[1];
             centersP = uniformCenters(0.0, maxY - minY, widthsOf(m, altP), gapBox);
             mixedGap = gapBox[0];
@@ -3596,8 +3705,14 @@ public class GeometryEngine {
                     double x2 = xRange[1] * cosR - yLine * sinR;
                     double y2 = xRange[1] * sinR + yLine * cosR;
 
+                    double cutHere = (Math.abs(Math.abs(rotDeg) - 45.0) < 0.1) ? 45.0 : cutAngleFromPipe;
+                    if (shortP[i - 1] && addShortPair(m, x1, y1, x2, y2, cutHere, cutHere,
+                            altPiece ? m.altFaceCm : barW, against != null ? "Tramo" : "Polígono", altPiece,
+                            against, barW / 2.0)) {
+                        continue;
+                    }
                     if (against != null) {
-                        double frameCut = (Math.abs(Math.abs(rotDeg) - 45.0) < 0.1) ? 45.0 : cutAngleFromPipe;
+                        double frameCut = cutHere;
                         addSplitPieces(m, x1, y1, x2, y2, against, barW / 2.0, frameCut, "Tramo", altPiece);
                         continue;
                     }

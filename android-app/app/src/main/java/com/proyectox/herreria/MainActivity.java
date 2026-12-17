@@ -52,6 +52,8 @@ public class MainActivity extends AppCompatActivity {
     private LinearLayout llAltBlock;
     private Spinner spAltTemplate, spAltMaterial, spAltProfile, spAltGauge;
     private EditText etAltPrice;
+    /** Largo de cada tramo corto de las plantillas intercaladas. */
+    private EditText etAltShortLen;
     /** true cuando la persona ya eligio a mano el material alterno (si no, se propone el tipo contrario). */
     private boolean altCustom = false;
 
@@ -61,7 +63,7 @@ public class MainActivity extends AppCompatActivity {
     private EditText etWidthCm, etHeightCm, etFrameGauge, etFrameStockLen, etFrameStockPrice;
     private EditText etCornerRadius;
     private EditText etInfillPrice, etHubDiameter, etKerfMm, etMinScrapCm, etConsumables, etLaborCost, etPaintCost;
-    private CheckBox cbOuterMeasure, cbMitreCut, cbFrameEdgeOn, cbSecondDirection, cbShowCenterHub;
+    private CheckBox cbOuterMeasure, cbMitreCut, cbSecondDirection, cbShowCenterHub;
 
     private boolean syncingInputs = false;
     /** Posicion que se puso POR CODIGO en spInfillType; el aviso del Spinner llega despues y se ignora una vez. */
@@ -103,6 +105,40 @@ public class MainActivity extends AppCompatActivity {
         }
         /** Se avisa cuando la persona cambia una lista (no cuando se cambia por codigo). */
         Runnable onUserPick;
+        /** Casilla "cara ancha al frente y atras" (solo se ve con perfiles rectangulares). */
+        CheckBox cbWide;
+
+        /**
+         * Agrega la casilla de cara ancha debajo del calibre. Sin marcar: la cara angosta del perfil queda al frente y
+         * atras (la ancha a los lados, de fondo). Marcada: la cara ancha queda al frente y atras.
+         */
+        void addWideBox(boolean checked) {
+            if (cbWide != null || !(spGauge.getParent() instanceof LinearLayout)) return;
+            LinearLayout parent = (LinearLayout) spGauge.getParent();
+            cbWide = new CheckBox(MainActivity.this);
+            cbWide.setText("Cara ancha al frente y atrás (caras angostas a los lados)");
+            cbWide.setTextColor(android.graphics.Color.parseColor("#E2E8F0"));
+            cbWide.setChecked(checked);
+            cbWide.setOnCheckedChangeListener((b, c) -> {
+                if (!syncingInputs) recalculateAll();
+            });
+            parent.addView(cbWide, parent.indexOfChild(spGauge) + 1, new LinearLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
+            refreshWide();
+        }
+
+        /** La casilla solo aparece con perfil rectangular (en cuadrado, redondo, solera o angulo no cambia nada). */
+        void refreshWide() {
+            if (cbWide == null) return;
+            MaterialCatalog.Size z = size();
+            boolean rect = !z.round && !z.solera && !z.angle && Math.abs(z.sideAIn - z.sideBIn) > 1e-6;
+            cbWide.setVisibility(rect && spGauge.getVisibility() == View.VISIBLE ? View.VISIBLE : View.GONE);
+        }
+
+        /** true = cara ancha al frente y atras. */
+        boolean wide() {
+            return cbWide != null && cbWide.isChecked();
+        }
 
         /** Cambia la seleccion por codigo, sin disparar el recalculo de las listas. */
         void set(int type, int size, int gaugeFrom) {
@@ -181,6 +217,7 @@ public class MainActivity extends AppCompatActivity {
             spGauge.setAdapter(new ArrayAdapter<>(MainActivity.this,
                     android.R.layout.simple_spinner_dropdown_item, size().gauges));
             spGauge.setSelection(gaugeIdx);
+            refreshWide();
         }
 
         private void updateFree() {
@@ -332,6 +369,7 @@ public class MainActivity extends AppCompatActivity {
         spAltProfile = findViewById(R.id.spAltProfile);
         spAltGauge = findViewById(R.id.spAltGauge);
         etAltPrice = findViewById(R.id.etAltPrice);
+        etAltShortLen = findViewById(R.id.etAltShortLen);
 
         spLanguage = findViewById(R.id.spLanguage);
         spUnitSystem = findViewById(R.id.spUnitSystem);
@@ -363,7 +401,6 @@ public class MainActivity extends AppCompatActivity {
 
         cbOuterMeasure = findViewById(R.id.cbOuterMeasure);
         cbMitreCut = findViewById(R.id.cbMitreCut);
-        cbFrameEdgeOn = findViewById(R.id.cbFrameEdgeOn);
         cbSecondDirection = findViewById(R.id.cbSecondDirection);
         cbShowCenterHub = findViewById(R.id.cbShowCenterHub);
 
@@ -597,6 +634,7 @@ public class MainActivity extends AppCompatActivity {
                 double hubCm = LocalizationHelper.toCmFromInput(parseDouble(etHubDiameter, 0.0), prev);
                 double scrapCm = LocalizationHelper.toCmFromInput(parseDouble(etMinScrapCm, 25.0), prev);
                 double cornerCm = LocalizationHelper.toCmFromInput(parseDouble(etCornerRadius, 10.0), prev);
+                double shortCm = LocalizationHelper.toCmFromInput(parseDouble(etAltShortLen, 15.0), prev);
 
                 model.unitSystem = next;
                 syncingInputs = true;
@@ -605,6 +643,7 @@ public class MainActivity extends AppCompatActivity {
                 etHubDiameter.setText(String.format(Locale.US, "%.1f", LocalizationHelper.fromCmToInput(hubCm, next)));
                 etMinScrapCm.setText(String.format(Locale.US, "%.1f", LocalizationHelper.fromCmToInput(scrapCm, next)));
                 etCornerRadius.setText(String.format(Locale.US, "%.1f", LocalizationHelper.fromCmToInput(cornerCm, next)));
+                etAltShortLen.setText(String.format(Locale.US, "%.1f", LocalizationHelper.fromCmToInput(shortCm, next)));
                 etFrameStockLen.setText(next == ProjectModel.UnitSystem.IMPERIAL ? "20.0" : "6.0");
                 syncingInputs = false;
                 recalculateAll();
@@ -660,6 +699,7 @@ public class MainActivity extends AppCompatActivity {
         labelField(etFrameStockPrice, "Precio del tramo", true);
         labelField(etPostPrice, "Precio del tramo de postes", true);
         labelField(etAltPrice, "Precio del tramo alterno", true);
+        labelField(etAltShortLen, "Largo de cada tramo corto (desde el marco)", false);
         labelField(etInfillPrice, "Precio del tramo", true);
         labelField(etHubDiameter, "Núcleo Ø", false);
         labelField(etKerfMm, "Disco (mm)", false);
@@ -755,6 +795,7 @@ public class MainActivity extends AppCompatActivity {
         etConsumables.addTextChangedListener(liveWatcher);
         etPaintCost.addTextChangedListener(liveWatcher);
         etAltPrice.addTextChangedListener(liveWatcher);
+        etAltShortLen.addTextChangedListener(liveWatcher);
         etHubDiameter.addTextChangedListener(liveWatcher);
         etFrameGauge.addTextChangedListener(liveWatcher);
         etHelRise.addTextChangedListener(liveWatcher);
@@ -813,7 +854,7 @@ public class MainActivity extends AppCompatActivity {
         infillPicker = new MaterialPicker(spInfillMaterial, spInfillProfile, spInfillGauge, null,
                 iCat, iSize, iGauge);
 
-        // Material alterno (segundo material del pincel intercalado y de las plantillas A / B).
+        // Material alterno (segundo material del pincel intercalado).
         // Por defecto se propone el tipo contrario al material de relleno (cuadrado <-> redondo).
         int[] altDef = MaterialCatalog.complementOf(infillPicker.size());
         int altSize = altDef[1];
@@ -835,16 +876,28 @@ public class MainActivity extends AppCompatActivity {
         // Material de los postes de anclaje (por defecto igual al del marco; solo se usa si se marca "otro material").
         postPicker = new MaterialPicker(spPostType, spPostSize, spPostGauge, null, fCat, fSize, fGauge);
 
-        // Escalera helicoidal: poste de union (angulo 1" x 1/8"), postes del pasamanos (PTR 1"), barandas
+        // Escalera helicoidal: poste de union (angulo 1" x 1/8"), postes del pasamanos (PTR 3/4", igual que la baranda
+        // para que la baranda salga entera en espiral), barandas
         // inclinadas (PTR 3/4") y pasamanos (tubo redondo 1 1/2"). Todo con el catalogo completo.
         helLinkPicker = newPicker(R.id.spHelLinkType, R.id.spHelLinkSize, R.id.spHelLinkGauge,
                 "Ángulo de Acero Lados Iguales (A-36)", "1\" x 1\"", "1/8\"");
         helPostPicker = newPicker(R.id.spHelPostType, R.id.spHelPostSize, R.id.spHelPostGauge,
-                "PTR Cuadrado", "1\" x 1\"", "Cal. 16 ");
+                "PTR Cuadrado", "3/4\" x 3/4\"", "Cal. 18 ");
         helBarPicker = newPicker(R.id.spHelBarType, R.id.spHelBarSize, R.id.spHelBarGauge,
                 "PTR Cuadrado", "3/4\" x 3/4\"", "Cal. 18 ");
         helHandPicker = newPicker(R.id.spHelHandType, R.id.spHelHandSize, R.id.spHelHandGauge,
                 "Tubo Redondo Mecánico", "1 1/2\"", "Cal. 16 ");
+
+        // Cara ancha al frente y atras en cada material que puede ser cuadrado / rectangular. Sin marcar queda como
+        // siempre (cara angosta al frente); la baranda inclinada ya iba con la cara ancha al frente (marcada).
+        framePicker.addWideBox(false);
+        infillPicker.addWideBox(false);
+        altPicker.addWideBox(false);
+        postPicker.addWideBox(false);
+        helLinkPicker.addWideBox(false);
+        helPostPicker.addWideBox(false);
+        helBarPicker.addWideBox(true);
+        helHandPicker.addWideBox(false);
 
         spPlateThick.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
                 new String[]{"1/4\" (6.35 mm)", "1/2\" (12.70 mm)"}));
@@ -853,21 +906,23 @@ public class MainActivity extends AppCompatActivity {
 
         spAltTemplate.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, new String[]{
                 "Sin intercalar",
-                "Plantilla A: redondo al centro, cuadrado a cada lado",
-                "Plantilla B: cuadrado al centro, redondo a cada lado"}));
+                "Plantilla 1: un tramo corto y uno largo a cada lado",
+                "Plantilla 2: dos cortos al centro y un largo a cada lado"}));
         spAltTemplate.setOnItemSelectedListener(new SimpleSelect() {
             @Override
             void picked(int pos) {
                 if (syncingInputs) return;
                 int prev = model.altTemplate;
                 if (pos == prev) return;
-                if (pos != 0 && prev == 0) {
-                    // Arranca con el material del centro y uno distinto a cada lado (3 piezas); luego sube de 2 en 2.
-                    model.infillCount = 3;
-                    tvBarCount.setText("3");
+                if (pos != 0) {
+                    // Plantilla 1: largo, corto, largo (3 piezas) y sube de 2 en 2.
+                    // Plantilla 2: largo, corto, corto, largo (4 piezas) y sube de 3 en 3.
+                    int start = (pos == 2) ? 4 : 3;
+                    model.infillCount = start;
+                    tvBarCount.setText(String.valueOf(start));
                     if (model.enableSecondDirection) {
-                        model.secondCount = 3;
-                        tvSecondCount.setText("3");
+                        model.secondCount = start;
+                        tvSecondCount.setText(String.valueOf(start));
                     }
                     boolean ok = model.infillType == ProjectModel.InfillType.VERTICAL
                             || model.infillType == ProjectModel.InfillType.HORIZONTAL
@@ -1268,8 +1323,8 @@ public class MainActivity extends AppCompatActivity {
         });
 
         findViewById(R.id.btnMinusBar).setOnClickListener(v -> {
-            // Con plantilla A / B (intercalado) las cantidades suben y bajan de 2 en 2 (minimo 1).
-            int step = model.altTemplate != 0 ? 2 : 1;
+            // Con plantilla intercalada las cantidades suben y bajan de 2 en 2 (plantilla 1) o de 3 en 3 (plantilla 2).
+            int step = templateStep();
             int min = model.altTemplate != 0 ? 1 : 0;
             if (model.infillCount > min) {
                 model.infillCount = Math.max(min, model.infillCount - step);
@@ -1279,7 +1334,7 @@ public class MainActivity extends AppCompatActivity {
         });
 
         findViewById(R.id.btnPlusBar).setOnClickListener(v -> {
-            int step = model.altTemplate != 0 ? 2 : 1;
+            int step = templateStep();
             if (model.infillCount < 40) {
                 model.infillCount += step;
                 tvBarCount.setText(String.valueOf(model.infillCount));
@@ -1306,7 +1361,7 @@ public class MainActivity extends AppCompatActivity {
         });
 
         findViewById(R.id.btnMinusSecond).setOnClickListener(v -> {
-            int step = model.altTemplate != 0 ? 2 : 1;
+            int step = templateStep();
             int min = model.altTemplate != 0 ? 1 : 0;
             if (model.secondCount > min) {
                 model.secondCount = Math.max(min, model.secondCount - step);
@@ -1317,7 +1372,7 @@ public class MainActivity extends AppCompatActivity {
         });
 
         findViewById(R.id.btnPlusSecond).setOnClickListener(v -> {
-            int step = model.altTemplate != 0 ? 2 : 1;
+            int step = templateStep();
             if (model.secondCount < 40) {
                 model.secondCount += step;
                 tvSecondCount.setText(String.valueOf(model.secondCount));
@@ -1395,7 +1450,6 @@ public class MainActivity extends AppCompatActivity {
 
         cbOuterMeasure.setOnCheckedChangeListener((b, c) -> recalculateAll());
         cbMitreCut.setOnCheckedChangeListener((b, c) -> recalculateAll());
-        cbFrameEdgeOn.setOnCheckedChangeListener((b, c) -> recalculateAll());
         cbSecondDirection.setOnCheckedChangeListener((b, c) -> recalculateAll());
         cbShowCenterHub.setOnCheckedChangeListener((b, c) -> recalculateAll());
         cbHelInverted.setOnCheckedChangeListener((b, c) -> recalculateAll());
@@ -1493,15 +1547,15 @@ public class MainActivity extends AppCompatActivity {
         });
         findViewById(R.id.btnHelBarsPlus).setOnClickListener(v -> {
             HelicalRail.Data rd = model.helRailData;
-            if (model.helRailBars >= 10 || (rd != null && rd.railOn && rd.bars.size() < model.helRailBars)) {
+            if (model.helRailBars >= 10 || (rd != null && rd.railOn && rd.barRows < model.helRailBars)) {
                 Toast.makeText(this, "Ya no caben más barandas entre el pasamanos y los escalones", Toast.LENGTH_SHORT).show();
                 return;
             }
             model.helRailBars++;
             recalculateAll();
             rd = model.helRailData;
-            if (rd != null && rd.railOn && rd.bars.size() < model.helRailBars) {
-                model.helRailBars = rd.bars.size();
+            if (rd != null && rd.railOn && rd.barRows < model.helRailBars) {
+                model.helRailBars = rd.barRows;
                 recalculateAll();
                 Toast.makeText(this, "Ya no caben más barandas entre el pasamanos y los escalones", Toast.LENGTH_SHORT).show();
             }
@@ -1554,7 +1608,7 @@ public class MainActivity extends AppCompatActivity {
         spFrameMaterial.setVisibility(gone);
         spFrameProfile.setVisibility(gone);
         spFrameGauge.setVisibility(gone);
-        cbFrameEdgeOn.setVisibility(gone);
+        framePicker.refreshWide();
         tvAltLabel.setVisibility(gone);
         spAltTemplate.setVisibility(gone);
         cbShowCenterHub.setVisibility(gone);
@@ -1610,9 +1664,16 @@ public class MainActivity extends AppCompatActivity {
         recalculateAll();
     }
 
-    /** Si hay que usar el material alterno (pincel intercalado, plantilla o grupos ya dibujados con el). */
+    /** Cuanto suben / bajan los barrotes con +/-: plantilla 1 de 2 en 2, plantilla 2 de 3 en 3. */
+    private int templateStep() {
+        if (model.altTemplate == 1) return 2;
+        if (model.altTemplate == 2) return 3;
+        return 1;
+    }
+
+    /** Si hay que usar el material alterno (pincel intercalado o grupos ya dibujados con el). */
     private boolean altInUse() {
-        if (model.brushAltOn || model.altTemplate != 0) return true;
+        if (model.brushAltOn) return true;
         for (ProjectModel.CustomStroke st : model.customStrokes) {
             if (st.altMaterial) return true;
         }
@@ -1657,6 +1718,7 @@ public class MainActivity extends AppCompatActivity {
         model.infillRound = ip.round;
         model.infillSolera = ip.solera;
         model.infillGauge = infillPicker.gaugeText();
+        model.infillEdgeOn = !infillPicker.wide();
 
         // Material alterno: mientras la persona no lo elija a mano, es el tipo contrario al de relleno.
         if (!altCustom) {
@@ -1673,8 +1735,11 @@ public class MainActivity extends AppCompatActivity {
         model.altRound = ap.round;
         model.altSolera = ap.solera;
         model.altGauge = altPicker.gaugeText();
+        model.altEdgeOn = !altPicker.wide();
         model.altStockPrice = Math.max(0.0, parseDouble(etAltPrice, 240.0));
         model.altTemplate = model.shape.isHelical() ? 0 : spAltTemplate.getSelectedItemPosition();
+        model.altShortLenCm = Math.max(1.0, LocalizationHelper.toCmFromInput(parseDouble(etAltShortLen, 15.0), model.unitSystem));
+        etAltShortLen.setVisibility(model.shape.isHelical() || model.altTemplate == 0 ? View.GONE : View.VISIBLE);
         llAltBlock.setVisibility((altInUse() && !model.shape.isHelical()) ? View.VISIBLE : View.GONE);
 
         double rawW = parseDouble(etWidthCm, 100.0);
@@ -1685,7 +1750,7 @@ public class MainActivity extends AppCompatActivity {
 
         model.isOuterMeasure = cbOuterMeasure.isChecked();
         model.frameMitreCut = cbMitreCut.isChecked();
-        model.frameEdgeOn = cbFrameEdgeOn.isChecked();
+        model.frameEdgeOn = !framePicker.wide();
         model.enableSecondDirection = cbSecondDirection.isChecked();
         model.showCenterHubCircle = cbShowCenterHub.isChecked();
 
@@ -1712,6 +1777,7 @@ public class MainActivity extends AppCompatActivity {
         model.postMaterialDesc = pz.pdfDesc;
         model.postRound = pz.round;
         model.postGauge = postPicker.gaugeText();
+        model.postEdgeOn = !postPicker.wide();
         model.postStockPrice = Math.max(0.0, parseDouble(etPostPrice, 380.0));
         // Escalera helicoidal: estas medidas se capturan siempre en cm.
         model.helRiseCm = parseDouble(etHelRise, 19.0);
@@ -1735,6 +1801,7 @@ public class MainActivity extends AppCompatActivity {
         model.helLinkSolera = lz.solera;
         model.helLinkAngle = lz.angle;
         model.helLinkGauge = helLinkPicker.gaugeText();
+        model.helLinkWide = helLinkPicker.wide();
         model.helLinkPrice = Math.max(0.0, parseDouble(etHelLinkPrice, 0.0));
         model.helRailOn = cbHelRail.isChecked();
         llHelRailBlock.setVisibility(model.helRailOn ? View.VISIBLE : View.GONE);
@@ -1748,6 +1815,7 @@ public class MainActivity extends AppCompatActivity {
         model.helPostSolera = hz.solera;
         model.helPostAngle = hz.angle;
         model.helPostGauge = helPostPicker.gaugeText();
+        model.helPostWide = helPostPicker.wide();
         model.helPostPrice = Math.max(0.0, parseDouble(etHelPostPrice, 0.0));
         MaterialCatalog.Size bz = helBarPicker.size();
         model.helBarProfileName = bz.profileName;
@@ -1758,6 +1826,7 @@ public class MainActivity extends AppCompatActivity {
         model.helBarSolera = bz.solera;
         model.helBarAngle = bz.angle;
         model.helBarGauge = helBarPicker.gaugeText();
+        model.helBarWide = helBarPicker.wide();
         model.helBarPrice = Math.max(0.0, parseDouble(etHelBarPrice, 0.0));
         MaterialCatalog.Size az = helHandPicker.size();
         model.helHandProfileName = az.profileName;
@@ -1768,6 +1837,7 @@ public class MainActivity extends AppCompatActivity {
         model.helHandSolera = az.solera;
         model.helHandAngle = az.angle;
         model.helHandGauge = helHandPicker.gaugeText();
+        model.helHandWide = helHandPicker.wide();
         model.helHandPrice = Math.max(0.0, parseDouble(etHelHandPrice, 0.0));
         model.helHandStyle = Math.max(0, spHelHandStyle.getSelectedItemPosition());
         // Esquina rolada: postes y pasamanos son una sola pieza del material del pasamanos.
@@ -1811,7 +1881,7 @@ public class MainActivity extends AppCompatActivity {
                     model.helSteps, model.helTurnDeg > 0.0 ? model.helTurnDeg : model.helStepAngleDeg,
                     model.helRiseCm, model.helTreadWideCm, model.helDiamCm));
             HelicalRail.Data rd = model.helRailData;
-            tvHelBars.setText(String.valueOf(rd != null && rd.railOn ? rd.bars.size() : model.helRailBars));
+            tvHelBars.setText(String.valueOf(rd != null && rd.railOn ? rd.barRows : model.helRailBars));
             tvHelRailInfo.setText(rd == null ? "" : rd.info);
             tvHelMid.setText(String.valueOf(rd != null && rd.railOn ? rd.midPosts : model.helMidPosts));
         }

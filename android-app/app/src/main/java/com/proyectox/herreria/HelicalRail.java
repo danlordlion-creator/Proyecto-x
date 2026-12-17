@@ -18,6 +18,12 @@ import java.util.Locale;
  *      esquina delantera, se rola (dobla) solo en la esquina de arriba y sigue en horizontal hasta topar con corte recto
  *      contra el costado del poste siguiente. Los postes intermedios son rectos, con corte recto.
  *  2 = escalonado con esquinas cuadradas: los mismos tramos, cortados a 45° (inglete) en cada esquina.
+ *
+ * Barandas inclinadas contra postes (estilos 0 y 2, sin solera):
+ *  - baranda igual o mas ancha (hacia afuera) que el poste: la baranda va entera y rolada; los postes se cortan en
+ *    tramos entre baranda y baranda (con las puntas a la inclinacion de la baranda).
+ *  - baranda mas angosta que el poste: los postes van enteros y la baranda va en tramos cortos rectos (sin rolar)
+ *    de poste a poste, con las puntas cortadas a plomo y al angulo en planta para empatar contra las caras de los postes.
  */
 final class HelicalRail {
 
@@ -40,8 +46,15 @@ final class HelicalRail {
         boolean round = false;
         boolean solera = false;
         boolean angle = false;
+        /** Cara ancha al frente y atras (caras angostas a los lados). Solo cuenta en perfiles cuadrados / rectangulares. */
+        boolean wide = false;
         double price = 0.0;
         double stockLenCm = 600.0;
+
+        /** Perfil cuadrado o rectangular (al que se le puede escoger la cara que va al frente). */
+        boolean boxy() {
+            return !round && !solera && !angle;
+        }
 
         String full() {
             return profileName + (gauge == null || gauge.isEmpty() ? "" : " (" + gauge + ")");
@@ -81,11 +94,38 @@ final class HelicalRail {
         double frac;
         /** Seccion en coordenadas del peldaño. */
         double[][] poly;
-        /** Tramos {de, a} respecto a la cara de arriba de su escalon. */
+        /**
+         * Tramos {de, a, puntaAbajoInclinada, puntaArribaInclinada} respecto a la cara de arriba de su escalon. Las
+         * puntas inclinadas (1.0) siguen la inclinacion de la baranda / pasamanos rolado: suben 'slope' cm por cada cm
+         * a lo ancho del poste (en el sentido en que sube la escalera), medido desde el centro del poste.
+         */
         final List<double[]> segs = new ArrayList<>();
+        /** Inclinacion (tangente) de la baranda en el radio del poste. */
+        double slope;
         /** Centro del poste: angulo en planta (rad) para la vista de lado y la planta. */
         double planAngle;
         double radius;
+    }
+
+    /**
+     * Tramo corto recto de baranda inclinada entre dos postes (cuando la baranda es mas angosta que los postes).
+     * Coordenadas {X, Z, altura desde el piso} (X, Z = planta, igual que roundPieces / steppedPath).
+     */
+    static final class ShortBar {
+        /** Eje en cada punta (ya contra la cara del poste). */
+        double[] a;
+        double[] b;
+        /** Contorno de la seccion en cada punta: cortes a plomo que empatan contra las caras de los postes. */
+        double[][] ringA;
+        double[][] ringB;
+        boolean round;
+        /** Hilera (0 = la de abajo). */
+        int row;
+        /** Largo por la punta larga (cm), inclinacion y angulo en planta contra la cara de cada poste (grados). */
+        double length;
+        double slopeDeg;
+        double planDegA;
+        double planDegB;
     }
 
     static final class Data {
@@ -117,8 +157,13 @@ final class HelicalRail {
         final List<Post> posts = new ArrayList<>();
         /** Postes intermedios por escalon (los que si cupieron). */
         int midPosts;
-        /** true = opcion de solera: postes enteros por dentro y soleras enteras por fuera. */
+        /** true = postes enteros (solera por fuera, esquina rolada o barandas en tramos cortos). */
         boolean wholePosts;
+        /** true = baranda mas angosta que los postes: tramos cortos rectos de poste a poste (sin rolar). */
+        boolean shortBars;
+        /** Hileras de barandas inclinadas (roladas o en tramos cortos). */
+        int barRows;
+        final List<ShortBar> shortList = new ArrayList<>();
         double postR;
         double postBeta;
         double extRad;
@@ -208,8 +253,9 @@ final class HelicalRail {
     }
 
     private static Mat mat(String name, String gauge, String desc, double aIn, double bIn, boolean round,
-                           boolean solera, boolean angle, double price, double stockLenM) {
+                           boolean solera, boolean angle, boolean wide, double price, double stockLenM) {
         Mat t = new Mat();
+        t.wide = wide;
         t.profileName = name == null ? "" : name;
         t.gauge = gauge == null ? "" : gauge;
         t.desc = desc == null ? "" : desc;
@@ -226,28 +272,38 @@ final class HelicalRail {
 
     static Mat linkMat(ProjectModel m) {
         return mat(m.helLinkProfileName, m.helLinkGauge, m.helLinkDesc, m.helLinkSideAIn, m.helLinkSideBIn,
-                m.helLinkRound, m.helLinkSolera, m.helLinkAngle, m.helLinkPrice, m.frameStockLenM);
+                m.helLinkRound, m.helLinkSolera, m.helLinkAngle, m.helLinkWide,
+                m.helLinkPrice, m.frameStockLenM);
     }
 
     static Mat postMat(ProjectModel m) {
         return mat(m.helPostProfileName, m.helPostGauge, m.helPostDesc, m.helPostSideAIn, m.helPostSideBIn,
-                m.helPostRound, m.helPostSolera, m.helPostAngle, m.helPostPrice, m.frameStockLenM);
+                m.helPostRound, m.helPostSolera, m.helPostAngle, m.helPostWide,
+                m.helPostPrice, m.frameStockLenM);
     }
 
     static Mat barMat(ProjectModel m) {
         return mat(m.helBarProfileName, m.helBarGauge, m.helBarDesc, m.helBarSideAIn, m.helBarSideBIn,
-                m.helBarRound, m.helBarSolera, m.helBarAngle, m.helBarPrice, m.frameStockLenM);
+                m.helBarRound, m.helBarSolera, m.helBarAngle, m.helBarWide,
+                m.helBarPrice, m.frameStockLenM);
     }
 
     static Mat handMat(ProjectModel m) {
         return mat(m.helHandProfileName, m.helHandGauge, m.helHandDesc, m.helHandSideAIn, m.helHandSideBIn,
-                m.helHandRound, m.helHandSolera, m.helHandAngle, m.helHandPrice, m.frameStockLenM);
+                m.helHandRound, m.helHandSolera, m.helHandAngle, m.helHandWide,
+                m.helHandPrice, m.frameStockLenM);
     }
 
-    /** Medidas de un poste vertical: {hacia afuera (radial), a lo ancho (tangencial)}. */
+    /**
+     * Medidas de un poste vertical: {hacia afuera (radial), a lo ancho (tangencial)}. Lo que se ve de frente (desde
+     * afuera de la escalera) es lo tangencial: con "cara ancha" el lado mayor del perfil queda a lo ancho.
+     */
     private static double[] postDims(Mat t) {
         if (t.round) return new double[]{t.sideA, t.sideA};
         if (t.solera) return new double[]{t.sideB, t.sideA}; // ancho hacia afuera, grosor a lo ancho
+        if (t.wide && t.boxy()) {
+            return new double[]{Math.min(t.sideA, t.sideB), Math.max(t.sideA, t.sideB)};
+        }
         return new double[]{t.sideA, t.sideB};
     }
 
@@ -456,6 +512,10 @@ final class HelicalRail {
             } else if (h.solera) {
                 hw = h.sideB;
                 hv = h.sideA;
+            } else if (h.wide) {
+                // Cara ancha al frente: el lado mayor queda vertical (se ve desde afuera).
+                hw = Math.min(h.sideA, h.sideB);
+                hv = Math.max(h.sideA, h.sideB);
             } else {
                 hw = Math.max(h.sideA, h.sideB);
                 hv = Math.min(h.sideA, h.sideB);
@@ -482,10 +542,8 @@ final class HelicalRail {
                 d.handLen = (n - 1) * d.chordLen + (n - 1) * rise;
             }
 
-            // Barandas inclinadas (siempre suben con la escalera, roladas).
+            // Barandas inclinadas (suben con la escalera).
             Mat b = d.bar;
-            // Con esquina rolada el poste es parte de la pieza doblada: no se corta; las barandas pasan por fuera.
-            d.wholePosts = b.solera || d.style == 1;
             double bw;
             double bv;
             if (b.round) {
@@ -494,19 +552,32 @@ final class HelicalRail {
             } else if (b.solera) {
                 bw = b.sideA;
                 bv = b.sideB; // solera de canto: el ancho va vertical
-            } else {
+            } else if (b.wide) {
+                // Cara ancha al frente y atras: el lado mayor va vertical (se ve desde afuera).
                 bw = Math.min(b.sideA, b.sideB);
                 bv = Math.max(b.sideA, b.sideB);
+            } else {
+                bw = Math.max(b.sideA, b.sideB);
+                bv = Math.min(b.sideA, b.sideB);
             }
-            double barR = d.wholePosts ? d.postR + prad / 2.0 + bw / 2.0 : d.postR;
+            // Baranda mas angosta (hacia afuera) que el poste: la baranda ya no puede pasar entera por el centro de los
+            // postes (el poste cortado quedaria volado sobre ella). Los postes van enteros y la baranda en tramos cortos.
+            d.shortBars = !b.solera && d.style != 1 && bw < prad - 0.01;
+            // Con esquina rolada el poste es parte de la pieza doblada: no se corta; las barandas pasan por fuera.
+            d.wholePosts = b.solera || d.style == 1 || d.shortBars;
+            boolean outside = b.solera || d.style == 1;
+            double barR = outside ? d.postR + prad / 2.0 + bw / 2.0 : d.postR;
             // Lo mas alto que pueden ir las barandas (debajo del pasamanos en todo su recorrido).
             double railTop = stepped ? H - hv - rise : H - hv;
             int kb = Math.max(0, Math.min(10, m.helRailBars));
             while (kb > 0 && !d.wholePosts && (railTop - base - kb * bv) / (kb + 1) < 2.0) kb--;
             while (kb > 0 && d.wholePosts && (railTop - kb * bv) / (kb + 1) < 1.0) kb--;
+            d.barRows = kb;
             double[] offs = new double[kb];
             for (int j = 0; j < kb; j++) offs[j] = (j + 1) * railTop / (kb + 1);
-            for (int j = 0; j < kb; j++) d.bars.add(helix(d, barR, offs[j], bw, bv, b.round, sweep));
+            if (!d.shortBars) {
+                for (int j = 0; j < kb; j++) d.bars.add(helix(d, barR, offs[j], bw, bv, b.round, sweep));
+            }
 
             // Postes intermedios: repartidos parejo sobre el frente de cada escalon (del poste de la esquina al
             // siguiente), con al menos 5 cm libres entre poste y poste.
@@ -547,21 +618,26 @@ final class HelicalRail {
                     }
                     p.radius = rc;
                     p.planAngle = Math.toRadians(-90.0) + (i - 1) * d.turnRad - beta;
-                    // Arriba del poste: por debajo del pasamanos.
+                    p.slope = d.risePerRad / Math.max(1.0, rc);
+                    // Arriba del poste: por debajo del pasamanos (rolado: inclinado como el pasamanos; escalonado: plano).
                     double top;
                     if (!stepped) top = H - hv + rise * f;
                     else if (q == 0 && i > 1) top = H - hv - rise;
                     else top = H - hv;
+                    double topCut = stepped ? 0.0 : 1.0;
                     if (d.wholePosts || kb == 0) {
-                        p.segs.add(new double[]{base, top});
+                        p.segs.add(new double[]{base, top, 0.0, topCut});
                     } else {
+                        // Tramos entre baranda y baranda: cada punta empata contra la cara inclinada de la baranda.
                         double z = base;
+                        double botCut = 0.0;
                         for (int j = 0; j < kb; j++) {
                             double oj = offs[j] + rise * f;
-                            p.segs.add(new double[]{z, oj - bv / 2.0});
+                            p.segs.add(new double[]{z, oj - bv / 2.0, botCut, 1.0});
                             z = oj + bv / 2.0;
+                            botCut = 1.0;
                         }
-                        p.segs.add(new double[]{z, top});
+                        p.segs.add(new double[]{z, top, 1.0, topCut});
                     }
                     if ((q == 0 || (d.style == 1 && q == 1)) && i == Math.min(2, n)) {
                         d.postSegs.clear();
@@ -570,9 +646,149 @@ final class HelicalRail {
                     d.posts.add(p);
                 }
             }
+            if (d.shortBars && kb > 0) buildShortBars(d, offs, rise, bw, bv, b.round);
         }
         buildStocksAndInfo(m, d);
         return d;
+    }
+
+    // ------------------------------------------------------------------
+    // Barandas en tramos cortos rectos (baranda mas angosta que los postes)
+    // ------------------------------------------------------------------
+
+    /** Punto del peldaño i (x a lo ancho, y hacia afuera) en planta {X, Z} (igual que la vista 3D). */
+    static double[] toPlan(Data d, int step, double x, double y) {
+        double phi = Math.toRadians(-90.0) + (step - 1) * d.turnRad;
+        double sp = Math.sin(phi);
+        double cp = Math.cos(phi);
+        return new double[]{x * sp + y * cp, -x * cp + y * sp};
+    }
+
+    private static double[][] planPoly(Data d, Post p) {
+        double[][] o = new double[p.poly.length][];
+        for (int i = 0; i < p.poly.length; i++) o[i] = toPlan(d, p.step, p.poly[i][0], p.poly[i][1]);
+        return o;
+    }
+
+    /**
+     * Cruces de la recta (ox, oz) + s (dx, dz) con las orillas de un poligono. Devuelve el mayor s (salida) o el menor
+     * (entrada); NaN si no lo cruza. edgeOut[0] = orilla que cruza (si no es null).
+     */
+    private static double cross(double[][] poly, double ox, double oz, double dx, double dz, boolean wantMax,
+                                int[] edgeOut) {
+        double best = Double.NaN;
+        int n = poly.length;
+        for (int i = 0; i < n; i++) {
+            double[] p = poly[i];
+            double[] q = poly[(i + 1) % n];
+            double ex = q[0] - p[0];
+            double ez = q[1] - p[1];
+            double den = dx * ez - dz * ex;
+            if (Math.abs(den) < 1e-9) continue;
+            double wx = p[0] - ox;
+            double wz = p[1] - oz;
+            double s = (wx * ez - wz * ex) / den;
+            double u = (wx * dz - wz * dx) / den;
+            if (u < -1e-6 || u > 1.0 + 1e-6) continue;
+            if (Double.isNaN(best) || (wantMax ? s > best : s < best)) {
+                best = s;
+                if (edgeOut != null) edgeOut[0] = i;
+            }
+        }
+        return best;
+    }
+
+    /** Angulo en planta (grados) entre la baranda (dx, dz) y la perpendicular a la cara del poste que corta. */
+    private static double faceAngle(double[][] poly, int edge, double dx, double dz) {
+        if (edge < 0) return 0.0;
+        double[] p = poly[edge];
+        double[] q = poly[(edge + 1) % poly.length];
+        double el = Math.hypot(q[0] - p[0], q[1] - p[1]);
+        if (el < 1e-9) return 0.0;
+        double cr = Math.abs(dx * (q[1] - p[1]) - dz * (q[0] - p[0])) / el;
+        return Math.toDegrees(Math.acos(Math.min(1.0, cr)));
+    }
+
+    private static void buildShortBars(Data d, double[] offs, double rise, double bw, double bv, boolean round) {
+        List<Post> order = new ArrayList<>(d.posts);
+        java.util.Collections.sort(order, (x, y) -> Double.compare(x.planAngle, y.planAngle));
+        // Seccion (perpendicular al eje): e = hacia afuera / adentro, v = de canto (perpendicular en el plano vertical).
+        double[][] sec;
+        if (round) {
+            int nf = 12;
+            sec = new double[nf][];
+            for (int i = 0; i < nf; i++) {
+                double a = 2.0 * Math.PI * i / nf;
+                sec[i] = new double[]{bw / 2.0 * Math.cos(a), bw / 2.0 * Math.sin(a)};
+            }
+        } else {
+            sec = new double[][]{{-bw / 2.0, -bv / 2.0}, {bw / 2.0, -bv / 2.0}, {bw / 2.0, bv / 2.0}, {-bw / 2.0, bv / 2.0}};
+        }
+        for (int k = 0; k + 1 < order.size(); k++) {
+            Post p0 = order.get(k);
+            Post p1 = order.get(k + 1);
+            if (p0.poly == null || p1.poly == null) continue;
+            double[][] g0 = planPoly(d, p0);
+            double[][] g1 = planPoly(d, p1);
+            double[] c0 = {p0.radius * Math.cos(p0.planAngle), p0.radius * Math.sin(p0.planAngle)};
+            double[] c1 = {p1.radius * Math.cos(p1.planAngle), p1.radius * Math.sin(p1.planAngle)};
+            double L = Math.hypot(c1[0] - c0[0], c1[1] - c0[1]);
+            if (L < 0.5) continue;
+            double dx = (c1[0] - c0[0]) / L;
+            double dz = (c1[1] - c0[1]) / L;
+            double nx = -dz;
+            double nz = dx;
+            // Caras de los postes contra las que topa el eje (para el angulo en planta de cada punta).
+            int[] e0 = {-1};
+            int[] e1 = {-1};
+            cross(g0, c0[0], c0[1], dx, dz, true, e0);
+            cross(g1, c0[0], c0[1], dx, dz, false, e1);
+            double planA = faceAngle(g0, e0[0], dx, dz);
+            double planB = faceAngle(g1, e1[0], dx, dz);
+            for (int j = 0; j < offs.length; j++) {
+                double h0 = p0.step * rise + offs[j] + rise * p0.frac;
+                double h1 = p1.step * rise + offs[j] + rise * p1.frac;
+                double tanA = (h1 - h0) / L;
+                double cosA = 1.0 / Math.sqrt(1.0 + tanA * tanA);
+                double sinA = tanA * cosA;
+                ShortBar sb = new ShortBar();
+                sb.round = round;
+                sb.row = j;
+                sb.slopeDeg = Math.toDegrees(Math.atan(tanA));
+                sb.planDegA = planA;
+                sb.planDegB = planB;
+                sb.ringA = new double[sec.length + 1][];
+                sb.ringB = new double[sec.length + 1][];
+                double longest = 0.0;
+                for (int q = 0; q <= sec.length; q++) {
+                    double e = q < sec.length ? sec[q][0] : 0.0;
+                    double v = q < sec.length ? sec[q][1] : 0.0;
+                    double ox = c0[0] + nx * e - dx * v * sinA;
+                    double oz = c0[1] + nz * e - dz * v * sinA;
+                    double oh = h0 + v * cosA;
+                    double sa = cross(g0, ox, oz, dx, dz, true, null);
+                    double sbb = cross(g1, ox, oz, dx, dz, false, null);
+                    if (Double.isNaN(sa)) sa = 0.0;
+                    if (Double.isNaN(sbb)) sbb = L;
+                    if (sbb < sa) sbb = sa;
+                    double[] pa = {ox + dx * sa, oz + dz * sa, oh + sa * tanA};
+                    double[] pb = {ox + dx * sbb, oz + dz * sbb, oh + sbb * tanA};
+                    if (q < sec.length) {
+                        sb.ringA[q] = pa;
+                        sb.ringB[q] = pb;
+                        longest = Math.max(longest, (sbb - sa) / cosA);
+                    } else {
+                        sb.a = pa;
+                        sb.b = pb;
+                    }
+                }
+                // El ultimo lugar del anillo era el eje: se quita del contorno.
+                sb.ringA = java.util.Arrays.copyOf(sb.ringA, sec.length);
+                sb.ringB = java.util.Arrays.copyOf(sb.ringB, sec.length);
+                sb.length = longest;
+                d.shortList.add(sb);
+            }
+        }
     }
 
     private static Helix helix(Data d, double r, double off, double w, double v, boolean round, double sweep) {
@@ -634,9 +850,11 @@ final class HelicalRail {
                 }
                 String what = (p.frac == 0.0 ? "Poste de la esquina" : "Poste intermedio")
                         + (p.segs.size() > 1 ? String.format(Locale.US, ", tramo %d de %d (de abajo hacia arriba)", s + 1, p.segs.size())
+                        : (d.shortBars && !d.shortList.isEmpty()
+                        ? ", entero; las barandas van en tramos cortos de poste a poste"
                         : (d.wholePosts && !d.bars.isEmpty()
                         ? (d.bar.solera ? ", entero; las soleras pasan por fuera" : ", entero; las barandas pasan por fuera")
-                        : ", entero"));
+                        : ", entero")));
                 double ln = sg[1] - sg[0];
                 PostPiece hit = null;
                 for (PostPiece q : out) {
@@ -690,11 +908,13 @@ final class HelicalRail {
             sp.stockLenCm = d.post.stockLenCm;
             sp.price = d.post.price;
             d.stocks.add(sp);
-            if (!d.bars.isEmpty()) {
+            if (!d.bars.isEmpty() || !d.shortList.isEmpty()) {
                 Stock sb = new Stock();
-                sb.title = d.bar.solera ? "Soleras inclinadas (roladas)" : "Barandas inclinadas (roladas)";
+                sb.title = d.shortBars ? "Barandas inclinadas (tramos cortos rectos)"
+                        : (d.bar.solera ? "Soleras inclinadas (roladas)" : "Barandas inclinadas (roladas)");
                 sb.profileDesc = d.bar.full();
                 for (Helix b : d.bars) sb.pieces.add(b.length);
+                for (ShortBar b : d.shortList) sb.pieces.add(b.length);
                 sb.stockLenCm = d.bar.stockLenCm;
                 sb.price = d.bar.price;
                 d.stocks.add(sb);
@@ -724,8 +944,9 @@ final class HelicalRail {
             info.append(String.format(Locale.US, "%s a %s sobre cada escalón | %d postes (%d por escalón entre esquinas)%s | %d %s",
                     HAND_STYLES[d.style], len(m, d.heightCm), nPosts, d.midPosts,
                     (!d.posts.isEmpty() && d.posts.get(0).segs.size() > 1) ? " en tramos" : " enteros",
-                    d.bars.size(), d.bar.solera ? "soleras inclinadas por fuera de los postes"
-                            : (d.wholePosts ? "barandas inclinadas por fuera de los postes" : "barandas inclinadas")));
+                    d.barRows, d.bar.solera ? "soleras inclinadas por fuera de los postes"
+                            : (d.shortBars ? "hileras de barandas en tramos cortos rectos de poste a poste"
+                            : (d.wholePosts ? "barandas inclinadas por fuera de los postes" : "barandas inclinadas"))));
             if (d.style == 0) {
                 info.append("\n").append(rollText(m, d, d.handrail, "Pasamanos"));
             } else if (d.style == 1) {
@@ -738,6 +959,12 @@ final class HelicalRail {
                         n - 1, len(m, d.chordLen), n - 1, len(m, m.helRiseCm)));
             }
             if (!d.bars.isEmpty()) info.append("\n").append(rollText(m, d, d.bars.get(0), d.bar.solera ? "Soleras" : "Barandas"));
+            if (!d.shortList.isEmpty()) {
+                ShortBar s0 = d.shortList.get(0);
+                info.append("\n").append(String.format(Locale.US,
+                        "Barandas: %d tramos cortos rectos (sin rolar), puntas a plomo (inclinación %.1f°) y al ángulo en planta de la cara de cada poste. La baranda es más angosta que el poste: para que vaya entera en espiral, el poste tiene que ser igual o más angosto que la baranda.",
+                        d.shortList.size(), s0.slopeDeg));
+            }
         }
         d.info = info.toString();
     }
@@ -784,6 +1011,40 @@ final class HelicalRail {
             p.number = num;
             num++;
             m.cutList.add(p);
+        }
+        if (!d.shortList.isEmpty()) {
+            // Tramos cortos rectos: se agrupan por largo (las hileras de un mismo claro miden lo mismo).
+            List<ShortBar> groups = new ArrayList<>();
+            List<Integer> qty = new ArrayList<>();
+            for (ShortBar sb : d.shortList) {
+                int hit = -1;
+                for (int g = 0; g < groups.size(); g++) {
+                    ShortBar o = groups.get(g);
+                    if (Math.abs(o.length - sb.length) < 0.05 && Math.abs(o.slopeDeg - sb.slopeDeg) < 0.05
+                            && Math.abs(o.planDegA - sb.planDegA) < 0.05 && Math.abs(o.planDegB - sb.planDegB) < 0.05) hit = g;
+                }
+                if (hit < 0) {
+                    groups.add(sb);
+                    qty.add(1);
+                } else {
+                    qty.set(hit, qty.get(hit) + 1);
+                }
+            }
+            int k = 1;
+            for (int g = 0; g < groups.size(); g++) {
+                ShortBar sb = groups.get(g);
+                String plan = Math.abs(sb.planDegA - sb.planDegB) < 0.05
+                        ? String.format(Locale.US, "%.1f° en planta", sb.planDegA)
+                        : String.format(Locale.US, "en planta %.1f° (punta de abajo) y %.1f° (punta de arriba)", sb.planDegA, sb.planDegB);
+                String desc = String.format(Locale.US,
+                        "Tramo corto recto (sin rolar) de poste a poste | Puntas a plomo: %.1f° tubo (%.1f° tronz.) por la inclinación y %s, para empatar contra las caras de los postes | Largo por la punta larga",
+                        90.0 - sb.slopeDeg, sb.slopeDeg, plan);
+                ProjectModel.CutPiece p = new ProjectModel.CutPiece("Barandas", d.bar.profileName, qty.get(g), sb.length, desc, 0, 0, 0, 0);
+                p.label = "B" + k;
+                p.number = k;
+                k++;
+                m.cutList.add(p);
+            }
         }
         if (!d.bars.isEmpty()) {
             Helix b = d.bars.get(0);

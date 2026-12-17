@@ -299,9 +299,16 @@ public class ProjectModel {
     public double infillStockLenM = 6.0;
     public double infillStockPrice = 240.0;
 
-    /** Intercalado de barrotes: 0 = no, 1 = Plantilla A (centro redondo), 2 = Plantilla B (centro cuadrado). */
+    /**
+     * Plantilla intercalada de barrotes (todos del mismo material del interior): 0 = no,
+     * 1 = un tramo corto y uno largo a cada lado (L C L C L...),
+     * 2 = dos cortos al centro y un largo a cada lado (L C C L C C L...).
+     * En la posicion "corta" van dos tramos cortos, uno en cada punta (en vertical: uno arriba y uno abajo).
+     */
     public int altTemplate = 0;
-    /** Material alterno (segundo material del pincel intercalado y de las plantillas A / B). */
+    /** Largo de cada tramo corto de las plantillas intercaladas (cm, medido desde la cara del marco). */
+    public double altShortLenCm = 15.0;
+    /** Material alterno (segundo material del pincel intercalado). */
     public String altProfileName = "Tubo Red. Mec. 1\"";
     public String altGauge = "Cal. 18 (1.21 mm)";
     public String altMaterialDesc = "Tubo Redondo Mecánico 1\"";
@@ -404,6 +411,8 @@ public class ProjectModel {
     public boolean helLinkRound = false;
     public boolean helLinkSolera = false;
     public boolean helLinkAngle = false;
+    /** Cara ancha al frente y atras (caras angostas a los lados); solo perfiles cuadrados / rectangulares. */
+    public boolean helLinkWide = false;
     public double helLinkPrice = 0.0;
 
     /** Escalera helicoidal: pasamanos (postes que suben de cada escalon, barandas inclinadas y pasamanos rolado). */
@@ -421,6 +430,8 @@ public class ProjectModel {
     public boolean helPostRound = false;
     public boolean helPostSolera = false;
     public boolean helPostAngle = false;
+    /** Cara ancha al frente y atras (caras angostas a los lados); solo perfiles cuadrados / rectangulares. */
+    public boolean helPostWide = false;
     public double helPostPrice = 0.0;
     /** Material de las barandas inclinadas (solera = postes enteros por dentro y soleras enteras por fuera). */
     public String helBarProfileName = "";
@@ -431,6 +442,8 @@ public class ProjectModel {
     public boolean helBarRound = false;
     public boolean helBarSolera = false;
     public boolean helBarAngle = false;
+    /** Cara ancha al frente y atras (caras angostas a los lados); solo perfiles cuadrados / rectangulares. */
+    public boolean helBarWide = true;
     public double helBarPrice = 0.0;
     /** Material del pasamanos rolado en espiral. */
     public String helHandProfileName = "";
@@ -441,6 +454,8 @@ public class ProjectModel {
     public boolean helHandRound = true;
     public boolean helHandSolera = false;
     public boolean helHandAngle = false;
+    /** Cara ancha al frente y atras (caras angostas a los lados); solo perfiles cuadrados / rectangulares. */
+    public boolean helHandWide = false;
     public double helHandPrice = 0.0;
     /** Tipo de pasamanos: 0 = rolado en espiral, 1 = escalonado con esquinas redondeadas, 2 = escalonado a 45°. */
     public int helHandStyle = 0;
