@@ -157,6 +157,28 @@ public class ProjectModel {
          * abajo: el mismo diseño en las 4). En el cubo los puntos van en fraccion del hueco de la cara (-0.5 a 0.5).
          */
         public int cubeFace = -1;
+        /**
+         * Cubo: postes borrados en UNA sola pared (lados, atras o abajo), sin quitarlos de las demas.
+         * Texto "cara:poste;cara:poste" (cara 1 a 4 como en CubeBox.PANEL_NAMES).
+         */
+        public String skippedPanels = "";
+
+        /** true si el poste 'member' de este grupo se borro solo en la cara 'panel' del cubo. */
+        public boolean panelSkipped(int panel, int member) {
+            if (skippedPanels == null || skippedPanels.isEmpty()) return false;
+            String key = panel + ":" + member;
+            for (String t : skippedPanels.split(";")) {
+                if (t.trim().equals(key)) return true;
+            }
+            return false;
+        }
+
+        /** Borra el poste 'member' solo en la cara 'panel' del cubo. */
+        public void addPanelSkip(int panel, int member) {
+            if (panelSkipped(panel, member)) return;
+            String key = panel + ":" + member;
+            skippedPanels = (skippedPanels == null || skippedPanels.isEmpty()) ? key : skippedPanels + ";" + key;
+        }
     }
 
     public static class EndCapGeometry {
@@ -218,6 +240,10 @@ public class ProjectModel {
         public java.util.List<double[][]> slices = null;
         /** Pieza curva: eje (polilinea) para dibujar el tubo redondo en 3D. */
         public double[][] centerline = null;
+        /** true = pieza que se dibuja pero no cuenta para las cotas de luz (puerta del cubo, parrilla...). */
+        public boolean noGap = false;
+        /** Color de relleno propio en el PDF (0 = el de siempre). */
+        public int drawColor = 0;
 
         public CutPiece(String group, String profileName, int quantity, double lengthCm, String cutAngles,
                         double x1, double y1, double x2, double y2) {
@@ -539,6 +565,26 @@ public class ProjectModel {
     public double cubeSkirtPrice = 0.0;
     /** Resultado del cubo (piezas, puerta y su marco); null en las demas plantillas. */
     public CubeBox.Data cubeData = null;
+    /** Cubo: parrilla elevadiza con manivela (artefacto opcional, apagado por defecto). */
+    public boolean cubeGrillOn = false;
+    /** Altura de la parrilla: de la cara de arriba del marco de arriba del cubo a la parte de abajo de la parrilla (cm). */
+    public double cubeGrillHeightCm = 15.0;
+    /** Largo de cada PTR de 1" que sube del cubo (pieza completa, cm). */
+    public double cubeGrillPostCm = 60.0;
+    /** Cantidad de varillas de 1/4" de la parrilla. */
+    public int cubeGrillBars = 12;
+    /** Cara del cubo que estan viendo los PDF / el editor de cotas: 0 = delantera, 1 = trasera (no se guarda). */
+    int cubeViewFace = 0;
+    /** Hueco de la cara en turno del cubo para las cotas {minX, minY, maxX, maxY} (no se guarda). */
+    double[] cubeWall = null;
+
+    /**
+     * Postes de plantillas automaticas (barrotes verticales, horizontales, cruz...) borrados uno por uno con "Borrar":
+     * "x,y,angulo;..." (centro de la pieza en cm y angulo en grados). Solo valen mientras no cambie la plantilla
+     * (autoDeletedSig); si cambia, se olvidan.
+     */
+    public String autoDeleted = "";
+    public String autoDeletedSig = "";
 
     /** Escalera helicoidal (calculado): geometria de los postes de union y del pasamanos. No se guarda. */
     public HelicalRail.Data helRailData = null;
@@ -635,11 +681,15 @@ public class ProjectModel {
      */
     public List<GapDimensions.Gap> pdfGaps = null;
 
+    /** Cubo: cotas editadas de la cara trasera (null = automaticas). */
+    public List<GapDimensions.Gap> pdfGapsBack = null;
+
+    /** Cubo: cotas de la vista desde arriba (lados: 0 arriba, 1 abajo, 2 izquierda, 3 derecha); null = automaticas. */
+    public List<Integer> pdfTopDims = null;
+
     /**
      * Cotas de la hoja "vista general" de la escalera helicoidal editadas por el usuario: {tipo, peldaño}.
      * null = el PDF usa las cotas automaticas (HelicalOverview.defaultDims).
      */
     public List<int[]> pdfOvDims = null;
 }
-
-

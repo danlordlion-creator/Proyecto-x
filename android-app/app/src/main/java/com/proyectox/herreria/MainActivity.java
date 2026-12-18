@@ -316,6 +316,10 @@ public class MainActivity extends AppCompatActivity {
     private Spinner spHingeType, spLockType;
     private TextView tvHingeCount, tvHingeMargin, tvLockHeight, tvHardwareInfo;
     private EditText etHingePrice, etLockPrice;
+    /** Cubo: parrilla elevadiza con manivela (artefacto) y sus renglones. */
+    private CheckBox cbGrill;
+    private View llGrillBlock;
+    private TextView tvGrillHeight, tvGrillBars, tvGrillPost, tvGrillInfo;
 
     /** Plantillas del interior: todas, o solo vertical / horizontal / cruz en la escalera helicoidal. */
     private static final ProjectModel.InfillType[] INFILL_ALL = {
@@ -489,6 +493,12 @@ public class MainActivity extends AppCompatActivity {
         tvHelMid = findViewById(R.id.tvHelMid);
         llHelPostMat = findViewById(R.id.llHelPostMat);
         tvHelHandMatLabel = findViewById(R.id.tvHelHandMatLabel);
+        cbGrill = findViewById(R.id.cbGrill);
+        llGrillBlock = findViewById(R.id.llGrillBlock);
+        tvGrillHeight = findViewById(R.id.tvGrillHeight);
+        tvGrillBars = findViewById(R.id.tvGrillBars);
+        tvGrillPost = findViewById(R.id.tvGrillPost);
+        tvGrillInfo = findViewById(R.id.tvGrillInfo);
 
         setupLocaleAndUnitsSpinners();
         setupSpinners();
@@ -552,6 +562,16 @@ public class MainActivity extends AppCompatActivity {
             tvStrokeCount.setText(String.valueOf(model.infillCount));
             tvTiltAngle.setText(String.format(Locale.US, "%+.0f°", model.helBarTiltDeg));
         }
+        // Parrilla vista desde arriba: el renglon de grupos maneja las varillas y la inclinacion la altura.
+        boolean grill = grillTurn();
+        if (grill) {
+            CubeBox.Grill g = model.cubeData != null ? model.cubeData.grill : null;
+            tvBrushStrokeLabel.setText("Varillas | altura parrilla:");
+            tvStrokeCount.setText(String.valueOf(g != null ? g.bars : model.cubeGrillBars));
+            btnTiltMinus.setText("-");
+            btnTiltPlus.setText("+");
+            tvTiltAngle.setText(String.format(Locale.US, "%.0f", g != null ? g.height : model.cubeGrillHeightCm));
+        }
         btnToggleBrush.setText(workshop3DView.isBrushMode() ? "Pincel: ON" : "Pincel: OFF");
         syncZoomButton();
         btnDeletePost.setText(workshop3DView.isDeletePostMode() ? "Borrando: ON" : "Borrar Poste");
@@ -562,9 +582,11 @@ public class MainActivity extends AppCompatActivity {
         btnBrushAlt.setText(model.brushAltOn ? "Interc. material: ON" : "Interc. material: OFF");
         // Cubo: "Tamaño poste corto" es el largo de las patas (salvo que el grupo en turno sea de postes cortos).
         boolean legTurn = legTurn();
-        boolean shortActive = tpl || legTurn || (s != null && (s.postMode == 1 || s.postMode == 2));
-        tvShortLabel.setText(tpl ? "Tamaño tramo corto:" : (legTurn ? "Largo de las patas:" : "Tamaño poste corto:"));
-        tvShortLen.setText(tpl ? LocalizationHelper.formatShortLength(model.altShortLenCm, model.unitSystem)
+        boolean shortActive = tpl || legTurn || grill || (s != null && (s.postMode == 1 || s.postMode == 2));
+        tvShortLabel.setText(grill ? "Altura de parrilla (largo de los PTR):"
+                : tpl ? "Tamaño tramo corto:" : (legTurn ? "Largo de las patas:" : "Tamaño poste corto:"));
+        tvShortLen.setText(grill ? LocalizationHelper.formatShortLength(grillPostLen(), model.unitSystem)
+                : tpl ? LocalizationHelper.formatShortLength(model.altShortLenCm, model.unitSystem)
                 : legTurn ? (model.cubeLegCm > 0.0 ? LocalizationHelper.formatShortLength(model.cubeLegCm, model.unitSystem)
                 : "Sin patas")
                 : (shortActive ? LocalizationHelper.formatShortLength(shortLenOf(s), model.unitSystem) : "—"));
@@ -585,6 +607,112 @@ public class MainActivity extends AppCompatActivity {
             tvSoleraDist.setText(LocalizationHelper.formatShortLength(Math.max(0.0, model.anchorDropCm), model.unitSystem));
         } else if (hasSolera) {
             tvSoleraDist.setText(LocalizationHelper.formatShortLength(Math.max(0.0, model.soleraDistCm), model.unitSystem));
+        }
+        if (grill) llSoleraRow.setVisibility(View.GONE);
+        refreshToolRows(tpl, legTurn, shortActive, grill);
+    }
+
+    /**
+     * Muestra solo los botones que sirven en este momento (plantilla en turno, parte que se esta editando, parrilla
+     * vista desde arriba...); los que no hacen nada se ocultan y regresan cuando se necesitan.
+     */
+    private void refreshToolRows(boolean tpl, boolean legTurn, boolean shortActive, boolean grill) {
+        boolean hel = model.shape.isHelical();
+        boolean cube = model.shape.isCube();
+        boolean strokes = !model.customStrokes.isEmpty();
+        boolean deleting = workshop3DView.isDeletePostMode();
+        // Pincel / Borrar / Limpiar: no en la escalera helicoidal ni mientras se maneja la parrilla.
+        llBrushRow.setVisibility(hel || grill ? View.GONE : View.VISIBLE);
+        // Borrar: solo si hay algo que borrar (postes del pincel o de la plantilla automatica); Limpiar: si hay grupos
+        // dibujados o postes borrados que se pueden recuperar.
+        boolean autoPieces = false;
+        if (!cube) {
+            for (ProjectModel.CutPiece p : model.innerSegments) {
+                if (p.sourceStrokeIndex < 0 && !p.anchorPost && !p.solera && "Interior".equals(p.group)) {
+                    autoPieces = true;
+                    break;
+                }
+            }
+        }
+        boolean autoDeleted = model.autoDeleted != null && !model.autoDeleted.isEmpty();
+        btnDeletePost.setVisibility(strokes || autoPieces || deleting ? View.VISIBLE : View.GONE);
+        findViewById(R.id.btnClearBrush).setVisibility(strokes || autoDeleted ? View.VISIBLE : View.GONE);
+        // Poste largo / corto e intercalado: solo para dibujar con el pincel.
+        llPostRow.setVisibility(hel || grill ? View.GONE : View.VISIBLE);
+        // Renglon de grupo e inclinacion.
+        ProjectModel.CustomStroke s = activeStroke();
+        boolean doorTurn = cube && !strokes;
+        boolean countUse = hel || tpl || grill || (strokes && !(s != null && s.solera));
+        boolean tiltUse = hel || grill || doorTurn || stairFrameTiltTurn()
+                || (strokes && !(s != null && s.postMode == 3 && model.shape.isStair()));
+        int cv = countUse ? View.VISIBLE : View.GONE;
+        btnStrokeMinus.setVisibility(cv);
+        btnStrokePlus.setVisibility(cv);
+        tvStrokeCount.setVisibility(cv);
+        int tv = tiltUse ? View.VISIBLE : View.GONE;
+        btnTiltMinus.setVisibility(tv);
+        btnTiltPlus.setVisibility(tv);
+        tvTiltAngle.setVisibility(tv);
+        View strokeRow = (View) tvBrushStrokeLabel.getParent();
+        strokeRow.setVisibility(countUse || tiltUse ? View.VISIBLE : View.GONE);
+        // Tamaño de poste corto / tramo corto / patas / PTR de la parrilla: solo cuando hace algo.
+        llShortRow.setVisibility(!hel && shortActive ? View.VISIBLE : View.GONE);
+    }
+
+    /** Cubo con parrilla visto desde arriba (sin pincel ni borrar): los botones de abajo de la vista manejan la parrilla. */
+    private boolean grillTurn() {
+        return model.shape.isCube() && model.cubeGrillOn && model.cubeData != null && model.cubeData.grill != null
+                && workshop3DView.isLookingDown() && !workshop3DView.isBrushMode() && !workshop3DView.isDeletePostMode();
+    }
+
+    /** Largo de los PTR de la parrilla que se esta usando (el ajustado por el motor si lo pedido no cabia). */
+    private double grillPostLen() {
+        CubeBox.Grill g = model.cubeData != null ? model.cubeData.grill : null;
+        return g != null ? g.postLen : model.cubeGrillPostCm;
+    }
+
+    /** Parrilla: sube (+1) o baja (-1) la altura de 2 en 2 cm; en el 3D se mueve al momento con guias y cadenas. */
+    private void changeGrillHeight(int dir) {
+        CubeBox.Grill g = model.cubeData != null ? model.cubeData.grill : null;
+        double cur = g != null ? g.height : model.cubeGrillHeightCm;
+        double next = Math.max(0.0, cur + dir * CubeBox.GRILL_STEP_CM);
+        if (g != null && next > g.maxHeight + 1e-6) {
+            Toast.makeText(this, "La parrilla ya llegó arriba: alarga los PTR para subirla más", Toast.LENGTH_SHORT).show();
+            next = g.maxHeight;
+        }
+        if (Math.abs(next - cur) < 1e-6) {
+            if (dir < 0) Toast.makeText(this, "La parrilla ya está abajo (sobre el marco de arriba)", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        model.cubeGrillHeightCm = next;
+        recalculateAll();
+    }
+
+    /** Parrilla: agrega o quita varillas (repartidas parejo, con 1 cm de luz libre minima). */
+    private void changeGrillBars(int dir) {
+        CubeBox.Grill g = model.cubeData != null ? model.cubeData.grill : null;
+        int cur = g != null ? g.bars : model.cubeGrillBars;
+        int next = cur + dir;
+        if (next < 1) return;
+        if (g != null && next > g.maxBars) {
+            Toast.makeText(this, "Ya no caben más varillas: la luz libre mínima es 1 cm", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        model.cubeGrillBars = next;
+        recalculateAll();
+    }
+
+    /** Parrilla: alarga o acorta los PTR de 1" que suben (de 5 en 5 cm). */
+    private void changeGrillPost(int dir) {
+        double cur = grillPostLen();
+        double next = Math.max(5.0, Math.min(CubeBox.GRILL_POST_MAX_CM, cur + dir * CubeBox.GRILL_POST_STEP_CM));
+        model.cubeGrillPostCm = next;
+        recalculateAll();
+        CubeBox.Grill g = model.cubeData != null ? model.cubeData.grill : null;
+        if (g != null && dir < 0 && g.postLen > next + 1e-6) {
+            model.cubeGrillPostCm = g.postLen;
+            Toast.makeText(this, "Los PTR ya están en su largo mínimo (la guía y la barra deben caber)",
+                    Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -1269,7 +1397,11 @@ public class MainActivity extends AppCompatActivity {
     private void toggleDeletePostMode() {
         boolean next = !workshop3DView.isDeletePostMode();
         if (next) {
-            selectBrushInfillSilently();
+            // Con una plantilla automatica (verticales, horizontales, cruz...) NO se cambia a pincel: asi se borra
+            // solo el poste que se toque y los demas se quedan.
+            boolean autoInfill = model.infillType != ProjectModel.InfillType.CUSTOM_BRUSH
+                    && model.infillType != ProjectModel.InfillType.NONE && model.customStrokes.isEmpty();
+            if (!autoInfill) selectBrushInfillSilently();
             workshop3DView.setZoomMode(false);
         }
         workshop3DView.setDeletePostMode(next, this::recalculateAll);
@@ -1310,11 +1442,18 @@ public class MainActivity extends AppCompatActivity {
             model.customStrokes.clear();
             model.activeStrokeIndex = -1;
             model.brushTiltAdjustDeg = 0.0;
+            // Tambien regresan los postes de la plantilla automatica que se habian borrado.
+            model.autoDeleted = "";
+            model.autoDeletedSig = "";
             workshop3DView.setDeletePostMode(false, null);
             recalculateAll();
         });
 
         findViewById(R.id.btnStrokeMinus).setOnClickListener(v -> {
+            if (grillTurn()) {
+                changeGrillBars(-1);
+                return;
+            }
             if (model.shape.isHelical()) {
                 changeStepBars(-1);
                 return;
@@ -1329,11 +1468,16 @@ public class MainActivity extends AppCompatActivity {
             if (s != null && s.copies > 1) {
                 s.copies = Math.max(1, s.copies - step);
                 s.skippedIndices.clear();
+                s.skippedPanels = "";
                 recalculateAll();
             }
         });
 
         findViewById(R.id.btnStrokePlus).setOnClickListener(v -> {
+            if (grillTurn()) {
+                changeGrillBars(1);
+                return;
+            }
             if (model.shape.isHelical()) {
                 changeStepBars(1);
                 return;
@@ -1351,6 +1495,7 @@ public class MainActivity extends AppCompatActivity {
                 if (s.copies + step <= cap) {
                     s.copies += step;
                     s.skippedIndices.clear();
+                    s.skippedPanels = "";
                     recalculateAll();
                 } else {
                     Toast.makeText(this,
@@ -1361,6 +1506,10 @@ public class MainActivity extends AppCompatActivity {
         });
 
         findViewById(R.id.btnTiltMinus).setOnClickListener(v -> {
+            if (grillTurn()) {
+                changeGrillHeight(-1);
+                return;
+            }
             if (model.shape.isHelical()) {
                 changeHelTilt(-5.0);
                 return;
@@ -1383,6 +1532,10 @@ public class MainActivity extends AppCompatActivity {
         });
 
         findViewById(R.id.btnTiltPlus).setOnClickListener(v -> {
+            if (grillTurn()) {
+                changeGrillHeight(1);
+                return;
+            }
             if (model.shape.isHelical()) {
                 changeHelTilt(5.0);
                 return;
@@ -1608,6 +1761,24 @@ public class MainActivity extends AppCompatActivity {
             recalculateAll();
         });
 
+        // Cubo: parrilla elevadiza con manivela.
+        cbGrill.setOnCheckedChangeListener((b, c) -> {
+            if (syncingInputs) return;
+            recalculateAll();
+            if (c) {
+                Toast.makeText(this, "Parrilla elevadiza: gira la vista 3D para verla desde arriba y manejarla con los "
+                        + "botones de abajo de la vista, o usa los botones de este bloque.", Toast.LENGTH_LONG).show();
+            }
+        });
+        findViewById(R.id.btnGrillHMinus).setOnClickListener(v -> changeGrillHeight(-1));
+        findViewById(R.id.btnGrillHPlus).setOnClickListener(v -> changeGrillHeight(1));
+        findViewById(R.id.btnGrillBarsMinus).setOnClickListener(v -> changeGrillBars(-1));
+        findViewById(R.id.btnGrillBarsPlus).setOnClickListener(v -> changeGrillBars(1));
+        findViewById(R.id.btnGrillPostMinus).setOnClickListener(v -> changeGrillPost(-1));
+        findViewById(R.id.btnGrillPostPlus).setOnClickListener(v -> changeGrillPost(1));
+        // Al girar la vista para ver (o dejar de ver) la parrilla desde arriba, los botones cambian de tarea.
+        workshop3DView.setOnViewChanged(this::syncStrokeControls);
+
         findViewById(R.id.btnLockPlus).setOnClickListener(v -> {
             Hardware.Data hd = model.hwData;
             double cur = (hd != null && hd.lock != null) ? hd.lockY - hd.floorY : model.hwLockHeightCm;
@@ -1802,6 +1973,11 @@ public class MainActivity extends AppCompatActivity {
 
     /** Aumenta (+1) o disminuye (-1) el tamano de los postes cortos del grupo activo. */
     private void changeShortLen(int dir) {
+        if (grillTurn()) {
+            // Parrilla vista desde arriba: este renglon es la altura de la parrilla = largo de los PTR que suben.
+            changeGrillPost(dir);
+            return;
+        }
         if (legTurn()) {
             // Cubo: patas de 5 en 5 cm (0 = sin patas).
             double next = Math.max(0.0, Math.min(CubeBox.LEG_MAX_CM, model.cubeLegCm + dir * CubeBox.LEG_STEP_CM));
@@ -2057,6 +2233,18 @@ public class MainActivity extends AppCompatActivity {
         model.hwLockType = Math.max(0, spLockType.getSelectedItemPosition());
         model.hwHingePrice = Math.max(0.0, parseDouble(etHingePrice, 0.0));
         model.hwLockPrice = Math.max(0.0, parseDouble(etLockPrice, 0.0));
+        // Parrilla elevadiza: solo en el cubo (apagada por defecto).
+        model.cubeGrillOn = model.shape.isCube() && cbGrill.isChecked();
+        cbGrill.setVisibility(model.shape.isCube() ? View.VISIBLE : View.GONE);
+        llGrillBlock.setVisibility(model.cubeGrillOn ? View.VISIBLE : View.GONE);
+        // Bisagras / chapa: sus renglones solo se ven cuando se eligio una.
+        int hingeRows = model.hwHingeType > 0 ? View.VISIBLE : View.GONE;
+        ((View) findViewById(R.id.btnHingeMinus).getParent()).setVisibility(hingeRows);
+        ((View) findViewById(R.id.btnHingeMarMinus).getParent()).setVisibility(hingeRows);
+        etHingePrice.setVisibility(hingeRows);
+        int lockRows = model.hwLockType > 0 ? View.VISIBLE : View.GONE;
+        ((View) findViewById(R.id.btnLockMinus).getParent()).setVisibility(lockRows);
+        etLockPrice.setVisibility(lockRows);
 
         GeometryEngine.calculate(model);
         if (model.countsClamped) {
@@ -2081,16 +2269,24 @@ public class MainActivity extends AppCompatActivity {
         tvLockHeight.setText(LocalizationHelper.formatShortLength(
                 hwd != null && hwd.lock != null ? hwd.lockY - hwd.floorY : model.hwLockHeightCm, model.unitSystem));
         tvHardwareInfo.setText(hwd == null ? "" : hwd.info);
+        if (model.shape.isCube() && model.cubeGrillOn) {
+            CubeBox.Grill g = model.cubeData != null ? model.cubeData.grill : null;
+            tvGrillHeight.setText(LocalizationHelper.formatShortLength(g != null ? g.height : model.cubeGrillHeightCm,
+                    model.unitSystem));
+            tvGrillBars.setText(String.valueOf(g != null ? g.bars : model.cubeGrillBars));
+            tvGrillPost.setText(LocalizationHelper.formatShortLength(grillPostLen(), model.unitSystem));
+            tvGrillInfo.setText(g == null ? "El cubo es muy chico para la parrilla (mínimo 10 cm por dentro)."
+                    : String.format(Locale.US, "Parrilla %s x %s (por dentro de la cara interna del marco) | luz entre varillas %s | sube hasta %s",
+                    LocalizationHelper.formatShortLength(g.gw, model.unitSystem),
+                    LocalizationHelper.formatShortLength(g.gd, model.unitSystem),
+                    LocalizationHelper.formatShortLength(g.barGap, model.unitSystem),
+                    LocalizationHelper.formatShortLength(g.maxHeight, model.unitSystem)));
+        }
         if (model.shape.isCube()) {
             CubeBox.Data cd = model.cubeData;
             tvSkirtCount.setText(String.valueOf(cd != null ? cd.skirtN : model.cubeSkirtCount));
             tvSkirtFloor.setText(LocalizationHelper.formatShortLength(model.cubeSkirtFloorCm, model.unitSystem));
             llSkirtBlock.setVisibility(model.cubeLegCm > 0.0 ? View.VISIBLE : View.GONE);
-            // El renglon de grupos aparece en cuanto se dibuja algo con el pincel.
-            int sb = model.customStrokes.isEmpty() ? View.GONE : View.VISIBLE;
-            btnStrokeMinus.setVisibility(sb);
-            btnStrokePlus.setVisibility(sb);
-            tvStrokeCount.setVisibility(sb);
         }
         if (model.shape.isHelical()) {
             tvHelSteps.setText(String.format(Locale.US,
@@ -2112,7 +2308,7 @@ public class MainActivity extends AppCompatActivity {
             sb.append(String.format(Locale.US, "• Nº %s | %dx %s | %s\n  %s\n",
                     (cp.label == null || cp.label.isEmpty()) ? "-" : cp.label,
                     cp.quantity, cp.profileName,
-                    LocalizationHelper.formatLength(cp.lengthCm, model.unitSystem),
+                    cp.lengthCm > 0.0 ? LocalizationHelper.formatLength(cp.lengthCm, model.unitSystem) : "sin medida",
                     cp.cutAngles));
         }
 
@@ -2183,6 +2379,8 @@ public class MainActivity extends AppCompatActivity {
         } finally {
             model.pdfGaps = null;
             model.pdfOvDims = null;
+            model.pdfGapsBack = null;
+            model.pdfTopDims = null;
         }
     }
 
@@ -2501,5 +2699,3 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 }
-
-

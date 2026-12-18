@@ -107,49 +107,16 @@ public class BasicPdfExporter {
         // ---------------- Dibujo grande con cotas exteriores ----------------
         float boxL = 34f, boxT = 110f, boxR = 578f, boxB = signature ? 480f : 590f;
         c.drawRect(boxL, boxT, boxR, boxB, border);
-        float[] tf = PdfDesignPainter.drawDesign(c, m, boxL, boxT, boxR, boxB, 56f, false);
-        float sc = tf[0];
-        float cx = tf[1];
-        float cy = tf[2];
-
-        double[] bb = PdfDesignPainter.outerBounds(m);
+        double[] bb = drawDesignWithDims(c, m, boxL, boxT, boxR, boxB);
         double extW = bb[2] - bb[0];
         double extH = bb[3] - bb[1];
-        float x0 = cx + (float) bb[0] * sc;
-        float x1 = cx + (float) bb[2] * sc;
-        float yTop = cy - (float) bb[3] * sc;
-        float yBot = cy - (float) bb[1] * sc;
-
-        Paint dim = new Paint(Paint.ANTI_ALIAS_FLAG);
-        dim.setColor(Color.parseColor("#B91C1C"));
-        dim.setStyle(Paint.Style.STROKE);
-        dim.setStrokeWidth(0.9f);
-        Paint dimText = new Paint(Paint.ANTI_ALIAS_FLAG);
-        dimText.setColor(Color.parseColor("#B91C1C"));
-        dimText.setTextSize(11f);
-        dimText.setFakeBoldText(true);
-        dimText.setTextAlign(Paint.Align.CENTER);
-
-        // Cota horizontal (ancho exterior), debajo del dibujo
-        float yDim = yBot + 24f;
-        c.drawLine(x0, yBot + 4f, x0, yDim + 5f, dim);
-        c.drawLine(x1, yBot + 4f, x1, yDim + 5f, dim);
-        c.drawLine(x0, yDim, x1, yDim, dim);
-        arrowH(c, x0, yDim, 1f, dim);
-        arrowH(c, x1, yDim, -1f, dim);
-        c.drawText(lenText(extW), (x0 + x1) / 2f, yDim - 4f, dimText);
-
-        // Cota vertical (alto exterior), a la derecha del dibujo
-        float xDim = x1 + 24f;
-        c.drawLine(x1 + 4f, yTop, xDim + 5f, yTop, dim);
-        c.drawLine(x1 + 4f, yBot, xDim + 5f, yBot, dim);
-        c.drawLine(xDim, yTop, xDim, yBot, dim);
-        arrowV(c, xDim, yTop, 1f, dim);
-        arrowV(c, xDim, yBot, -1f, dim);
-        c.save();
-        c.rotate(-90f, xDim + 12f, (yTop + yBot) / 2f);
-        c.drawText(lenText(extH), xDim + 12f, (yTop + yBot) / 2f, dimText);
-        c.restore();
+        if (m.shape.isCube()) {
+            Paint fl = new Paint(Paint.ANTI_ALIAS_FLAG);
+            fl.setColor(Color.parseColor("#0F172A"));
+            fl.setTextSize(9f);
+            fl.setFakeBoldText(true);
+            c.drawText("CARA DELANTERA (puerta)", boxL + 8f, boxT + 14f, fl);
+        }
 
         // ---------------- Cuadro de informacion: medidas, tipo y grosor del material ----------------
         float infoTop = signature ? 488f : 600f;
@@ -170,7 +137,7 @@ public class BasicPdfExporter {
 
         body.setTextSize(9.5f);
         float iy = infoTop + 58f;
-        if (!m.shape.isBoxShape() && !m.shape.isCustomPoly()) {
+        if (!m.shape.isBoxShape() && !m.shape.isCustomPoly() && !m.shape.isCube()) {
             double span = m.isOuterMeasure ? m.widthCm : (m.widthCm + 2.0 * m.frameFaceCm);
             c.drawText("Distancia exterior entre lados paralelos: " + lenText(span), 44f, iy, body);
             iy += 16f;
@@ -249,7 +216,124 @@ public class BasicPdfExporter {
             doc.finishPage(page2);
             next++;
         }
+        if (m.shape.isCube() && m.cubeData != null) next = writeCubeBackPage(doc, next, co, m);
         return next;
+    }
+
+    /** Dibujo grande con las cotas exteriores (ancho abajo y alto a la derecha). Regresa la caja exterior (cm). */
+    private static double[] drawDesignWithDims(Canvas c, ProjectModel m, float boxL, float boxT, float boxR, float boxB) {
+        float[] tf = PdfDesignPainter.drawDesign(c, m, boxL, boxT, boxR, boxB, 56f, false);
+        float sc = tf[0];
+        float cx = tf[1];
+        float cy = tf[2];
+
+        // Medidas del cuerpo (sin la parrilla del cubo); la altura total con la parrilla va aparte, a la izquierda.
+        double[] all = PdfDesignPainter.outerBounds(m);
+        double[] bb = PdfDesignPainter.outerBoundsBody(m);
+        double extW = bb[2] - bb[0];
+        double extH = bb[3] - bb[1];
+        float x0 = cx + (float) bb[0] * sc;
+        float x1 = cx + (float) bb[2] * sc;
+        float yTop = cy - (float) bb[3] * sc;
+        float yBot = cy - (float) bb[1] * sc;
+        float xAllR = cx + (float) all[2] * sc;
+        float xAllL = cx + (float) all[0] * sc;
+
+        Paint dim = new Paint(Paint.ANTI_ALIAS_FLAG);
+        dim.setColor(Color.parseColor("#B91C1C"));
+        dim.setStyle(Paint.Style.STROKE);
+        dim.setStrokeWidth(0.9f);
+        Paint dimText = new Paint(Paint.ANTI_ALIAS_FLAG);
+        dimText.setColor(Color.parseColor("#B91C1C"));
+        dimText.setTextSize(11f);
+        dimText.setFakeBoldText(true);
+        dimText.setTextAlign(Paint.Align.CENTER);
+
+        // Cota horizontal (ancho exterior), debajo del dibujo
+        // Debajo de todo (con patas, la cota del ancho va abajo de las patas).
+        float yLow = Math.max(yBot, cy - (float) all[1] * sc);
+        float yDim = yLow + 24f;
+        c.drawLine(x0, yLow + 4f, x0, yDim + 5f, dim);
+        c.drawLine(x1, yLow + 4f, x1, yDim + 5f, dim);
+        c.drawLine(x0, yDim, x1, yDim, dim);
+        arrowH(c, x0, yDim, 1f, dim);
+        arrowH(c, x1, yDim, -1f, dim);
+        c.drawText(lenText(extW), (x0 + x1) / 2f, yDim - 4f, dimText);
+
+        // Cota vertical (alto exterior), a la derecha del dibujo
+        float xDim = Math.max(x1, xAllR) + 24f;
+        c.drawLine(x1 + 4f, yTop, xDim + 5f, yTop, dim);
+        c.drawLine(x1 + 4f, yBot, xDim + 5f, yBot, dim);
+        c.drawLine(xDim, yTop, xDim, yBot, dim);
+        arrowV(c, xDim, yTop, 1f, dim);
+        arrowV(c, xDim, yBot, -1f, dim);
+        c.save();
+        c.rotate(-90f, xDim + 12f, (yTop + yBot) / 2f);
+        c.drawText(lenText(extH), xDim + 12f, (yTop + yBot) / 2f, dimText);
+        c.restore();
+
+        if (all[3] - bb[3] > 0.5) {
+            // Altura total con la parrilla (del piso a la punta de los PTR), a la izquierda.
+            float yAllTop = cy - (float) all[3] * sc;
+            float yAllBot = cy - (float) Math.min(all[1], bb[1]) * sc;
+            float xl = Math.min(x0, xAllL) - 24f;
+            c.drawLine(Math.min(x0, xAllL) - 4f, yAllTop, xl - 5f, yAllTop, dim);
+            c.drawLine(x0 - 4f, yAllBot, xl - 5f, yAllBot, dim);
+            c.drawLine(xl, yAllTop, xl, yAllBot, dim);
+            arrowV(c, xl, yAllTop, 1f, dim);
+            arrowV(c, xl, yAllBot, -1f, dim);
+            c.save();
+            c.rotate(-90f, xl - 6f, (yAllTop + yAllBot) / 2f);
+            c.drawText(lenText(all[3] - Math.min(all[1], bb[1])), xl - 6f, (yAllTop + yAllBot) / 2f, dimText);
+            c.restore();
+        }
+        return bb;
+    }
+
+    /** Cubo: hoja con la cara trasera (vista desde atras) y sus medidas exteriores. */
+    private static int writeCubeBackPage(PdfDocument doc, int pageNo, CompanyProfile co, ProjectModel m) {
+        PdfDocument.Page page = doc.startPage(new PdfDocument.PageInfo.Builder(612, 792, pageNo).create());
+        Canvas c = page.getCanvas();
+        Paint border = new Paint(Paint.ANTI_ALIAS_FLAG);
+        border.setStyle(Paint.Style.STROKE);
+        border.setColor(Color.BLACK);
+        border.setStrokeWidth(1.5f);
+        c.drawRect(24, 24, 588, 768, border);
+        Paint bold = new Paint(Paint.ANTI_ALIAS_FLAG);
+        bold.setColor(Color.BLACK);
+        bold.setFakeBoldText(true);
+        bold.setTextSize(13f);
+        String shownName = co.name.isEmpty() ? m.workshopName : co.name;
+        c.drawText(PdfDesignPainter.fitShrink(shownName + " — " + m.projectName, bold, 540f, 8f), 34, 48, bold);
+        Paint body = new Paint(Paint.ANTI_ALIAS_FLAG);
+        body.setColor(Color.DKGRAY);
+        body.setTextSize(10f);
+        c.drawText("CARA TRASERA DEL CUBO (vista desde atrás)", 34, 66, body);
+        float boxL = 34f, boxT = 80f, boxR = 578f, boxB = 640f;
+        c.drawRect(boxL, boxT, boxR, boxB, border);
+        CubeBox.useFace(m, 1);
+        try {
+            drawDesignWithDims(c, m, boxL, boxT, boxR, boxB);
+        } finally {
+            CubeBox.useFace(m, 0);
+        }
+        CubeBox.Data d = m.cubeData;
+        Paint blue = new Paint(Paint.ANTI_ALIAS_FLAG);
+        blue.setColor(Color.parseColor("#0B5394"));
+        blue.setFakeBoldText(true);
+        blue.setTextSize(12f);
+        c.drawText("Ancho: " + lenText(d.W) + "     Alto: " + lenText(d.H) + "     Fondo: " + lenText(d.D), 44f, 664f, blue);
+        body.setTextSize(9.5f);
+        c.drawText(PdfDesignPainter.fit("Los lados, la parte de atrás y la de abajo llevan el mismo diseño del interior.",
+                body, 530f), 44f, 682f, body);
+        if (d.grill != null) {
+            CubeBox.Grill g = d.grill;
+            c.drawText(PdfDesignPainter.fitShrink(String.format(Locale.US,
+                    "Parrilla elevadiza con manivela: %s x %s, %d varillas, a %s sobre el cubo.",
+                    lenText(g.gw), lenText(g.gd), g.bars, lenText(g.height)), body, 530f, 6f), 44f, 698f, body);
+        }
+        doc.finishPage(page);
+        return pageNo + 1;
     }
 
     /**
@@ -518,5 +602,3 @@ public class BasicPdfExporter {
         c.drawLine(x, y, x + 2.5f, y + dir * 6f, p);
     }
 }
-
-

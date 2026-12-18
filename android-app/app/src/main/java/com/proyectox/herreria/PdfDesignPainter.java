@@ -45,6 +45,29 @@ final class PdfDesignPainter {
         return new double[]{minX, minY, maxX, maxY};
     }
 
+    /** Igual que outerBounds pero sin las piezas que van afuera del cuerpo (parrilla del cubo). */
+    static double[] outerBoundsBody(ProjectModel m) {
+        double minX = Double.MAX_VALUE;
+        double minY = Double.MAX_VALUE;
+        double maxX = -Double.MAX_VALUE;
+        double maxY = -Double.MAX_VALUE;
+        boolean any = false;
+        if (m.outerSegments != null) {
+            for (ProjectModel.CutPiece seg : m.outerSegments) {
+                if (seg.contour2D == null || seg.noGap) continue;
+                for (double[] pt : seg.contour2D) {
+                    any = true;
+                    minX = Math.min(minX, pt[0]);
+                    maxX = Math.max(maxX, pt[0]);
+                    minY = Math.min(minY, pt[1]);
+                    maxY = Math.max(maxY, pt[1]);
+                }
+            }
+        }
+        if (!any) return outerBounds(m);
+        return new double[]{minX, minY, maxX, maxY};
+    }
+
     /**
      * Dibuja el diseno centrado y a escala dentro del rectangulo dado.
      * @return {escala pt/cm, cx, cy}: x_pt = cx + x_cm*escala ; y_pt = cy - y_cm*escala
@@ -99,15 +122,26 @@ final class PdfDesignPainter {
             c.drawPath(p, seg.alt ? altAngledFill : angledFill);
             c.drawPath(p, infillStroke);
         }
+        Paint ownFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        ownFill.setStyle(Paint.Style.FILL);
         for (ProjectModel.CutPiece seg : m.innerSegments) {
             if (isAngled(seg) || Math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1) < 0.1) continue;
-            Path p = polygonPath(seg, m.faceOf(seg), sc, cx, cy);
+            Path p = polygonPath(seg, seg.noGap ? seg.widthCm : m.faceOf(seg), sc, cx, cy);
+            if (seg.drawColor != 0) {
+                // Piezas con color propio (puerta del cubo y su marco).
+                ownFill.setColor(seg.drawColor);
+                c.drawPath(p, ownFill);
+                c.drawPath(p, frameStroke);
+                continue;
+            }
             c.drawPath(p, seg.alt ? altFill : postFill);
             c.drawPath(p, infillStroke);
         }
         if (!frameUnder) drawFrame(c, m, sc, cx, cy, frameFill, frameStroke);
 
         drawPlates(c, m, sc, cx, cy);
+        drawCubeDoorGap(c, m, sc, cx, cy);
+        drawHardware(c, m, sc, cx, cy);
 
         if (labels) drawLabels(c, m, sc, cx, cy);
         return new float[]{sc, cx, cy};
@@ -130,9 +164,16 @@ final class PdfDesignPainter {
             c.drawPath(ring, frameFill);
             c.drawPath(ring, frameStroke);
         } else {
+            Paint own = new Paint(frameFill);
             for (ProjectModel.CutPiece seg : m.outerSegments) {
                 Path p = polygonPath(seg, m.frameFaceCm, sc, cx, cy);
-                c.drawPath(p, frameFill);
+                if (seg.drawColor != 0) {
+                    // Piezas con color propio (parrilla del cubo: PTR, barra, guias, cadena).
+                    own.setColor(seg.drawColor);
+                    c.drawPath(p, own);
+                } else {
+                    c.drawPath(p, frameFill);
+                }
                 c.drawPath(p, frameStroke);
             }
         }
@@ -155,6 +196,141 @@ final class PdfDesignPainter {
             float bottom = top + Math.max(1.6f, (float) pl.thickCm * sc);
             c.drawRect(left, top, right, bottom, fill);
             c.drawRect(left, top, right, bottom, stroke);
+        }
+    }
+
+    /**
+     * Cubo, cara delantera: la luz de 1/8" entre la puerta y el marco del cubo se marca con una linea blanca en medio
+     * de la holgura (a escala es muy delgada y las orillas de las piezas la tapaban).
+     */
+    private static void drawCubeDoorGap(Canvas c, ProjectModel m, float sc, float cx, float cy) {
+        if (!m.shape.isCube() || m.cubeData == null || m.cubeViewFace != 0) return;
+        CubeBox.Data d = m.cubeData;
+        double g = CubeBox.GAP_CM / 2.0;
+        float l = cx + (float) (-d.doorW / 2.0 - g) * sc;
+        float r = cx + (float) (d.doorW / 2.0 + g) * sc;
+        float t = cy - (float) (d.doorCy + d.doorH / 2.0 + g) * sc;
+        float b = cy - (float) (d.doorCy - d.doorH / 2.0 - g) * sc;
+        Paint w = new Paint(Paint.ANTI_ALIAS_FLAG);
+        w.setColor(Color.WHITE);
+        w.setStyle(Paint.Style.STROKE);
+        w.setStrokeWidth(Math.max(0.8f, (float) (CubeBox.GAP_CM * sc * 0.8)));
+        c.drawRect(l, t, r, b, w);
+    }
+
+    /** Punto del marco (cm) llevado a la hoja (pt). */
+    private static float px(float cx, float sc, double x) {
+        return cx + (float) x * sc;
+    }
+
+    private static float py(float cy, float sc, double y) {
+        return cy - (float) y * sc;
+    }
+
+    private static void box(Canvas c, float cx, float cy, float sc, double x0, double y0, double x1, double y1,
+                            Paint fill, Paint stroke) {
+        float l = px(cx, sc, Math.min(x0, x1));
+        float r = px(cx, sc, Math.max(x0, x1));
+        float t = py(cy, sc, Math.max(y0, y1));
+        float b = py(cy, sc, Math.min(y0, y1));
+        c.drawRect(l, t, r, b, fill);
+        c.drawRect(l, t, r, b, stroke);
+    }
+
+    /**
+     * Bisagras, base de la chapa, chapa (y su contra en la puerta del cubo) vistas de frente, como van en el marco.
+     * Sale en el PDF de taller, en el de cliente y en el editor de cotas.
+     */
+    private static void drawHardware(Canvas c, ProjectModel m, float sc, float cx, float cy) {
+        Hardware.Data d = m.hwData;
+        if (d == null || m.shape.isHelical()) return;
+        if (m.shape.isCube() && m.cubeViewFace != 0) return; // la puerta solo se ve en la cara delantera
+        Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+        stroke.setStyle(Paint.Style.STROKE);
+        stroke.setColor(Color.parseColor("#1E293B"));
+        stroke.setStrokeWidth(0.7f);
+        Paint steel = new Paint(Paint.ANTI_ALIAS_FLAG);
+        steel.setStyle(Paint.Style.FILL);
+        steel.setColor(Color.parseColor("#C9CED6"));
+        if (d.hinge != null) {
+            Hardware.HingeType h = d.hinge;
+            for (double cen : d.hingeCenters) {
+                double s0 = cen - h.len / 2.0;
+                double s1 = cen + h.len / 2.0;
+                double[] a;
+                double[] b;
+                if (h.barrel) {
+                    double off = d.cube ? CubeBox.GAP_CM / 2.0 : h.width / 2.0;
+                    a = d.toWorld(d.hingeSide, s0, off - h.width / 2.0);
+                    b = d.toWorld(d.hingeSide, s1, off + h.width / 2.0);
+                } else {
+                    a = d.toWorld(d.hingeSide, s0, 0.0);
+                    b = d.toWorld(d.hingeSide, s1, h.width / 2.0);
+                }
+                box(c, cx, cy, sc, a[0], a[1], b[0], b[1], steel, stroke);
+            }
+        }
+        if (d.lock == null) return;
+        Hardware.LockType t = d.lock;
+        double sg = d.lockSide == 1 ? 1.0 : -1.0;
+        double x = d.lockX;
+        double y = d.lockY;
+        double edge = d.ox + sg * d.hwOut;
+        if (d.plateOn) {
+            Paint plate = new Paint(Paint.ANTI_ALIAS_FLAG);
+            plate.setStyle(Paint.Style.FILL);
+            plate.setColor(Color.parseColor("#94A3B8"));
+            box(c, cx, cy, sc, d.plateX0, d.plateY0, d.plateX1, d.plateY1, plate, stroke);
+        }
+        Paint body = new Paint(Paint.ANTI_ALIAS_FLAG);
+        body.setStyle(Paint.Style.FILL);
+        body.setColor(t.chrome ? Color.parseColor("#D7DCE3")
+                : Color.parseColor(t.kind == Hardware.LOCK_BOX ? "#8A8F98" : "#3F4650"));
+        Paint chrome = new Paint(Paint.ANTI_ALIAS_FLAG);
+        chrome.setStyle(Paint.Style.FILL);
+        chrome.setColor(Color.parseColor("#D7DCE3"));
+        Paint brass = new Paint(Paint.ANTI_ALIAS_FLAG);
+        brass.setStyle(Paint.Style.FILL);
+        brass.setColor(Color.parseColor("#D4A62A"));
+        if (d.contraOn) {
+            Paint ct = new Paint(body);
+            box(c, cx, cy, sc, d.contraX0, d.contraY0, d.contraX1, d.contraY1, ct, stroke);
+        }
+        // Hasta donde llega la barra / pasador: a la contra (cubo) o a la orilla del marco (sin contra).
+        double reach = d.contraOn ? (d.contraX0 + d.contraX1) / 2.0 : edge;
+        double bw = t.bodyW / 2.0;
+        double bh = t.bodyH / 2.0;
+        if (t.kind == Hardware.LOCK_BAR || t.kind == Hardware.LOCK_BOX) {
+            if (t.kind == Hardware.LOCK_BAR) {
+                box(c, cx, cy, sc, x - sg * (bw + 2.5), y - 1.1, reach, y + 1.1, chrome, stroke);
+            }
+            box(c, cx, cy, sc, x - bw, y - bh, x + bw, y + bh, body, stroke);
+            float kr = Math.max(1.2f, 1.15f * sc);
+            c.drawCircle(px(cx, sc, x - sg * bw * 0.25), py(cy, sc, y - bh * 0.35), kr, brass);
+            c.drawCircle(px(cx, sc, x - sg * bw * 0.25), py(cy, sc, y - bh * 0.35), kr, stroke);
+        } else if (t.kind == Hardware.LOCK_LATCH) {
+            box(c, cx, cy, sc, x - bw, y - bh / 2.0, x + bw, y + bh / 2.0, body, stroke);
+            box(c, cx, cy, sc, x - sg * bw * 0.2, y - 0.55, reach, y + 0.55, chrome, stroke);
+            double lx = x - sg * bw * 0.55;
+            box(c, cx, cy, sc, lx - 0.9, y - 0.9, lx + 0.9, y + 0.9, body, stroke);
+        } else if (t.kind == Hardware.LOCK_BOLT || t.kind == Hardware.LOCK_PADBOLT) {
+            box(c, cx, cy, sc, x - bw, y - bh, x + bw, y + bh, body, stroke);
+            double r = t.kind == Hardware.LOCK_BOLT ? 0.7 : 0.55;
+            box(c, cx, cy, sc, x - sg * bw * 0.95, y - r, reach, y + r, chrome, stroke);
+            double kx = x - sg * bw * 0.05;
+            box(c, cx, cy, sc, kx - 0.35, y - bh * 0.95, kx + 0.35, y, chrome, stroke);
+        } else {
+            // Perilla o palanca: roseta y la perilla (o la palanca hacia adentro).
+            float rr = Math.max(2f, 3.25f * sc);
+            c.drawCircle(px(cx, sc, x), py(cy, sc, y), rr, chrome);
+            c.drawCircle(px(cx, sc, x), py(cy, sc, y), rr, stroke);
+            if (t.kind == Hardware.LOCK_KNOB) {
+                float kr = Math.max(1.4f, 2.55f * sc);
+                c.drawCircle(px(cx, sc, x), py(cy, sc, y), kr, chrome);
+                c.drawCircle(px(cx, sc, x), py(cy, sc, y), kr, stroke);
+            } else {
+                box(c, cx, cy, sc, x, y - 0.9, x - sg * 11.0, y + 0.9, chrome, stroke);
+            }
         }
     }
 
@@ -551,6 +727,24 @@ final class PdfDesignPainter {
             spots.add(new LabelSpot((float) pos[i][0], (float) pos[i][1], posts.get(i).label, 7f, "#FFFFFF"));
         }
 
+        // Aditamentos (no se cuentan en el cubo visto desde atras): chapa y bisagras con el numero de la lista.
+        Hardware.Data hw = m.hwData;
+        if (hw != null && !m.shape.isHelical() && !(m.shape.isCube() && m.cubeViewFace != 0)) {
+            if (hw.lock != null) {
+                float lx = cx + (float) hw.lockX * sc;
+                float ly = cy - (float) (hw.lockY + hw.lock.bodyH / 2.0) * sc - baseR - 2f;
+                spots.add(new LabelSpot(lx, ly, "AC1", 5.8f, "#F9A8D4"));
+                if (hw.plateOn) {
+                    float bx = cx + (float) ((hw.plateX0 + hw.plateX1) / 2.0) * sc;
+                    float by = cy - (float) Math.min(hw.plateY0, hw.plateY1) * sc + baseR + 2f;
+                    spots.add(new LabelSpot(bx, by, "BC1", 5.8f, "#F9A8D4"));
+                }
+            }
+            if (hw.hinge != null && hw.hingeCenters.length > 0) {
+                double[] w = hw.toWorld(hw.hingeSide, hw.hingeCenters[0], hw.hinge.width + 3.0);
+                spots.add(new LabelSpot(cx + (float) w[0] * sc, cy - (float) w[1] * sc, "AB1", 5.8f, "#F9A8D4"));
+            }
+        }
         if (m.plates != null) {
             for (ProjectModel.Plate pl : m.plates) {
                 if (pl.label == null || pl.label.isEmpty()) continue;
@@ -614,5 +808,3 @@ final class PdfDesignPainter {
         return fit(s, p, maxWidth);
     }
 }
-
-

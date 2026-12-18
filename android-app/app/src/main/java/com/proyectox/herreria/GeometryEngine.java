@@ -12,6 +12,10 @@ public class GeometryEngine {
     private static final double MIN_CLEAR_GAP_CM = 1.0;
 
     public static void calculate(ProjectModel m) {
+        // Cubo: los calculos siempre parten de la cara delantera (la trasera solo la ven los PDF y el editor de cotas).
+        if (m.cubeData != null) CubeBox.useFace(m, 0);
+        m.cubeViewFace = 0;
+        m.cubeWall = null;
         m.outerSegments.clear();
         m.innerSegments.clear();
         m.cutList.clear();
@@ -98,7 +102,13 @@ public class GeometryEngine {
             PieceNumbering.assign(m);
             finishHelical(m);
         } else if (!m.shape.isCube()) {
+            // Postes de la plantilla automatica que se borraron uno por uno con "Borrar".
+            applyAutoDeleted(m);
             appendCustomStrokes(m, m.innerWidthCm, m.innerHeightCm);
+            // Chapa: su base se mide desde la cara interna del marco; las piezas del interior que pasarian por detras
+            // de la base se parten o se acortan para topar con ella (antes de calcular tramos y numeracion).
+            Hardware.compute(m);
+            Hardware.clipInfill(m);
         }
 
         List<Double> frameCuts = new ArrayList<>();
@@ -482,6 +492,75 @@ public class GeometryEngine {
             v.add(D2);
             for (int i = 0; i < 4; i++) cv.add(false);
             finishPoly(m, v, cv);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Borrar postes de la plantilla automatica uno por uno
+    // ------------------------------------------------------------------
+
+    /** Firma de la plantilla automatica: si cambia algo de esto, los postes se acomodan distinto y lo borrado se olvida. */
+    static String autoSig(ProjectModel m) {
+        return String.format(Locale.US, "%s|%s|%d|%d|%b|%d|%.2f|%.2f|%.2f|%b|%.3f|%.3f|%.3f|%.3f|%.2f|%.2f|%b|%.2f|%d",
+                m.shape, m.infillType, m.infillCount, m.secondCount, m.enableSecondDirection, m.altTemplate,
+                m.altShortLenCm, m.widthCm, m.heightCm, m.isOuterMeasure, m.frameFaceCm, m.infillFaceCm, m.altFaceCm,
+                m.frameDepthCm, m.cornerRadiusCm, m.stairTiltDeg, m.frameMitreCut, m.centerHubDiameterCm,
+                m.anchorPostCount);
+    }
+
+    /** Clave de un poste de la plantilla: su centro (cm) y su angulo (grados, 0 a 180). */
+    static String autoKey(ProjectModel.CutPiece p) {
+        double ang = Math.toDegrees(Math.atan2(p.y2 - p.y1, p.x2 - p.x1));
+        ang = ((ang % 180.0) + 180.0) % 180.0;
+        return String.format(Locale.US, "%.2f,%.2f,%.1f", (p.x1 + p.x2) / 2.0, (p.y1 + p.y2) / 2.0, ang);
+    }
+
+    /** Quita los postes de la plantilla automatica que se borraron uno por uno (del dibujo y de la lista). */
+    private static void applyAutoDeleted(ProjectModel m) {
+        if (m.autoDeleted == null || m.autoDeleted.isEmpty()) return;
+        if (!autoSig(m).equals(m.autoDeletedSig)) {
+            // La plantilla cambio (cantidad, medidas, material...): lo borrado ya no aplica.
+            m.autoDeleted = "";
+            m.autoDeletedSig = "";
+            return;
+        }
+        List<double[]> keys = new ArrayList<>();
+        for (String t : m.autoDeleted.split(";")) {
+            String[] v = t.trim().split(",");
+            if (v.length != 3) continue;
+            try {
+                keys.add(new double[]{Double.parseDouble(v[0]), Double.parseDouble(v[1]), Double.parseDouble(v[2])});
+            } catch (NumberFormatException ignored) {
+                // dato viejo: se ignora
+            }
+        }
+        for (int i = m.innerSegments.size() - 1; i >= 0; i--) {
+            ProjectModel.CutPiece b = m.innerSegments.get(i);
+            if (b.anchorPost || b.solera || b.sourceStrokeIndex >= 0) continue;
+            double len = Math.hypot(b.x2 - b.x1, b.y2 - b.y1);
+            if (len < 0.1) continue;
+            double ang = ((Math.toDegrees(Math.atan2(b.y2 - b.y1, b.x2 - b.x1)) % 180.0) + 180.0) % 180.0;
+            boolean hit = false;
+            for (double[] k : keys) {
+                double da = Math.abs(ang - k[2]);
+                da = Math.min(da, 180.0 - da);
+                if (da > 2.0) continue;
+                if (distPointSeg(k[0], k[1], new double[]{b.x1, b.y1}, new double[]{b.x2, b.y2}) < 0.3) {
+                    hit = true;
+                    break;
+                }
+            }
+            if (!hit) continue;
+            for (int k = m.cutList.size() - 1; k >= 0; k--) {
+                ProjectModel.CutPiece r = m.cutList.get(k);
+                if ("Interior".equals(r.group) && !r.anchorPost && r.alt == b.alt
+                        && Math.abs(r.lengthCm - b.lengthCm) < 0.06 && r.quantity > 0) {
+                    r.quantity--;
+                    if (r.quantity <= 0) m.cutList.remove(k);
+                    m.innerSegments.remove(i);
+                    break;
+                }
+            }
         }
     }
 
@@ -3939,6 +4018,15 @@ public class GeometryEngine {
      * cap[0] = maximo de piezas que caben en el grupo activo (si es de esta cara).
      */
     static List<ProjectModel.CutPiece> cubePanelPieces(ProjectModel m, int face, double w, double h, int[] cap) {
+        return cubePanelPieces(m, face, w, h, cap, -1);
+    }
+
+    /**
+     * Igual, para una cara en particular del cubo (panel: 0 = puerta, 1 a 4 = paredes; -1 = sin cara): los postes que
+     * se borraron solo en esa pared tampoco salen.
+     */
+    static List<ProjectModel.CutPiece> cubePanelPieces(ProjectModel m, int face, double w, double h, int[] cap,
+                                                       int panel) {
         List<ProjectModel.CustomStroke> saved = new ArrayList<>(m.customStrokes);
         List<ProjectModel.CutPiece> savedSeg = new ArrayList<>(m.innerSegments);
         double savedGap = m.clearSpacingCm;
@@ -3961,6 +4049,20 @@ public class GeometryEngine {
                     t.copies = s.copies;
                     t.angleOffsetDeg = s.angleOffsetDeg;
                     t.skippedIndices.addAll(s.skippedIndices);
+                    if (panel >= 1 && s.skippedPanels != null && !s.skippedPanels.isEmpty()) {
+                        for (String tk : s.skippedPanels.split(";")) {
+                            String[] pr = tk.trim().split(":");
+                            if (pr.length != 2) continue;
+                            try {
+                                if (Integer.parseInt(pr[0].trim()) == panel) {
+                                    int mem = Integer.parseInt(pr[1].trim());
+                                    if (!t.skippedIndices.contains(mem)) t.skippedIndices.add(mem);
+                                }
+                            } catch (NumberFormatException ignored) {
+                                // dato viejo: se ignora
+                            }
+                        }
+                    }
                     t.postMode = s.postMode;
                     t.shortLenCm = s.shortLenCm;
                     t.altMaterial = s.altMaterial;
@@ -3992,5 +4094,3 @@ public class GeometryEngine {
         return out;
     }
 }
-
-

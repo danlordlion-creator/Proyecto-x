@@ -147,6 +147,18 @@ final class Hardware {
         double plateY0;
         double plateY1;
         double plateThick;
+        /** Ancho de la base (de la cara interna del marco hacia adentro) = lo que pide la chapa menos la cara del marco. */
+        double plateW;
+        /**
+         * Contra de la chapa: solo en la puerta del cubo (la cara del cubo hace de marco que la recibe). Va sobre el
+         * marco del cubo, a ras de su cara interna (la orilla del hueco), a la misma altura de la chapa.
+         */
+        boolean contraOn;
+        double contraX0;
+        double contraX1;
+        double contraY0;
+        double contraY1;
+        double contraD;
 
         String info = "";
 
@@ -321,31 +333,54 @@ final class Hardware {
             if (hi > lo) y = Math.max(lo, Math.min(hi, y));
             else y = d.oy;
             d.lockY = y;
-            d.lockX = d.ox + sg * (d.hwOut - t.baseW / 2.0);
-            // Base: lo que necesita la chapa menos lo que ya da la cara del marco, mas 1 cm montado sobre el marco
-            // para soldarla (ej. base de 10 cm con marco de 3 cm = placa de 8 cm).
-            double overlap = Math.min(1.0, d.face);
-            double inner = d.hwOut - t.baseW;          // hasta donde llega la base (hacia adentro)
-            double onFrame = d.hwIn + overlap;          // donde termina, montada sobre el marco
-            double pw = onFrame - inner;
-            d.plateOn = pw > 0.5;
+            // La chapa va al ras de la cara EXTERNA del marco (su orilla de afuera sobre la orilla del marco).
+            d.lockX = d.ox + sg * (d.hwOut - t.bodyW / 2.0);
+            // Base: se mide desde la cara INTERNA del marco hacia adentro. Lo que pide la chapa menos la cara del marco
+            // (ej. chapa de 10 cm con marco de 5 cm = base de 5 cm): base + cara del marco = medida de la chapa, y
+            // asi la chapa siempre queda a ras de la cara externa.
+            double pw = t.baseW - d.face;
+            d.plateW = Math.max(0.0, pw);
+            d.plateOn = pw > 0.3;
             d.plateThick = Math.max(0.1, gaugeMm(m.frameGauge, 3.0) / 10.0);
             if (d.plateOn) {
-                d.plateX0 = d.ox + sg * inner;
-                d.plateX1 = d.ox + sg * onFrame;
+                d.plateX0 = d.ox + sg * (d.hwIn - pw);
+                d.plateX1 = d.ox + sg * d.hwIn;
                 d.plateY0 = y - t.baseH / 2.0;
                 d.plateY1 = y + t.baseH / 2.0;
             }
+            // Contra: solo en la puerta del cubo, sobre el marco del cubo a ras de su cara interna (orilla del hueco).
+            d.contraOn = d.cube;
+            if (d.contraOn) {
+                double cw;
+                double ch;
+                double cd;
+                switch (t.kind) {
+                    case LOCK_BAR: cw = 3.2; ch = t.bodyH * 0.9; cd = t.bodyD * 0.75; break;
+                    case LOCK_BOX: cw = 3.6; ch = t.bodyH; cd = t.bodyD; break;
+                    case LOCK_LATCH: cw = 2.5; ch = 2.8; cd = 1.6; break;
+                    case LOCK_BOLT:
+                    case LOCK_PADBOLT: cw = 3.4; ch = t.bodyH * 1.2; cd = 0.2; break;
+                    default: cw = 2.5; ch = 7.0; cd = 0.15; break;
+                }
+                double inner = d.hwOut + CubeBox.GAP_CM;
+                d.contraX0 = d.ox + sg * inner;
+                d.contraX1 = d.ox + sg * (inner + cw);
+                d.contraY0 = y - ch / 2.0;
+                d.contraY1 = y + ch / 2.0;
+                d.contraD = cd;
+            }
             m.hardwareCost += Math.max(0.0, m.hwLockPrice);
             if (info.length() > 0) info.append("\n");
-            info.append(String.format(Locale.US, "Chapa: %s en el lado %s, centro a %s%s", t.name,
-                    SIDE_NAMES[side], len(m, y - d.floorY), fromBottom));
+            info.append(String.format(Locale.US, "Chapa: %s en el lado %s, centro a %s%s, al ras de la cara externa del marco",
+                    t.name, SIDE_NAMES[side], len(m, y - d.floorY), fromBottom));
             if (d.plateOn) {
-                info.append(String.format(Locale.US, " | %s: %s x %s, espesor %.1f mm", t.baseName,
-                        len(m, pw), len(m, t.baseH), d.plateThick * 10.0));
+                info.append(String.format(Locale.US, " | %s: %s x %s, espesor %.1f mm, desde la cara interna del marco "
+                                + "(%s de base + %s de cara del marco = %s)", t.baseName,
+                        len(m, pw), len(m, t.baseH), d.plateThick * 10.0, len(m, pw), len(m, d.face), len(m, t.baseW)));
             } else {
                 info.append(" | No necesita base: la cara del marco alcanza");
             }
+            if (d.contraOn) info.append(" | Contra en el marco del cubo, a ras de su cara interna");
         }
         d.info = info.toString();
         m.hwData = d;
@@ -374,8 +409,9 @@ final class Hardware {
         }
         if (d.lock != null) {
             String ref = d.cube ? "de la orilla de abajo de la puerta" : "del piso";
-            String desc = String.format(Locale.US, "%s | Pieza comprada | Lado %s, centro a %s %s",
-                    d.lock.name, SIDE_NAMES[d.lockSide], len(m, d.lockY - d.floorY), ref);
+            String desc = String.format(Locale.US, "%s | Pieza comprada | Lado %s, centro a %s %s | Al ras de la cara externa del marco%s",
+                    d.lock.name, SIDE_NAMES[d.lockSide], len(m, d.lockY - d.floorY), ref,
+                    d.contraOn ? " | Con su contra en el marco del cubo" : "");
             ProjectModel.CutPiece p = new ProjectModel.CutPiece("Aditam.", "Chapa", 1, d.lock.bodyW, desc, 0, 0, 0, 0);
             p.label = "AC1";
             p.number = 1;
@@ -383,14 +419,172 @@ final class Hardware {
             if (d.plateOn) {
                 double pw = Math.abs(d.plateX1 - d.plateX0);
                 String pd = String.format(Locale.US,
-                        "%s: %s x %s, espesor %.1f mm (el del material del marco) | Por dentro del lado %s, centrada a %s %s, montada 1 cm sobre el marco para soldar",
+                        "%s: %s x %s, espesor %.1f mm (el del material del marco) | Desde la cara interna del lado %s hacia adentro, centrada a %s %s | %s de base + %s de cara del marco = %s: la chapa queda a ras de la cara externa",
                         d.lock.baseName, len(m, pw), len(m, d.lock.baseH), d.plateThick * 10.0, SIDE_NAMES[d.lockSide],
-                        len(m, d.lockY - d.floorY), ref);
+                        len(m, d.lockY - d.floorY), ref, len(m, pw), len(m, d.face), len(m, d.lock.baseW));
                 ProjectModel.CutPiece b = new ProjectModel.CutPiece("Base", d.lock.baseName, 1, d.lock.baseH, pd, 0, 0, 0, 0);
                 b.label = "BC1";
                 b.number = 1;
                 m.cutList.add(b);
             }
         }
+    }
+    // ------------------------------------------------------------------
+    // Piezas del interior contra la base de la chapa
+    // ------------------------------------------------------------------
+
+    /** Rectangulo de la base de la chapa {minX, minY, maxX, maxY}; null si no hay base. */
+    static double[] plateRect(Data d) {
+        if (d == null || d.lock == null || !d.plateOn) return null;
+        return new double[]{Math.min(d.plateX0, d.plateX1), Math.min(d.plateY0, d.plateY1),
+                Math.max(d.plateX0, d.plateX1), Math.max(d.plateY0, d.plateY1)};
+    }
+
+    /**
+     * Pieza del interior (eje de (x1, y1) a (x2, y2), media cara 'half') que pasaria por detras de la base de la chapa:
+     * devuelve los tramos que quedan, cada uno con una punta topando con la cara de la base ({x1, y1, x2, y2}; los
+     * verticales quedan en dos partes, arriba y abajo de la base; los horizontales llegan hasta la cara de la base).
+     * null = la pieza no toca la base.
+     */
+    static java.util.List<double[]> cutByPlate(double x1, double y1, double x2, double y2, double half, double[] r) {
+        if (r == null) return null;
+        double dx = x2 - x1;
+        double dy = y2 - y1;
+        double len = Math.hypot(dx, dy);
+        if (len < 0.1) return null;
+        double nx = -dy / len * half;
+        double ny = dx / len * half;
+        // Rectangulo un poquito mas chico: una pieza que solo roza la orilla no se parte.
+        double e = 0.05;
+        double[][] corners = {{r[0] + e, r[1] + e}, {r[2] - e, r[1] + e}, {r[2] - e, r[3] - e}, {r[0] + e, r[3] - e}};
+        java.util.List<double[]> pts = new java.util.ArrayList<>();
+        for (double[] c : corners) {
+            pts.add(new double[]{c[0] + nx, c[1] + ny});
+            pts.add(new double[]{c[0] - nx, c[1] - ny});
+        }
+        double[][] hull = convexHull(pts);
+        if (hull.length < 3) return null;
+        // Recorte del eje contra el poligono convexo (base agrandada por la media cara de la pieza).
+        double t0 = 0.0;
+        double t1 = 1.0;
+        int n = hull.length;
+        for (int i = 0; i < n; i++) {
+            double[] a = hull[i];
+            double[] b = hull[(i + 1) % n];
+            // Normal hacia afuera (el casco va en sentido antihorario).
+            double ex = b[0] - a[0];
+            double ey = b[1] - a[1];
+            double onx = ey;
+            double ony = -ex;
+            double num = onx * (x1 - a[0]) + ony * (y1 - a[1]);
+            double den = onx * dx + ony * dy;
+            if (Math.abs(den) < 1e-12) {
+                if (num > 0) return null;
+                continue;
+            }
+            double t = -num / den;
+            if (den < 0) t0 = Math.max(t0, t);
+            else t1 = Math.min(t1, t);
+            if (t0 > t1) return null;
+        }
+        if ((t1 - t0) * len < 0.05) return null;
+        java.util.List<double[]> out = new java.util.ArrayList<>();
+        if (t0 * len >= 1.0) out.add(new double[]{x1, y1, x1 + dx * t0, y1 + dy * t0});
+        if ((1.0 - t1) * len >= 1.0) out.add(new double[]{x1 + dx * t1, y1 + dy * t1, x2, y2});
+        return out;
+    }
+
+    /** Casco convexo (sentido antihorario). */
+    private static double[][] convexHull(java.util.List<double[]> in) {
+        java.util.List<double[]> p = new java.util.ArrayList<>(in);
+        java.util.Collections.sort(p, (a, b) -> a[0] != b[0] ? Double.compare(a[0], b[0]) : Double.compare(a[1], b[1]));
+        int n = p.size();
+        if (n < 3) return p.toArray(new double[0][]);
+        double[][] h = new double[2 * n][];
+        int k = 0;
+        for (int i = 0; i < n; i++) {
+            while (k >= 2 && crossH(h[k - 2], h[k - 1], p.get(i)) <= 0) k--;
+            h[k++] = p.get(i);
+        }
+        for (int i = n - 2, lo = k + 1; i >= 0; i--) {
+            while (k >= lo && crossH(h[k - 2], h[k - 1], p.get(i)) <= 0) k--;
+            h[k++] = p.get(i);
+        }
+        return java.util.Arrays.copyOf(h, Math.max(0, k - 1));
+    }
+
+    private static double crossH(double[] o, double[] a, double[] b) {
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    }
+
+    /** Texto que se agrega a la pieza partida por la base de la chapa. */
+    static final String PLATE_CUT_NOTE = "La punta que topa con la base de la chapa va recta 90° (0° tronz.)";
+
+    /**
+     * Marco cuadrado / rectangular y de 3 lados: las piezas del interior que pasarian por detras de la base de la
+     * chapa se parten (verticales: arriba y abajo de la base) o se acortan (horizontales: hasta la cara de la base),
+     * en el dibujo y en la lista. Se llama antes de calcular tramos y numeracion.
+     */
+    static void clipInfill(ProjectModel m) {
+        Data d = m.hwData;
+        if (d == null || d.cube) return;
+        double[] r = plateRect(d);
+        if (r == null) return;
+        java.util.List<ProjectModel.CutPiece> segs = m.innerSegments;
+        int lineSeed = 700000;
+        for (int i = segs.size() - 1; i >= 0; i--) {
+            ProjectModel.CutPiece p = segs.get(i);
+            if (!"Interior".equals(p.group) || p.anchorPost || p.solera) continue;
+            double half = Math.max(0.25, m.faceOf(p) / 2.0);
+            java.util.List<double[]> rest = cutByPlate(p.x1, p.y1, p.x2, p.y2, half, r);
+            if (rest == null) continue;
+            // Renglon de la lista que corresponde a esta pieza (mismo largo y material).
+            ProjectModel.CutPiece row = null;
+            for (ProjectModel.CutPiece cr : m.cutList) {
+                if ("Interior".equals(cr.group) && !cr.anchorPost && cr.alt == p.alt && cr.quantity > 0
+                        && Math.abs(cr.lengthCm - p.lengthCm) < 0.06
+                        && (cr.spec == null ? "" : cr.spec.key()).equals(p.spec == null ? "" : p.spec.key())) {
+                    row = cr;
+                    break;
+                }
+            }
+            if (row == null) continue; // sin su renglon no se toca (la lista y el dibujo deben cuadrar)
+            double cl = Math.hypot(p.x2 - p.x1, p.y2 - p.y1);
+            double tipEach = Math.max(0.0, p.lengthCm - cl) / 2.0;
+            row.quantity--;
+            if (row.quantity <= 0) m.cutList.remove(row);
+            segs.remove(i);
+            int line = p.lineId >= 0 ? p.lineId : lineSeed + i;
+            for (double[] q : rest) {
+                double ql = Math.hypot(q[2] - q[0], q[3] - q[1]) + tipEach;
+                ProjectModel.CutPiece np = copyPiece(p, ql, q);
+                np.lineId = line;
+                segs.add(i, np);
+                ProjectModel.CutPiece nr = copyPiece(row, ql, q);
+                nr.quantity = 1;
+                nr.x1 = q[0];
+                nr.y1 = q[1];
+                nr.x2 = q[2];
+                nr.y2 = q[3];
+                m.cutList.add(nr);
+            }
+        }
+    }
+
+    private static ProjectModel.CutPiece copyPiece(ProjectModel.CutPiece p, double len, double[] q) {
+        String desc = p.cutAngles == null || p.cutAngles.isEmpty() ? PLATE_CUT_NOTE
+                : (p.cutAngles.contains(PLATE_CUT_NOTE) ? p.cutAngles : p.cutAngles + " | " + PLATE_CUT_NOTE);
+        ProjectModel.CutPiece c = new ProjectModel.CutPiece(p.group, p.profileName, p.quantity, len, desc,
+                q[0], q[1], q[2], q[3]);
+        c.alt = p.alt;
+        c.spec = p.spec;
+        c.solera = p.solera;
+        c.shortPost = p.shortPost;
+        c.sourceStrokeIndex = p.sourceStrokeIndex;
+        c.generatedMemberIndex = p.generatedMemberIndex;
+        c.widthCm = p.widthCm;
+        c.depthCm = p.depthCm;
+        c.lineId = p.lineId;
+        return c;
     }
 }

@@ -255,13 +255,54 @@ public final class GapDimensions {
      * sin agrupar. Sirve para que el editor de cotas deje agregar una cota en cualquier espacio.
      */
     public static List<Gap> computeCandidates(ProjectModel m) {
-        if (m.shape.isCube()) return new ArrayList<>();
         if (isCirclePizza(m)) return radialGaps(m);
         Collected c = collect(m);
         List<Gap> out = new ArrayList<>();
-        if (c == null) return out;
-        for (Gap g : c.all) out.add(g.copy());
+        if (c != null) {
+            for (Gap g : c.all) out.add(g.copy());
+        }
+        Gap dg = cubeDoorGap(m);
+        if (dg != null) out.add(dg);
         return out;
+    }
+
+    /**
+     * Cubo, cara delantera: cota de la luz de 1/8" entre la orilla derecha de la puerta y el marco del cubo (poste o
+     * vertical del marco de la puerta). null en las demas.
+     */
+    private static Gap cubeDoorGap(ProjectModel m) {
+        if (m == null || !m.shape.isCube() || m.cubeData == null || m.cubeViewFace != 0) return null;
+        CubeBox.Data d = m.cubeData;
+        double xa = d.doorW / 2.0;
+        double xb = xa + CubeBox.GAP_CM;
+        double y0 = d.doorCy - d.doorH / 2.0;
+        double y1 = d.doorCy + d.doorH / 2.0;
+        Gap g = new Gap();
+        g.ux = 0.0;
+        g.uy = 1.0;
+        g.nx = -1.0;
+        g.ny = 0.0;
+        g.sgn = -1.0;
+        double s = y0 + 0.28 * (y1 - y0);
+        g.p1x = xa;
+        g.p1y = s;
+        g.p2x = xb;
+        g.p2y = s;
+        g.sizeCm = CubeBox.GAP_CM;
+        g.overlapCm = y1 - y0;
+        g.aId = -5000;
+        g.bId = -5001;
+        g.aWall = false;
+        g.bWall = true;
+        g.bucket = -5;
+        g.sLo = y0;
+        g.sHi = y1;
+        g.sCur = s;
+        g.aHalf = 0.0;
+        g.bHalf = 0.0;
+        g.oLo = -xb;
+        g.oHi = -xa;
+        return g;
     }
 
     private static Collected collect(ProjectModel m) {
@@ -270,7 +311,7 @@ public final class GapDimensions {
         List<Elem> elems = new ArrayList<>();
         int id = 0;
         for (ProjectModel.CutPiece p : m.innerSegments) {
-            if (p.solera) continue;
+            if (p.solera || p.noGap) continue;
             double dx = p.x2 - p.x1;
             double dy = p.y2 - p.y1;
             double len = Math.hypot(dx, dy);
@@ -445,9 +486,11 @@ public final class GapDimensions {
 
     /** Cotas automaticas: las de los espacios entre postes y, en todos los diseños, las medidas exteriores. */
     public static List<Gap> compute(ProjectModel m) {
-        // Cubo / cajon: sus medidas van en la lista y en el cuadro de datos (no hay luces entre barrotes).
-        if (m.shape.isCube()) return new ArrayList<>();
+        // Cubo / cajon: cotas de la cara en turno (delantera o trasera, ver CubeBox.useFace): luces del interior
+        // dibujado con el pincel, la luz de 1/8" entre puerta y marco y las medidas exteriores.
         List<Gap> result = computeInterior(m);
+        Gap dg = cubeDoorGap(m);
+        if (dg != null) result.add(dg);
         addExteriorGaps(m, result);
         return result;
     }
@@ -455,33 +498,65 @@ public final class GapDimensions {
     /** Medidas exteriores del diseño: ancho total (abajo) y alto total (a la derecha). */
     private static void addExteriorGaps(ProjectModel m, List<Gap> out) {
         if (m == null) return;
-        double minX = Double.MAX_VALUE;
-        double minY = Double.MAX_VALUE;
-        double maxX = -Double.MAX_VALUE;
-        double maxY = -Double.MAX_VALUE;
+        double[][] bb = exteriorBounds(m);
+        double[] body = bb[0];
+        double[] all = bb[1];
+        if (body[2] - body[0] > 0.5) out.add(exteriorFor(m, 1));
+        if (body[3] - body[1] > 0.5) out.add(exteriorFor(m, 3));
+        // Con piezas fuera del cuerpo (patas o parrilla del cubo): la altura total va del lado izquierdo.
+        if (all[3] - body[3] > 0.5 || body[1] - all[1] > 0.5) out.add(exteriorFor(m, 2));
+    }
+
+    /**
+     * Cuerpo (sin piezas marcadas aparte: patas y parrilla del cubo) y todo el dibujo: {{minX, minY, maxX, maxY},
+     * {minX, minY, maxX, maxY}}. Sin piezas con contorno: el marco segun sus medidas.
+     */
+    private static double[][] exteriorBounds(ProjectModel m) {
+        double[] body = {Double.MAX_VALUE, Double.MAX_VALUE, -Double.MAX_VALUE, -Double.MAX_VALUE};
+        double[] all = {Double.MAX_VALUE, Double.MAX_VALUE, -Double.MAX_VALUE, -Double.MAX_VALUE};
         boolean any = false;
         if (m.outerSegments != null) {
             for (ProjectModel.CutPiece seg : m.outerSegments) {
                 if (seg.contour2D == null) continue;
                 for (double[] pt : seg.contour2D) {
+                    grow(all, pt);
+                    if (seg.noGap) continue;
                     any = true;
-                    minX = Math.min(minX, pt[0]);
-                    maxX = Math.max(maxX, pt[0]);
-                    minY = Math.min(minY, pt[1]);
-                    maxY = Math.max(maxY, pt[1]);
+                    grow(body, pt);
                 }
             }
         }
         if (!any) {
             double w = Math.max(10.0, m.widthCm + (m.isOuterMeasure ? 0.0 : 2.0 * m.frameFaceCm));
             double h = Math.max(10.0, m.heightCm + (m.isOuterMeasure ? 0.0 : 2.0 * m.frameFaceCm));
-            minX = -w / 2.0;
-            maxX = w / 2.0;
-            minY = -h / 2.0;
-            maxY = h / 2.0;
+            body = new double[]{-w / 2.0, -h / 2.0, w / 2.0, h / 2.0};
+            all = body.clone();
         }
-        if (maxX - minX > 0.5) out.add(Gap.exteriorGap(minX, minY, maxX, maxY, 1));
-        if (maxY - minY > 0.5) out.add(Gap.exteriorGap(minX, minY, maxX, maxY, 3));
+        return new double[][]{body, all};
+    }
+
+    private static void grow(double[] b, double[] pt) {
+        b[0] = Math.min(b[0], pt[0]);
+        b[1] = Math.min(b[1], pt[1]);
+        b[2] = Math.max(b[2], pt[0]);
+        b[3] = Math.max(b[3], pt[1]);
+    }
+
+    /**
+     * Cota exterior de un lado (0 = arriba, 1 = abajo: ancho del marco; 3 = derecha: alto del marco; 2 = izquierda:
+     * alto total con patas / parrilla, o el alto del marco si no hay nada aparte). Las de ancho se ponen afuera de todo
+     * el dibujo para no cruzar patas ni parrilla.
+     */
+    public static Gap exteriorFor(ProjectModel m, int side) {
+        double[][] bb = exteriorBounds(m);
+        double[] b = bb[0];
+        double[] a = bb[1];
+        switch (side) {
+            case 0: return Gap.exteriorGap(b[0], a[1], b[2], a[3], 0);
+            case 1: return Gap.exteriorGap(b[0], a[1], b[2], a[3], 1);
+            case 2: return Gap.exteriorGap(Math.min(a[0], b[0]), a[1], b[2], a[3], 2);
+            default: return Gap.exteriorGap(b[0], b[1], b[2], b[3], 3);
+        }
     }
 
     /** Marco circular con relleno radial tipo pizza. */
@@ -701,6 +776,16 @@ public final class GapDimensions {
     /** Muros interiores del marco: {cx, cy, ux, uy, x1, y1, x2, y2}. */
     private static List<double[]> wallDefinitions(ProjectModel m) {
         List<double[]> out = new ArrayList<>();
+        if (m.shape.isCube()) {
+            // Cubo: el hueco de la cara en turno (el de adentro de la puerta, o el de la pared de atras).
+            double[] b = m.cubeWall;
+            if (b == null) return out;
+            out.add(new double[]{b[0], (b[1] + b[3]) / 2.0, 0, 1, b[0], b[1], b[0], b[3]});
+            out.add(new double[]{b[2], (b[1] + b[3]) / 2.0, 0, 1, b[2], b[1], b[2], b[3]});
+            out.add(new double[]{(b[0] + b[2]) / 2.0, b[1], 1, 0, b[0], b[1], b[2], b[1]});
+            out.add(new double[]{(b[0] + b[2]) / 2.0, b[3], 1, 0, b[0], b[3], b[2], b[3]});
+            return out;
+        }
         boolean door = (m.shape == ProjectModel.ShapeType.DOOR3) && m.infillType != ProjectModel.InfillType.CUSTOM_BRUSH;
         boolean box = m.shape.isBoxShape()
                 || m.infillType == ProjectModel.InfillType.CUSTOM_BRUSH;
@@ -754,5 +839,3 @@ public final class GapDimensions {
         if (ra != rb) p[rb] = ra;
     }
 }
-
-

@@ -21,6 +21,11 @@ import java.util.Map;
  *  - Interior dibujado con el pincel: en la puerta, y en las paredes (los dos lados, atras y abajo llevan el mismo
  *    diseño, estirado a cada una). Arriba no lleva nada.
  *  - Patas opcionales (material de los postes) y soleras alrededor de las patas, por fuera, repartidas parejo.
+ *  - Parrilla elevadiza con manivela (opcional, apagada por defecto): dos PTR de 1" que suben del marco de arriba
+ *    (lados izquierdo y derecho, al centro del fondo), barra larga arriba que termina en una manivela del lado derecho,
+ *    parrilla de varilla cuadrada (marco de 1/2" y varillas de 1/4") que cabe por dentro de la cara interna del marco,
+ *    cadena en Y invertida en cada lado y una guia de PTR en C de 1 1/4" (10 cm) en cada lado que corre sobre el PTR.
+ *  - Vistas para los PDF y el editor de cotas: cara delantera (la puerta) y cara trasera (vista desde atras).
  *
  * Coordenadas: centro del cubo (sin patas) en (0, 0, 0); x a la derecha, y hacia arriba, z hacia el frente
  * (el frente es z = +fondo/2).
@@ -46,6 +51,29 @@ final class CubeBox {
     static final int K_DOOR = 3;
     static final int K_LEG = 4;
     static final int K_SKIRT = 5;
+    /** Parrilla: PTR de 1" que sube, marco y varillas de la parrilla, y guias en C. */
+    static final int K_GRILL_POST = 6;
+    static final int K_GRILL_FRAME = 7;
+    static final int K_GRILL_ROD = 8;
+    static final int K_GRILL_GUIDE = 9;
+
+    /** Parrilla: PTR de 1", varilla cuadrada de 1/2" (marco) y de 1/4" (varillas), guia en C de 1 1/4" de 10 cm. */
+    static final double GRILL_POST_CM = 2.54;
+    static final double GRILL_FRAME_CM = 1.27;
+    static final double GRILL_ROD_CM = 0.635;
+    static final double GUIDE_W_CM = 3.175;
+    static final double GUIDE_H_CM = 10.0;
+    static final double GUIDE_T_CM = 0.2;
+    /** Holgura de la parrilla contra la cara interna del marco (frente y atras). */
+    static final double GRILL_CLEAR_CM = 0.5;
+    /** Barra larga de arriba (redonda lisa 5/8") y manivela. */
+    static final double GRILL_BAR_D_CM = 1.5875;
+    static final double CRANK_DROP_CM = 12.0;
+    static final double CRANK_HANDLE_CM = 10.0;
+    /** Pasos de los botones: altura de la parrilla de 2 en 2 cm y largo de los PTR de 5 en 5 cm. */
+    static final double GRILL_STEP_CM = 2.0;
+    static final double GRILL_POST_STEP_CM = 5.0;
+    static final double GRILL_POST_MAX_CM = 250.0;
 
     /** Caras donde se dibuja: 0 = puerta, 1 = lado izquierdo, 2 = lado derecho, 3 = atras, 4 = abajo. */
     static final String[] PANEL_NAMES = {"puerta", "lado izquierdo", "lado derecho", "parte de atrás", "parte de abajo"};
@@ -80,6 +108,24 @@ final class CubeBox {
         int member = -1;
     }
 
+    /** Parrilla elevadiza (medidas en cm; x = distancia al centro en cada lado). */
+    static final class Grill {
+        /** PTR de 1": cara de adentro y de afuera (|x|), de abajo a arriba (y) y su largo. */
+        double postIn, postOut, postY0, postY1, postLen;
+        /** Guia en C: cara de afuera de la espalda (|x|, es la orilla de la parrilla) y punta de las alas (|x|). */
+        double guideBack, guideTip;
+        /** Parrilla: ancho, fondo, parte de abajo (y) y altura sobre el cubo (de la cara de arriba del marco). */
+        double gw, gd, y0, height, minHeight, maxHeight;
+        /** Varillas: cantidad, luz libre entre ellas y su largo. */
+        int bars;
+        int maxBars;
+        double barGap, rodLen;
+        /** Barra larga: altura del eje y puntas (x); la manivela sale de la punta derecha. */
+        double barY, barX0, barX1;
+        /** Cadenas: 2 por lado (de la barra a la Y, y de la Y a las dos esquinas). Cada una: {x, y, z} por punto. */
+        final List<double[][]> chains = new ArrayList<>();
+    }
+
     static final class Data {
         double W, H, D;
         /** Poste: a lo ancho (x) y a lo hondo (z). */
@@ -106,6 +152,20 @@ final class CubeBox {
         /** Piezas del interior agrupadas por largo, cortes y material (para la lista). */
         final Map<String, ProjectModel.CutPiece> innerRows = new LinkedHashMap<>();
         String info = "";
+        /** Parrilla elevadiza (null = no lleva). */
+        Grill grill;
+        /** Vistas para los PDF: cara delantera (la de siempre) y cara trasera (vista desde atras). */
+        List<ProjectModel.CutPiece> frontOuter, frontInner;
+        final List<ProjectModel.CutPiece> backOuter = new ArrayList<>();
+        final List<ProjectModel.CutPiece> backInner = new ArrayList<>();
+        /** Hueco de cada cara para las cotas {minX, minY, maxX, maxY}. */
+        double[] frontWall, backWall;
+        /** Interior: piezas de la puerta y de la cara de atras (para las vistas) y numero de cada renglon. */
+        final List<ProjectModel.CutPiece> doorPieces = new ArrayList<>();
+        final List<ProjectModel.CutPiece> backPieces = new ArrayList<>();
+        final Map<String, String> rowLabel = new LinkedHashMap<>();
+        /** Numero de cada pieza de la puerta en la lista: travesaño, vertical, horizontal y vertical de la puerta. */
+        String headLbl = "", jambLbl = "", doorHLbl = "", doorVLbl = "";
 
         /** Piso (abajo de las patas, o del marco de abajo si no hay patas). */
         double floorY() {
@@ -287,10 +347,19 @@ final class CubeBox {
         d.panels[4] = panel(4, d.W - 2.0 * d.fd, d.D - 2.0 * d.fd, new double[]{0.0, -hh + d.fc / 2.0, 0.0},
                 new double[]{1, 0, 0}, new double[]{0, 0, 1}, new double[]{0, -1, 0});
 
+        // ---- Parrilla elevadiza con manivela (opcional) ----
+        if (m.cubeGrillOn) buildGrill(m, d);
+
+        // La chapa de la puerta (y su base) se acomoda antes del interior: las piezas de la puerta que pasarian por
+        // detras de la base se parten o se acortan para topar con ella.
+        m.cubeData = d;
+        Hardware.compute(m);
+
         List<ProjectModel.CutPiece> doorPieces = buildInfill(m, d);
 
         addCutRows(m, d);
         buildFrontView(m, d, doorPieces);
+        buildBackView(m, d);
 
         StringBuilder info = new StringBuilder();
         info.append(String.format(Locale.US, "Cubo %s x %s x %s (ancho x alto x fondo, exterior)",
@@ -313,6 +382,13 @@ final class CubeBox {
             if (d.heads) info.append("travesaños");
             info.append(" del mismo material");
         }
+        info.append("\nLuz entre la puerta y el marco del cubo: 1/8\" (0.32 cm) por lado");
+        if (d.grill != null) {
+            Grill gr = d.grill;
+            info.append(String.format(Locale.US,
+                    "\nParrilla elevadiza: %s x %s, %d varillas (luz %s), a %s sobre el cubo | PTR de 1\" de %s",
+                    len(m, gr.gw), len(m, gr.gd), gr.bars, len(m, gr.barGap), len(m, gr.height), len(m, gr.postLen)));
+        }
         d.info = info.toString();
         m.cubeData = d;
         if (m.customStrokes.isEmpty()) {
@@ -327,14 +403,19 @@ final class CubeBox {
     /** Interior del pincel: la puerta y las 4 paredes (mismo diseño). Devuelve las piezas de la puerta (para el PDF). */
     private static List<ProjectModel.CutPiece> buildInfill(ProjectModel m, Data d) {
         m.clearSpacingCm = 0.0;
-        List<ProjectModel.CutPiece> doorPieces = new ArrayList<>();
+        List<ProjectModel.CutPiece> doorPieces = d.doorPieces;
         if (m.customStrokes.isEmpty()) return doorPieces;
         int[] cap = {40};
+        // Base de la chapa de la puerta, en coordenadas de la cara de la puerta (centro de la puerta en y = 0).
+        double[] plate = Hardware.plateRect(m.hwData);
+        if (plate != null) plate = new double[]{plate[0], plate[1] - d.doorCy, plate[2], plate[3] - d.doorCy};
         for (int pi = 0; pi < d.panels.length; pi++) {
             Panel p = d.panels[pi];
             int face = pi == 0 ? 0 : 1;
-            List<ProjectModel.CutPiece> segs = GeometryEngine.cubePanelPieces(m, face, p.w, p.h, cap);
+            List<ProjectModel.CutPiece> segs = GeometryEngine.cubePanelPieces(m, face, p.w, p.h, cap, pi);
+            if (pi == 0 && plate != null) segs = cutByPlate(m, segs, plate);
             if (pi == 0) doorPieces.addAll(segs);
+            if (pi == 3) d.backPieces.addAll(segs);
             for (ProjectModel.CutPiece s : segs) {
                 double dx = s.x2 - s.x1;
                 double dy = s.y2 - s.y1;
@@ -366,9 +447,46 @@ final class CubeBox {
         return doorPieces;
     }
 
-    private static void addPieceRow(Data d, ProjectModel.CutPiece s) {
-        String key = (s.alt ? "A|" : "I|") + (s.spec != null ? s.spec.key() : s.profileName) + "|"
+    /**
+     * Puerta del cubo: las piezas del interior que pasarian por detras de la base de la chapa se parten (verticales:
+     * arriba y abajo de la base) o se acortan (horizontales: hasta la cara de la base).
+     */
+    private static List<ProjectModel.CutPiece> cutByPlate(ProjectModel m, List<ProjectModel.CutPiece> segs, double[] plate) {
+        List<ProjectModel.CutPiece> out = new ArrayList<>();
+        for (ProjectModel.CutPiece s : segs) {
+            List<double[]> rest = s.solera ? null
+                    : Hardware.cutByPlate(s.x1, s.y1, s.x2, s.y2, Math.max(0.25, m.faceOf(s) / 2.0), plate);
+            if (rest == null) {
+                out.add(s);
+                continue;
+            }
+            double cl = Math.hypot(s.x2 - s.x1, s.y2 - s.y1);
+            double tipEach = Math.max(0.0, s.lengthCm - cl) / 2.0;
+            for (double[] q : rest) {
+                String desc = s.cutAngles == null || s.cutAngles.isEmpty() ? Hardware.PLATE_CUT_NOTE
+                        : s.cutAngles + " | " + Hardware.PLATE_CUT_NOTE;
+                ProjectModel.CutPiece c = new ProjectModel.CutPiece(s.group, s.profileName, 1,
+                        Math.hypot(q[2] - q[0], q[3] - q[1]) + tipEach, desc, q[0], q[1], q[2], q[3]);
+                c.alt = s.alt;
+                c.spec = s.spec;
+                c.shortPost = s.shortPost;
+                c.sourceStrokeIndex = s.sourceStrokeIndex;
+                c.generatedMemberIndex = s.generatedMemberIndex;
+                c.lineId = s.lineId;
+                out.add(c);
+            }
+        }
+        return out;
+    }
+
+    /** Clave del renglon de la lista: mismo material, largo y cortes. */
+    private static String rowKey(ProjectModel.CutPiece s) {
+        return (s.alt ? "A|" : "I|") + (s.spec != null ? s.spec.key() : s.profileName) + "|"
                 + Math.round(s.lengthCm * 10.0) + "|" + s.cutAngles;
+    }
+
+    private static void addPieceRow(Data d, ProjectModel.CutPiece s) {
+        String key = rowKey(s);
         ProjectModel.CutPiece r = d.innerRows.get(key);
         if (r == null) {
             r = new ProjectModel.CutPiece("Interior", s.profileName, 0, s.lengthCm, s.cutAngles, 0, 0, 0, 0);
@@ -416,6 +534,7 @@ final class CubeBox {
             row(m, fp, 2, d.openH,
                     "Marco de la puerta: vertical | 90° tubo (0° tronz.) | Entre el marco de abajo y el de arriba",
                     "M" + k, k);
+            d.jambLbl = "M" + k;
             k++;
         }
         if (d.heads) {
@@ -424,18 +543,25 @@ final class CubeBox {
                     d.jambs ? "Marco de la puerta: travesaño | 90° tubo (0° tronz.) | Entre los verticales de la puerta"
                             : "Marco de la puerta: travesaño | 90° tubo (0° tronz.) | Entre postes",
                     "M" + k, k);
+            d.headLbl = "M" + k;
             k++;
         }
-        row(m, fp, 2, d.doorW, "Puerta: horizontal | 45° tubo (45° tronz.) en las dos puntas (inglete)", "M" + k, k);
+        row(m, fp, 2, d.doorW, "Puerta: horizontal | 45° tubo (45° tronz.) en las dos puntas (inglete) | 1/8\" de luz con el marco",
+                "M" + k, k);
+        d.doorHLbl = "M" + k;
         k++;
-        row(m, fp, 2, d.doorH, "Puerta: vertical | 45° tubo (45° tronz.) en las dos puntas (inglete)", "M" + k, k);
+        row(m, fp, 2, d.doorH, "Puerta: vertical | 45° tubo (45° tronz.) en las dos puntas (inglete) | 1/8\" de luz con el marco",
+                "M" + k, k);
+        d.doorVLbl = "M" + k;
         // Interior (pincel): numerado del mas corto al mas largo.
-        List<ProjectModel.CutPiece> inner = new ArrayList<>(d.innerRows.values());
-        java.util.Collections.sort(inner, (a, b) -> Double.compare(a.lengthCm, b.lengthCm));
+        List<Map.Entry<String, ProjectModel.CutPiece>> inner = new ArrayList<>(d.innerRows.entrySet());
+        java.util.Collections.sort(inner, (a, b) -> Double.compare(a.getValue().lengthCm, b.getValue().lengthCm));
         int n = 1;
-        for (ProjectModel.CutPiece r : inner) {
+        for (Map.Entry<String, ProjectModel.CutPiece> en : inner) {
+            ProjectModel.CutPiece r = en.getValue();
             r.number = n;
             r.label = String.valueOf(n);
+            d.rowLabel.put(en.getKey(), r.label);
             n++;
             m.cutList.add(r);
         }
@@ -453,6 +579,122 @@ final class CubeBox {
             b.number = 2;
             m.cutList.add(b);
         }
+        if (d.grill != null) addGrillRows(m, d.grill);
+    }
+
+    /** Renglones de la parrilla elevadiza (grupo "Parrilla"). La cadena y la manivela van sin medida. */
+    private static void addGrillRows(ProjectModel m, Grill g) {
+        grillRow(m, "PTR 1\" x 1\"", 2, g.postLen,
+                "PTR de 1\" que sube del cubo | Lados izquierdo y derecho, al centro del fondo | Parado y soldado encima del marco de arriba (al centro de su ancho) | Corte recto 90° (0° tronz.)",
+                "G1", 1);
+        grillRow(m, "Barra redonda lisa 5/8\"", 1, g.barX1 - g.barX0,
+                "Barra larga de arriba (representación): atraviesa los dos PTR | Del lado derecho termina en la manivela",
+                "G2", 2);
+        grillRow(m, "Varilla cuadrada 1/2\"", 2, g.gw,
+                "Marco de la parrilla: frente y atrás | 45° (45° tronz.) en las dos puntas (inglete)", "G3", 3);
+        grillRow(m, "Varilla cuadrada 1/2\"", 2, g.gd,
+                "Marco de la parrilla: lados | 45° (45° tronz.) en las dos puntas (inglete)", "G4", 4);
+        grillRow(m, "Varilla cuadrada 1/4\"", g.bars, g.rodLen,
+                String.format(Locale.US, "Varillas de la parrilla | Corte recto 90° (0° tronz.) | De lado a lado del marco de la parrilla, repartidas parejo (luz libre %s)",
+                        len(m, g.barGap)), "G5", 5);
+        grillRow(m, "PTR en C 1 1/4\"", 2, GUIDE_H_CM,
+                "Guía de la parrilla, parada en vertical (una por lado) | La espalda de la C pegada a la orilla de la parrilla por dentro; las alas abrazan por adelante y por detrás el PTR de 1\" | Lo abierto de la C hacia afuera",
+                "G6", 6);
+        grillRow(m, "Cadena", 2, 0.0, "Cadena en Y invertida (un tramo por lado): de la barra a las dos esquinas de la parrilla de ese lado",
+                "G7", 7);
+        grillRow(m, "Manivela", 1, 0.0, "Manivela sencilla doblada, en la punta derecha de la barra larga", "G8", 8);
+    }
+
+    private static void grillRow(ProjectModel m, String profile, int qty, double len, String desc, String label, int number) {
+        ProjectModel.CutPiece p = new ProjectModel.CutPiece("Parrilla", profile, qty, len, desc, 0, 0, 0, 0);
+        p.label = label;
+        p.number = number;
+        m.cutList.add(p);
+    }
+
+    /**
+     * Parrilla elevadiza: PTR de 1" parados encima del marco de arriba (lados izquierdo y derecho, al centro
+     * del fondo), guias en C que corren sobre ellos, parrilla por dentro de la cara interna del marco, barra larga con
+     * manivela y cadenas en Y invertida.
+     */
+    private static void buildGrill(ProjectModel m, Data d) {
+        double hw = d.W / 2.0;
+        double hh = d.H / 2.0;
+        double hd = d.D / 2.0;
+        Grill g = new Grill();
+        double inX = hw - d.fd;                         // cara interna de los lados del marco de arriba
+        double inZ = hd - Math.max(d.fd, d.pd);         // cara interna del frente y de atras
+        // PTR de 1" ENCIMA del marco de arriba: parado sobre la cara de arriba de los lados, al centro de su ancho.
+        double railMid = hw - d.fd / 2.0;
+        g.postOut = railMid + GRILL_POST_CM / 2.0;
+        g.postIn = railMid - GRILL_POST_CM / 2.0;
+        // Guia en C: la espalda junto al PTR (con holgura) y pegada a la orilla de la parrilla, que no pasa de la cara
+        // interna del marco; las alas abrazan el PTR por adelante y por detras, lo abierto hacia afuera.
+        g.guideBack = Math.min(inX, g.postIn - GUIDE_T_CM - 0.3);
+        g.guideTip = g.guideBack + GUIDE_W_CM;
+        g.gw = 2.0 * g.guideBack;
+        g.gd = 2.0 * (inZ - GRILL_CLEAR_CM);
+        if (g.gw < 10.0 || g.gd < 10.0) return; // el cubo es demasiado chico para la parrilla
+        double minPost = GUIDE_H_CM + 12.0;
+        g.postLen = Math.max(minPost, Math.min(GRILL_POST_MAX_CM, m.cubeGrillPostCm));
+        g.postY0 = hh;
+        g.postY1 = g.postY0 + g.postLen;
+        g.barY = g.postY1 - 3.0;
+        g.barX0 = -g.postOut - 3.0;
+        g.barX1 = g.postOut + 4.0;
+        g.minHeight = 0.0;
+        g.maxHeight = Math.max(0.0, g.barY - GRILL_BAR_D_CM / 2.0 - 6.0 - GUIDE_H_CM - hh);
+        g.height = Math.max(g.minHeight, Math.min(g.maxHeight, m.cubeGrillHeightCm));
+        g.y0 = hh + g.height;
+        double f = GRILL_FRAME_CM;
+        double gdIn = g.gd - 2.0 * f;
+        g.maxBars = Math.max(1, (int) Math.floor((gdIn - 1.0) / (GRILL_ROD_CM + 1.0)));
+        g.bars = Math.max(1, Math.min(g.maxBars, m.cubeGrillBars));
+        g.barGap = (gdIn - g.bars * GRILL_ROD_CM) / (g.bars + 1.0);
+        g.rodLen = g.gw - 2.0 * f;
+
+        // PTR de 1" que suben (parados y soldados encima del marco de arriba).
+        for (int s = -1; s <= 1; s += 2) {
+            d.parts.add(box(K_GRILL_POST, 'y', s * g.postIn, s * g.postOut, g.postY0, g.postY1,
+                    -GRILL_POST_CM / 2.0, GRILL_POST_CM / 2.0));
+        }
+        // Marco de la parrilla (varilla cuadrada de 1/2") y varillas de 1/4" (de lado a lado, repartidas parejo).
+        double y0 = g.y0;
+        double hx = g.gw / 2.0;
+        double hz = g.gd / 2.0;
+        for (int s = -1; s <= 1; s += 2) {
+            d.parts.add(box(K_GRILL_FRAME, 'x', -hx, hx, y0, y0 + f, s * hz, s * (hz - f)));
+            d.parts.add(box(K_GRILL_FRAME, 'z', s * hx, s * (hx - f), y0, y0 + f, -hz + f, hz - f));
+        }
+        for (int i = 0; i < g.bars; i++) {
+            double zc = -gdIn / 2.0 + g.barGap * (i + 1) + GRILL_ROD_CM * (i + 0.5);
+            d.parts.add(box(K_GRILL_ROD, 'x', -hx + f, hx - f, y0 + f - GRILL_ROD_CM, y0 + f,
+                    zc - GRILL_ROD_CM / 2.0, zc + GRILL_ROD_CM / 2.0));
+        }
+        // Guias en C: espalda pegada a la orilla de la parrilla, alas abrazando el PTR por adelante y por detras,
+        // lo abierto hacia afuera.
+        double t = GUIDE_T_CM;
+        double gz = GUIDE_W_CM / 2.0;
+        for (int s = -1; s <= 1; s += 2) {
+            double xb = s * g.guideBack;
+            d.parts.add(box(K_GRILL_GUIDE, 'y', xb, xb + s * t, y0, y0 + GUIDE_H_CM, -gz, gz));
+            d.parts.add(box(K_GRILL_GUIDE, 'y', xb, s * g.guideTip, y0, y0 + GUIDE_H_CM, gz - t, gz));
+            d.parts.add(box(K_GRILL_GUIDE, 'y', xb, s * g.guideTip, y0, y0 + GUIDE_H_CM, -gz, -gz + t));
+        }
+        // Cadenas en Y invertida: de la barra baja a la Y y se abre a las dos esquinas de la parrilla de ese lado.
+        double top = g.barY - GRILL_BAR_D_CM / 2.0;
+        double yTopG = y0 + f;
+        for (int s = -1; s <= 1; s += 2) {
+            double xc = s * (g.guideBack - 1.2);
+            double yj = Math.min(yTopG + 0.45 * hz, top - 3.0);
+            if (yj < yTopG + 2.0) yj = (top + yTopG) / 2.0;
+            double xe = s * (hx - f / 2.0);
+            double ze = hz - f / 2.0;
+            g.chains.add(new double[][]{{xc, top, 0.0}, {xc, yj, 0.0}});
+            g.chains.add(new double[][]{{xc, yj, 0.0}, {xe, yTopG, ze}});
+            g.chains.add(new double[][]{{xc, yj, 0.0}, {xe, yTopG, -ze}});
+        }
+        d.grill = g;
     }
 
     private static double[][] rect(double x0, double y0, double x1, double y1) {
@@ -461,8 +703,90 @@ final class CubeBox {
         return new double[][]{{ax, ay}, {bx, ay}, {bx, by}, {ax, by}};
     }
 
-    /** Vista de frente (para el PDF): postes y marcos del frente como "marco"; puerta, su marco y su interior aparte. */
-    private static void buildFrontView(ProjectModel m, Data d, List<ProjectModel.CutPiece> doorPieces) {
+    private static ProjectModel.CutPiece viewPiece(String group, String profile, double len, String desc,
+                                                   double x0, double y0, double x1, double y1, String label, int number) {
+        boolean vert = Math.abs(y1 - y0) >= Math.abs(x1 - x0);
+        double cx = (x0 + x1) / 2.0;
+        double cy = (y0 + y1) / 2.0;
+        ProjectModel.CutPiece p = new ProjectModel.CutPiece(group, profile, 1, len, desc,
+                vert ? cx : Math.min(x0, x1), vert ? Math.min(y0, y1) : cy,
+                vert ? cx : Math.max(x0, x1), vert ? Math.max(y0, y1) : cy);
+        p.contour2D = rect(x0, y0, x1, y1);
+        p.label = label == null ? "" : label;
+        p.number = number;
+        return p;
+    }
+
+    private static int numOf(String label) {
+        if (label == null) return 0;
+        String dg = label.replaceAll("[^0-9]", "");
+        if (dg.isEmpty()) return 0;
+        try {
+            return Integer.parseInt(dg);
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    /**
+     * Parrilla vista de frente (sx = 1) o desde atras (sx = -1, x al reves): PTR, guias, la parrilla de canto, barra,
+     * manivela y cadenas. Van primero en la lista del marco para que el marco del cubo se dibuje encima.
+     */
+    private static void addGrillView(ProjectModel m, Data d, List<ProjectModel.CutPiece> out, double sx) {
+        Grill g = d.grill;
+        if (g == null) return;
+        int dark = 0xFF64748B;
+        int steel = 0xFF94A3B8;
+        int chain = 0xFF475569;
+        List<ProjectModel.CutPiece> l = new ArrayList<>();
+        for (int s = -1; s <= 1; s += 2) {
+            ProjectModel.CutPiece p = viewPiece("Marco", "PTR 1\" x 1\"", g.postLen, "PTR de la parrilla",
+                    sx * s * g.postIn, g.postY0, sx * s * g.postOut, g.postY1, s < 0 ? "G1" : "", s < 0 ? 1 : 0);
+            p.drawColor = dark;
+            l.add(p);
+        }
+        // Cadenas (de frente se ve la de la barra a la Y y la de la Y a la esquina).
+        for (double[][] ch : g.chains) {
+            double ax = sx * ch[0][0], ay = ch[0][1];
+            double bx = sx * ch[1][0], by = ch[1][1];
+            double dx = bx - ax, dy = by - ay;
+            double ln = Math.hypot(dx, dy);
+            if (ln < 0.2) continue;
+            double nx = -dy / ln * 0.4, ny = dx / ln * 0.4;
+            ProjectModel.CutPiece c = new ProjectModel.CutPiece("Marco", "Cadena", 1, 0.0, "Cadena", ax, ay, bx, by);
+            c.contour2D = new double[][]{{ax + nx, ay + ny}, {bx + nx, by + ny}, {bx - nx, by - ny}, {ax - nx, ay - ny}};
+            c.drawColor = chain;
+            l.add(c);
+        }
+        for (int s = -1; s <= 1; s += 2) {
+            ProjectModel.CutPiece p = viewPiece("Marco", "PTR en C 1 1/4\"", GUIDE_H_CM, "Guía en C",
+                    sx * s * g.guideBack, g.y0, sx * s * g.guideTip, g.y0 + GUIDE_H_CM, s > 0 ? "G6" : "", s > 0 ? 6 : 0);
+            p.drawColor = steel;
+            l.add(p);
+        }
+        ProjectModel.CutPiece gr = viewPiece("Marco", "Varilla cuadrada 1/2\"", g.gw, "Parrilla",
+                -g.gw / 2.0, g.y0, g.gw / 2.0, g.y0 + GRILL_FRAME_CM, "G3", 3);
+        gr.drawColor = steel;
+        l.add(gr);
+        double r = GRILL_BAR_D_CM / 2.0;
+        ProjectModel.CutPiece bar = viewPiece("Marco", "Barra redonda lisa 5/8\"", g.barX1 - g.barX0, "Barra",
+                sx * g.barX0, g.barY - r, sx * g.barX1, g.barY + r, "G2", 2);
+        bar.drawColor = dark;
+        l.add(bar);
+        ProjectModel.CutPiece cv = viewPiece("Marco", "Manivela", 0.0, "Manivela",
+                sx * (g.barX1 - r), g.barY - CRANK_DROP_CM, sx * (g.barX1 + r), g.barY + r, "G8", 8);
+        cv.drawColor = dark;
+        l.add(cv);
+        ProjectModel.CutPiece chh = viewPiece("Marco", "Manivela", 0.0, "Manivela",
+                sx * g.barX1, g.barY - CRANK_DROP_CM - r, sx * (g.barX1 + CRANK_HANDLE_CM), g.barY - CRANK_DROP_CM + r, "", 0);
+        chh.drawColor = dark;
+        l.add(chh);
+        for (ProjectModel.CutPiece p : l) p.noGap = true;
+        out.addAll(0, l);
+    }
+
+    /** Postes, patas y marcos de arriba y abajo vistos de frente (o de atras: es lo mismo). */
+    private static void addBodyView(ProjectModel m, Data d, List<ProjectModel.CutPiece> out) {
         double hw = d.W / 2.0;
         double hh = d.H / 2.0;
         for (int s = -1; s <= 1; s += 2) {
@@ -473,14 +797,16 @@ final class CubeBox {
             p.contour2D = rect(xa, -hh + d.fc, xb, hh - d.fc);
             p.label = "P1";
             p.number = 1;
-            m.outerSegments.add(p);
+            out.add(p);
             if (d.leg > 0.0) {
                 ProjectModel.CutPiece lg = new ProjectModel.CutPiece("Marco", m.postSpec().profileName, 1, d.leg,
                         "Pata", (xa + xb) / 2.0, -hh - d.leg, (xa + xb) / 2.0, -hh);
                 lg.contour2D = rect(xa, -hh - d.leg, xb, -hh);
                 lg.label = "P2";
                 lg.number = 2;
-                m.outerSegments.add(lg);
+                // Las patas no cuentan en la medida exterior del marco (van en la altura total).
+                lg.noGap = true;
+                out.add(lg);
             }
         }
         for (int s = -1; s <= 1; s += 2) {
@@ -488,12 +814,19 @@ final class CubeBox {
             double yb = s * (hh - d.fc);
             ProjectModel.CutPiece p = new ProjectModel.CutPiece("Marco", m.frameProfileName, 1, d.W,
                     "Marco", -hw, (ya + yb) / 2.0, hw, (ya + yb) / 2.0);
-            // Inglete en las dos esquinas (visto de frente se ve como trapecio).
-            p.contour2D = new double[][]{{-hw, ya}, {hw, ya}, {hw - d.fc, yb}, {-hw + d.fc, yb}};
+            // Visto de frente el marco de arriba / abajo es un rectangulo completo (el inglete esta en la esquina de
+            // arriba, entre el frente y el lado; no se ve de frente).
+            p.contour2D = rect(-hw, ya, hw, yb);
             p.label = "M1";
             p.number = 1;
-            m.outerSegments.add(p);
+            out.add(p);
         }
+    }
+
+    /** Vista de frente (para el PDF): postes y marcos del frente como "marco"; puerta, su marco y su interior aparte. */
+    private static void buildFrontView(ProjectModel m, Data d, List<ProjectModel.CutPiece> doorPieces) {
+        addBodyView(m, d, m.outerSegments);
+        addGrillView(m, d, m.outerSegments, 1.0);
         for (Part pt : d.parts) {
             if (pt.kind != K_DOOR_FRAME && pt.kind != K_DOOR) continue;
             boolean vert = pt.axis == 'y';
@@ -504,6 +837,7 @@ final class CubeBox {
                     pt.kind == K_DOOR ? "Puerta" : "Marco de la puerta",
                     vert ? cxm : Math.min(pt.x0, pt.x1), vert ? Math.min(pt.y0, pt.y1) : cym,
                     vert ? cxm : Math.max(pt.x0, pt.x1), vert ? Math.max(pt.y0, pt.y1) : cym);
+            String lbl;
             if (pt.kind == K_DOOR) {
                 double ax = Math.min(pt.x0, pt.x1), bx = Math.max(pt.x0, pt.x1);
                 double ay = Math.min(pt.y0, pt.y1), by = Math.max(pt.y0, pt.y1);
@@ -514,18 +848,88 @@ final class CubeBox {
                 else if (!vert) p.contour2D = new double[][]{{ax + f, ay}, {bx - f, ay}, {bx, by}, {ax, by}};
                 else if (left) p.contour2D = new double[][]{{ax, ay}, {bx, ay + f}, {bx, by - f}, {ax, by}};
                 else p.contour2D = new double[][]{{ax, ay + f}, {bx, ay}, {bx, by}, {ax, by - f}};
+                // Un numero por tipo de pieza (el de abajo y el de la izquierda).
+                lbl = (!vert && bottom) ? d.doorHLbl : (left ? d.doorVLbl : "");
             } else {
                 p.contour2D = rect(pt.x0, pt.y0, pt.x1, pt.y1);
+                boolean first = vert ? Math.min(pt.x0, pt.x1) < 0 : Math.min(pt.y0, pt.y1) < d.doorCy;
+                lbl = first ? (vert ? d.jambLbl : d.headLbl) : "";
             }
             p.widthCm = d.fc;
+            p.noGap = true;
+            p.drawColor = 0xFFCBD5E1;
+            p.label = lbl;
+            p.number = numOf(lbl);
             m.innerSegments.add(p);
         }
         // Interior de la puerta (pincel), en su lugar de la vista de frente.
         for (ProjectModel.CutPiece s : doorPieces) {
+            String lb = d.rowLabel.get(rowKey(s));
             s.y1 += d.doorCy;
             s.y2 += d.doorCy;
             s.contour2D = null;
+            s.label = lb == null ? "" : lb;
+            s.number = numOf(lb);
             m.innerSegments.add(s);
+        }
+        double hx = d.doorW / 2.0 - d.fc;
+        double hy = d.doorH / 2.0 - d.fc;
+        d.frontWall = new double[]{-hx, d.doorCy - hy, hx, d.doorCy + hy};
+        d.frontOuter = m.outerSegments;
+        d.frontInner = m.innerSegments;
+        m.cubeWall = d.frontWall;
+        m.cubeViewFace = 0;
+    }
+
+    /** Vista de la cara de atras, como se ve parado detras del cubo: postes, marcos, interior y parrilla. */
+    private static void buildBackView(ProjectModel m, Data d) {
+        d.backOuter.clear();
+        d.backInner.clear();
+        addBodyView(m, d, d.backOuter);
+        addGrillView(m, d, d.backOuter, -1.0);
+        for (ProjectModel.CutPiece s : d.backPieces) {
+            String lb = d.rowLabel.get(rowKey(s));
+            ProjectModel.CutPiece c = new ProjectModel.CutPiece(s.group, s.profileName, 1, s.lengthCm, s.cutAngles,
+                    s.x1, s.y1, s.x2, s.y2);
+            c.alt = s.alt;
+            c.spec = s.spec;
+            c.solera = s.solera;
+            c.shortPost = s.shortPost;
+            c.lineId = s.lineId;
+            c.sourceStrokeIndex = s.sourceStrokeIndex;
+            c.generatedMemberIndex = s.generatedMemberIndex;
+            c.label = lb == null ? "" : lb;
+            c.number = numOf(lb);
+            d.backInner.add(c);
+        }
+        d.backWall = new double[]{-d.openW / 2.0, -d.openH / 2.0, d.openW / 2.0, d.openH / 2.0};
+    }
+
+    /**
+     * Pone la cara que van a ver los PDF y el editor de cotas: 0 = delantera (la de siempre), 1 = trasera. Siempre se
+     * debe regresar a la 0 al terminar (los demas calculos usan la delantera).
+     */
+    /** Cotas de la vista desde arriba que salen solas: ancho (arriba) y fondo (a la derecha). */
+    static java.util.List<Integer> defaultTopDims() {
+        java.util.List<Integer> l = new ArrayList<>();
+        l.add(0);
+        l.add(3);
+        return l;
+    }
+
+        static void useFace(ProjectModel m, int face) {
+        Data d = m.cubeData;
+        if (d == null || d.frontOuter == null) return;
+        if (face == 1) {
+            m.outerSegments = d.backOuter;
+            m.innerSegments = d.backInner;
+            m.cubeWall = d.backWall;
+            m.cubeViewFace = 1;
+        } else {
+            m.outerSegments = d.frontOuter;
+            m.innerSegments = d.frontInner;
+            m.cubeWall = d.frontWall;
+            m.cubeViewFace = 0;
         }
     }
 }
