@@ -1648,14 +1648,6 @@
                 android:textStyle="bold"
                 android:layout_marginTop="10dp" />
 
-            <CheckBox
-                android:id="@+id/cbCubeGrill"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="Parrilla elevadiza con manivela (viendo el cubo desde arriba, los botones de abajo de la vista mueven la parrilla)"
-                android:textColor="#E2E8F0"
-                android:visibility="gone" />
-
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

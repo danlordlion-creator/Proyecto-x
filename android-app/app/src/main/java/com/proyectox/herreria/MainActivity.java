@@ -291,8 +291,6 @@ public class MainActivity extends AppCompatActivity {
     private TextView tvSkirtCount, tvSkirtFloor;
     private EditText etSkirtPrice;
     private MaterialPicker skirtPicker;
-    /** Cubo: parrilla elevadiza con manivela. */
-    private CheckBox cbCubeGrill;
     /** Postes de anclaje del barandal / pasamanos: cantidad y material propio. */
     private View llPostBlock, llPostMat;
     private Button btnPostMinus, btnPostPlus;
@@ -446,7 +444,6 @@ public class MainActivity extends AppCompatActivity {
         btnTiltMinus = findViewById(R.id.btnTiltMinus);
         btnTiltPlus = findViewById(R.id.btnTiltPlus);
         llSkirtBlock = findViewById(R.id.llSkirtBlock);
-        cbCubeGrill = findViewById(R.id.cbCubeGrill);
         tvSense1Label = findViewById(R.id.tvSense1Label);
         llSecondRow = findViewById(R.id.llSecondRow);
         tvSkirtCount = findViewById(R.id.tvSkirtCount);
@@ -589,50 +586,6 @@ public class MainActivity extends AppCompatActivity {
         } else if (hasSolera) {
             tvSoleraDist.setText(LocalizationHelper.formatShortLength(Math.max(0.0, model.soleraDistCm), model.unitSystem));
         }
-
-        // Cubo: renglon de grupos solo cuando ya hay algo dibujado (antes es el tamaño de la puerta).
-        if (model.shape.isCube()) {
-            int sb = model.customStrokes.isEmpty() ? View.GONE : View.VISIBLE;
-            btnStrokeMinus.setVisibility(sb);
-            btnStrokePlus.setVisibility(sb);
-            tvStrokeCount.setVisibility(sb);
-            llPostRow.setVisibility(View.VISIBLE);
-        }
-        // Parrilla elevadiza vista desde arriba: los botones obedecen a la parrilla (varillas, altura, largo de los PTR).
-        if (grillTurn()) {
-            CubeBox.Data cd = model.cubeData;
-            tvBrushStrokeLabel.setText("Parrilla: varillas / altura");
-            tvStrokeCount.setText(String.valueOf(cd != null ? cd.grillRods : model.cubeGrillRods));
-            btnStrokeMinus.setVisibility(View.VISIBLE);
-            btnStrokePlus.setVisibility(View.VISIBLE);
-            tvStrokeCount.setVisibility(View.VISIBLE);
-            btnTiltMinus.setText("-");
-            btnTiltPlus.setText("+");
-            double gh = cd != null ? cd.grillY - cd.H / 2.0 : model.cubeGrillHeightCm;
-            tvTiltAngle.setText(LocalizationHelper.formatShortLength(gh, model.unitSystem));
-            tvShortLabel.setText("Largo de los PTR (sobre el cubo):");
-            tvShortLen.setText(LocalizationHelper.formatShortLength(cd != null ? cd.grillPost : model.cubeGrillPostCm,
-                    model.unitSystem));
-            btnShortMinus.setAlpha(1f);
-            btnShortPlus.setAlpha(1f);
-            // Lo del pincel no aplica a la parrilla.
-            llPostRow.setVisibility(View.GONE);
-        }
-    }
-
-    /** Cubo con parrilla, visto desde arriba: los botones de abajo de la vista mueven la parrilla. */
-    private boolean grillTurn() {
-        return model.shape.isCube() && model.cubeGrillOn && workshop3DView.isLookingDown();
-    }
-
-    /** Parrilla: varillas (+/-1), altura sobre el cubo y largo de los PTR (de 5 en 5 cm). */
-    private void changeGrill(int rods, int height, int post) {
-        model.cubeGrillRods = Math.max(2, Math.min(60, model.cubeGrillRods + rods));
-        model.cubeGrillPostCm = Math.max(25.0, Math.min(200.0, model.cubeGrillPostCm + post * CubeBox.GRILL_STEP_CM));
-        double max = CubeBox.grillMaxCm(model.cubeGrillPostCm);
-        model.cubeGrillHeightCm = Math.max(CubeBox.grillMinCm(),
-                Math.min(max, model.cubeGrillHeightCm + height * CubeBox.GRILL_STEP_CM));
-        recalculateAll();
     }
 
     private ProjectModel.CustomStroke soleraTurnStroke() {
@@ -1362,10 +1315,6 @@ public class MainActivity extends AppCompatActivity {
         });
 
         findViewById(R.id.btnStrokeMinus).setOnClickListener(v -> {
-            if (grillTurn()) {
-                changeGrill(-1, 0, 0);
-                return;
-            }
             if (model.shape.isHelical()) {
                 changeStepBars(-1);
                 return;
@@ -1385,10 +1334,6 @@ public class MainActivity extends AppCompatActivity {
         });
 
         findViewById(R.id.btnStrokePlus).setOnClickListener(v -> {
-            if (grillTurn()) {
-                changeGrill(1, 0, 0);
-                return;
-            }
             if (model.shape.isHelical()) {
                 changeStepBars(1);
                 return;
@@ -1416,10 +1361,6 @@ public class MainActivity extends AppCompatActivity {
         });
 
         findViewById(R.id.btnTiltMinus).setOnClickListener(v -> {
-            if (grillTurn()) {
-                changeGrill(0, -1, 0);
-                return;
-            }
             if (model.shape.isHelical()) {
                 changeHelTilt(-5.0);
                 return;
@@ -1442,10 +1383,6 @@ public class MainActivity extends AppCompatActivity {
         });
 
         findViewById(R.id.btnTiltPlus).setOnClickListener(v -> {
-            if (grillTurn()) {
-                changeGrill(0, 1, 0);
-                return;
-            }
             if (model.shape.isHelical()) {
                 changeHelTilt(5.0);
                 return;
@@ -1678,16 +1615,6 @@ public class MainActivity extends AppCompatActivity {
             recalculateAll();
         });
         // Al soltar en la vista 3D: se pega al lado mas cercano (la chapa ademas toma la altura donde se solto).
-        // Cubo con parrilla: al girar la vista, los botones siguen a la parrilla (vista desde arriba) o al cubo.
-        workshop3DView.setOnViewTurned(this::syncStrokeControls);
-        cbCubeGrill.setOnCheckedChangeListener((b, c) -> {
-            model.cubeGrillOn = c;
-            if (!syncingInputs) recalculateAll();
-            if (c) {
-                Toast.makeText(this, "Gira el cubo para verlo desde arriba: los botones de abajo de la vista mueven la parrilla",
-                        Toast.LENGTH_LONG).show();
-            }
-        });
         workshop3DView.setOnHardwareDrop((lock, x, y) -> {
             int side = Hardware.nearestSide(model, x, y, lock);
             if (lock) {
@@ -1789,7 +1716,6 @@ public class MainActivity extends AppCompatActivity {
         llPostRow.setVisibility(gone);
         llShortRow.setVisibility(gone);
         etDepthCm.setVisibility(cube ? View.VISIBLE : View.GONE);
-        cbCubeGrill.setVisibility(cube ? View.VISIBLE : View.GONE);
         // Cubo: del interior solo se usa el material (el diseño se dibuja con el pincel en la puerta y las paredes).
         int notCube = cube ? View.GONE : View.VISIBLE;
         spInfillType.setVisibility(notCube);
@@ -1876,10 +1802,6 @@ public class MainActivity extends AppCompatActivity {
 
     /** Aumenta (+1) o disminuye (-1) el tamano de los postes cortos del grupo activo. */
     private void changeShortLen(int dir) {
-        if (grillTurn()) {
-            changeGrill(0, 0, dir);
-            return;
-        }
         if (legTurn()) {
             // Cubo: patas de 5 en 5 cm (0 = sin patas).
             double next = Math.max(0.0, Math.min(CubeBox.LEG_MAX_CM, model.cubeLegCm + dir * CubeBox.LEG_STEP_CM));
@@ -2164,10 +2086,12 @@ public class MainActivity extends AppCompatActivity {
             tvSkirtCount.setText(String.valueOf(cd != null ? cd.skirtN : model.cubeSkirtCount));
             tvSkirtFloor.setText(LocalizationHelper.formatShortLength(model.cubeSkirtFloorCm, model.unitSystem));
             llSkirtBlock.setVisibility(model.cubeLegCm > 0.0 ? View.VISIBLE : View.GONE);
-            cbCubeGrill.setChecked(model.cubeGrillOn);
+            // El renglon de grupos aparece en cuanto se dibuja algo con el pincel.
+            int sb = model.customStrokes.isEmpty() ? View.GONE : View.VISIBLE;
+            btnStrokeMinus.setVisibility(sb);
+            btnStrokePlus.setVisibility(sb);
+            tvStrokeCount.setVisibility(sb);
         }
-        // Despues de todo lo anterior: los botones de abajo de la vista siguen a la parte en turno.
-        syncStrokeControls();
         if (model.shape.isHelical()) {
             tvHelSteps.setText(String.format(Locale.US,
                     "Peldaños calculados: %d | cada uno gira %.1f° | sube %.1f cm | ancho mayor %.1f cm | Ø %.0f cm",
@@ -2188,7 +2112,7 @@ public class MainActivity extends AppCompatActivity {
             sb.append(String.format(Locale.US, "• Nº %s | %dx %s | %s\n  %s\n",
                     (cp.label == null || cp.label.isEmpty()) ? "-" : cp.label,
                     cp.quantity, cp.profileName,
-                    cp.lengthCm > 0.0 ? LocalizationHelper.formatLength(cp.lengthCm, model.unitSystem) : "sin medida",
+                    LocalizationHelper.formatLength(cp.lengthCm, model.unitSystem),
                     cp.cutAngles));
         }
 

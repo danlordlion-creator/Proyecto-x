@@ -243,19 +243,6 @@ public class Workshop3DView extends View {
         this.rotX = rx;
         this.rotY = ry;
         invalidate();
-        if (onViewTurned != null) onViewTurned.run();
-    }
-
-    /** Se avisa al soltar despues de girar la vista (para que los botones sigan a la parte que se ve). */
-    private Runnable onViewTurned;
-
-    public void setOnViewTurned(Runnable r) {
-        this.onViewTurned = r;
-    }
-
-    /** true = se esta viendo desde arriba (la parrilla del cubo de frente). */
-    public boolean isLookingDown() {
-        return rotX > 45f;
     }
 
     public void setBrushMode(boolean enabled, Runnable onFinished) {
@@ -458,7 +445,7 @@ public class Workshop3DView extends View {
         return false;
     }
 
-    /** Cubo: borra la pieza del pincel mas cercana al toque (solo esa pieza, solo en esa cara). */
+    /** Cubo: borra la pieza del pincel mas cercana al toque (en las paredes se quita en las 4, mismo diseño). */
     private boolean tryDeleteCubeBarAt(float sx, float sy) {
         CubeBox.Data d = model.cubeData;
         if (d == null) return false;
@@ -476,13 +463,7 @@ public class Workshop3DView extends View {
         }
         if (hit == null || hit.stroke >= model.customStrokes.size()) return false;
         ProjectModel.CustomStroke st = model.customStrokes.get(hit.stroke);
-        // Solo la pieza tocada: en la puerta es la unica; en las paredes se quita solo de la pared tocada.
-        if (hit.panel == 0) {
-            if (!st.skippedIndices.contains(hit.member)) st.skippedIndices.add(hit.member);
-        } else {
-            int code = hit.panel * 100000 + hit.member;
-            if (!st.cubeSkips.contains(code)) st.cubeSkips.add(code);
-        }
+        if (!st.skippedIndices.contains(hit.member)) st.skippedIndices.add(hit.member);
         model.activeStrokeIndex = hit.stroke;
         if (onPostDeleted != null) onPostDeleted.run();
         else GeometryEngine.calculate(model);
@@ -591,7 +572,6 @@ public class Workshop3DView extends View {
             if (interacting) {
                 interacting = false;
                 invalidate();
-                if (onViewTurned != null) onViewTurned.run();
             }
             return true;
         }
@@ -916,14 +896,13 @@ public class Workshop3DView extends View {
     private void drawCube(Canvas canvas, int w, int h) {
         CubeBox.Data d = model.cubeData;
         if (d == null) return;
-        double up = d.grill ? d.grillPost : 0.0;
-        double maxDim = Math.max(40.0, Math.max(d.W + (d.grill ? 30.0 : 0.0), Math.max(d.H + d.leg + up, d.D)));
+        double maxDim = Math.max(40.0, Math.max(d.W, Math.max(d.H + d.leg, d.D)));
         float scale = (float) (Math.min(w, h) * 0.55 / maxDim) * zoom;
         float cx = w / 2f + panX;
         double rx = Math.toRadians(rotX);
         double ry = Math.toRadians(rotY);
         // Con patas: se centra el conjunto (cubo y patas), no solo el cubo.
-        float cy = h / 2f + 12f + panY - (float) ((d.leg - up) / 2.0 * Math.cos(rx) * scale);
+        float cy = h / 2f + 12f + panY - (float) (d.leg / 2.0 * Math.cos(rx) * scale);
         this.lastScale = scale;
         this.lastCx = cx;
         this.lastCy = cy;
@@ -948,27 +927,10 @@ public class Workshop3DView extends View {
                 addBoxW(quads, p.x0, p.x1, p.y0, p.y1, p.z0, p.z1, postBase, postEdge, rx, ry, scale, cx, cy);
             } else if (p.kind == CubeBox.K_SKIRT) {
                 addBoxW(quads, p.x0, p.x1, p.y0, p.y1, p.z0, p.z1, skirtBase, postEdge, rx, ry, scale, cx, cy);
-            } else if (p.kind == CubeBox.K_GRILL_POST) {
-                addBoxW(quads, p.x0, p.x1, p.y0, p.y1, p.z0, p.z1, postBase, postEdge, rx, ry, scale, cx, cy);
-            } else if (p.kind == CubeBox.K_GRILL) {
-                addBoxW(quads, p.x0, p.x1, p.y0, p.y1, p.z0, p.z1, Color.parseColor("#4B5563"),
-                        Color.parseColor("#111827"), rx, ry, scale, cx, cy);
-            } else if (p.kind == CubeBox.K_GUIDE) {
-                addBoxW(quads, p.x0, p.x1, p.y0, p.y1, p.z0, p.z1, Color.parseColor("#38BDF8"),
-                        Color.parseColor("#0C4A6E"), rx, ry, scale, cx, cy);
             } else {
                 addBoxW(quads, p.x0, p.x1, p.y0, p.y1, p.z0, p.z1, p.kind == CubeBox.K_DOOR ? doorBase : fc[0], fc[2],
                         rx, ry, scale, cx, cy);
             }
-        }
-        // Parrilla elevadiza: barra con su manivela y cadenas.
-        int steel = Color.parseColor("#9CA3AF");
-        for (double[] cy3 : d.grillCyl) {
-            addCylW(quads, (char) cy3[0], cy3[1], cy3[2], cy3[3], cy3[4], cy3[5], steel, rx, ry, scale, cx, cy);
-        }
-        int chainCol = Color.parseColor("#D1D5DB");
-        for (CubeBox.Bar ln : d.chain) {
-            addBar3D(quads, ln, chainCol, Color.parseColor("#4B5563"), rx, ry, scale, cx, cy);
         }
         // Interior dibujado con el pincel (puerta y paredes).
         for (CubeBox.Bar b : d.bars) {
@@ -1563,25 +1525,19 @@ public class Workshop3DView extends View {
                 if (t.kind == Hardware.LOCK_BAR) {
                     // Barra que cruza hasta pasar la orilla del marco y guia (contra) por fuera.
                     double xa = x - sg * (bw + 2.5);
-                    // Sin contra la barra solo asoma de la orilla; en la puerta del cubo entra en su contra.
-                    double xb = edge + sg * (d.cube ? 6.0 : 2.0);
+                    double xb = edge + sg * 6.0;
                     addBoxW(out, xa, xb, y - 1.1, y + 1.1, zf + t.bodyD * 0.3, zf + t.bodyD * 0.3 + 1.4, chrome, bodyEdge,
                             rx, ry, scale, cx, cy);
-                    if (d.cube) {
-                        double gx = edge + sg * 3.5;
-                        addBoxW(out, gx - 1.6, gx + 1.6, y - bh * 0.9, y + bh * 0.9, zf, zf + t.bodyD * 0.75, body,
-                                bodyEdge, rx, ry, scale, cx, cy);
-                    }
+                    double gx = edge + sg * 3.5;
+                    addBoxW(out, gx - 1.6, gx + 1.6, y - bh * 0.9, y + bh * 0.9, zf, zf + t.bodyD * 0.75, body, bodyEdge,
+                            rx, ry, scale, cx, cy);
                     // Jaladera de la barra.
                     addCylW(out, 'z', xa + sg * 1.2, y, 0.55, zf + t.bodyD * 0.3 + 1.4, zf + t.bodyD + 1.0, chrome,
                             rx, ry, scale, cx, cy);
                 } else {
                     // Contra (de espera) por fuera de la orilla del marco y botón del pasador.
-                    if (d.cube) {
-                        double gx = edge + sg * 2.0;
-                        addBoxW(out, gx - 1.8, gx + 1.8, y - bh, y + bh, zf, zf + t.bodyD, body, bodyEdge,
-                                rx, ry, scale, cx, cy);
-                    }
+                    double gx = edge + sg * 2.0;
+                    addBoxW(out, gx - 1.8, gx + 1.8, y - bh, y + bh, zf, zf + t.bodyD, body, bodyEdge, rx, ry, scale, cx, cy);
                     addCylW(out, 'z', x + sg * bw * 0.35, y + bh * 0.45, 0.45, zf + t.bodyD, zf + t.bodyD + 0.8, chrome,
                             rx, ry, scale, cx, cy);
                 }
@@ -1623,8 +1579,6 @@ public class Workshop3DView extends View {
     private void addSurfaceBolt(List<Quad3D> out, Hardware.Data d, Hardware.LockType t, double x, double y, double sg,
                                 double zf, double rx, double ry, float scale, float cx, float cy) {
         boolean galv = !t.chrome;
-        // La contra solo va en la puerta del cubo (sobre su marco); en los demas marcos no se dibuja.
-        boolean keeper = d.cube;
         int body = galv ? Color.parseColor("#B8C2CC") : Color.parseColor("#D7DCE3");
         int dark = Color.parseColor("#3F4650");
         double edge = d.ox + sg * d.hwOut;
@@ -1642,10 +1596,7 @@ public class Workshop3DView extends View {
             double lx = x - sg * bw * 0.55;
             addBoxW(out, lx - 0.15, lx + 0.15, y - 0.9, y + 0.9, zf + 0.15, zf + 5.0, body, dark, rx, ry, scale, cx, cy);
             addCylW(out, 'x', y, zf + 6.0, 1.4, lx - 0.15, lx + 0.15, body, rx, ry, scale, cx, cy);
-            if (keeper) {
-                addBoxW(out, edge + sg * 1.5, edge + sg * 4.0, y - 1.4, y + 1.4, zf, zf + 1.6, body, dark, rx, ry, scale,
-                        cx, cy);
-            }
+            addBoxW(out, edge + sg * 1.5, edge + sg * 4.0, y - 1.4, y + 1.4, zf, zf + 1.6, body, dark, rx, ry, scale, cx, cy);
             return;
         }
         // Pasadores: placa, dos casquillos, barra redonda con su manija y la contra del otro lado de la junta.
@@ -1654,20 +1605,15 @@ public class Workshop3DView extends View {
         addBoxW(out, x - sg * bw, x + sg * bw, y - bh, y + bh, zf, zf + 0.2, body, dark, rx, ry, scale, cx, cy);
         addCylW(out, 'x', y, zc, r + 0.3, x - sg * bw * 0.9, x - sg * bw * 0.45, body, rx, ry, scale, cx, cy);
         addCylW(out, 'x', y, zc, r + 0.3, x + sg * bw * 0.45, x + sg * bw * 0.95, body, rx, ry, scale, cx, cy);
-        addCylW(out, 'x', y, zc, r, x - sg * bw * 0.95, edge + sg * (keeper ? 3.0 : 1.0), shadeColor(body, 1.08),
-                rx, ry, scale, cx, cy);
+        addCylW(out, 'x', y, zc, r, x - sg * bw * 0.95, edge + sg * 3.0, shadeColor(body, 1.08), rx, ry, scale, cx, cy);
         double kx = x - sg * bw * 0.05;
         addCylW(out, 'y', kx, zc, 0.35, y - bh * 0.95, y, body, rx, ry, scale, cx, cy);
         addSphereW(out, kx, y - bh * 0.95, zc, 0.6, body, rx, ry, scale, cx, cy);
-        if (keeper) {
-            addBoxW(out, edge + sg * 0.6, edge + sg * 4.0, y - bh * 0.6, y + bh * 0.6, zf, zf + 0.2, body, dark, rx, ry,
-                    scale, cx, cy);
-            addCylW(out, 'x', y, zc, r + 0.3, edge + sg * 1.4, edge + sg * 3.4, body, rx, ry, scale, cx, cy);
-        }
+        addBoxW(out, edge + sg * 0.6, edge + sg * 4.0, y - bh * 0.6, y + bh * 0.6, zf, zf + 0.2, body, dark, rx, ry, scale, cx, cy);
+        addCylW(out, 'x', y, zc, r + 0.3, edge + sg * 1.4, edge + sg * 3.4, body, rx, ry, scale, cx, cy);
         if (t.kind == Hardware.LOCK_PADBOLT) {
-            // Oreja para el candado: placa parada con su ojo, en la contra (si la hay) y en la placa del pasador.
-            double[] ears = keeper ? new double[]{edge + sg * 2.4, x + sg * bw * 0.1} : new double[]{x + sg * bw * 0.1};
-            for (double ex : ears) {
+            // Oreja para el candado: placa parada con su ojo, en la contra y en la placa del pasador.
+            for (double ex : new double[]{edge + sg * 2.4, x + sg * bw * 0.1}) {
                 addBoxW(out, ex - 0.13, ex + 0.13, y - bh - 2.4, y - bh, zf, zf + 2.4, body, dark, rx, ry, scale, cx, cy);
                 addCylW(out, 'x', y - bh - 1.6, zf + 1.4, 0.55, ex - 0.2, ex + 0.2, Color.parseColor("#1F2329"),
                         rx, ry, scale, cx, cy);
