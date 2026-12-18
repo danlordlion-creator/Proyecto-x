@@ -393,7 +393,8 @@ public class BlueprintPdfExporter {
         c.drawText(String.valueOf(cp.quantity), COL_QTY, y, bodyP);
         c.drawText(cp.group == null ? "" : cp.group, COL_GROUP, y, bodyP);
         c.drawText(PdfDesignPainter.fit(cp.profileName, bodyP, COL_LEN - COL_PROFILE - 6f), COL_PROFILE, y, bodyP);
-        c.drawText(String.format(Locale.US, "%.2f cm", cp.lengthCm), COL_LEN, y, dimP);
+        // Piezas compradas sin medida (cadena, manivela): solo cantidad.
+        c.drawText(cp.lengthCm > 0.0 ? String.format(Locale.US, "%.2f cm", cp.lengthCm) : "—", COL_LEN, y, dimP);
 
         float maxW = COL_RIGHT - COL_ANGLES;
         float orig = bodyP.getTextSize();

@@ -108,6 +108,7 @@ final class PdfDesignPainter {
         if (!frameUnder) drawFrame(c, m, sc, cx, cy, frameFill, frameStroke);
 
         drawPlates(c, m, sc, cx, cy);
+        drawHardware(c, m, sc, cx, cy);
 
         if (labels) drawLabels(c, m, sc, cx, cy);
         return new float[]{sc, cx, cy};
@@ -612,6 +613,59 @@ final class PdfDesignPainter {
             p.setTextSize(size);
         }
         return fit(s, p, maxWidth);
+    }
+
+    /**
+     * Bisagras, chapa y su base dibujadas en el plano (vista de frente), no solo su informacion: la base gris, el cuerpo
+     * de la chapa oscuro con su cilindro de llave, y las bisagras en su orilla.
+     */
+    private static void drawHardware(Canvas c, ProjectModel m, float sc, float cx, float cy) {
+        Hardware.Data d = m.hwData;
+        if (d == null) return;
+        Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        fill.setStyle(Paint.Style.FILL);
+        Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
+        line.setStyle(Paint.Style.STROKE);
+        line.setStrokeWidth(1.0f);
+        line.setColor(Color.parseColor("#111827"));
+        // Bisagras.
+        if (d.hinge != null) {
+            fill.setColor(Color.parseColor("#64748B"));
+            for (double s : d.hingeCenters) {
+                double w = d.hinge.barrel ? d.hinge.width : d.hinge.width / 2.0;
+                double[] ctr = d.toWorld(d.hingeSide, s, w / 2.0);
+                boolean vert = d.hingeSide <= 1;
+                double hx = vert ? w / 2.0 : d.hinge.len / 2.0;
+                double hy = vert ? d.hinge.len / 2.0 : w / 2.0;
+                rectCm(c, ctr[0] - hx, ctr[1] - hy, ctr[0] + hx, ctr[1] + hy, sc, cx, cy, fill, line);
+            }
+        }
+        if (d.lock == null) return;
+        // Base de la chapa (desde la cara de adentro del marco).
+        if (d.plateOn) {
+            fill.setColor(Color.parseColor("#9CA3AF"));
+            rectCm(c, d.plateX0, d.plateY0, d.plateX1, d.plateY1, sc, cx, cy, fill, line);
+        }
+        // Cuerpo de la chapa, al ras de la cara de afuera del marco.
+        Hardware.LockType t = d.lock;
+        double bw = t.bodyW / 2.0;
+        double bh = t.bodyH / 2.0;
+        fill.setColor(Color.parseColor("#374151"));
+        rectCm(c, d.lockX - bw, d.lockY - bh, d.lockX + bw, d.lockY + bh, sc, cx, cy, fill, line);
+        fill.setColor(Color.parseColor("#D4A017"));
+        float kx = (float) (cx + d.lockX * sc);
+        float ky = (float) (cy - d.lockY * sc);
+        c.drawCircle(kx, ky, Math.max(1.5f, (float) (Math.min(bw, bh) * 0.35 * sc)), fill);
+    }
+
+    private static void rectCm(Canvas c, double x0, double y0, double x1, double y1, float sc, float cx, float cy,
+                               Paint fill, Paint line) {
+        float l = (float) (cx + Math.min(x0, x1) * sc);
+        float r = (float) (cx + Math.max(x0, x1) * sc);
+        float t = (float) (cy - Math.max(y0, y1) * sc);
+        float b = (float) (cy - Math.min(y0, y1) * sc);
+        c.drawRect(l, t, r, b, fill);
+        c.drawRect(l, t, r, b, line);
     }
 }
 

@@ -321,12 +321,13 @@ final class Hardware {
             if (hi > lo) y = Math.max(lo, Math.min(hi, y));
             else y = d.oy;
             d.lockY = y;
-            d.lockX = d.ox + sg * (d.hwOut - t.baseW / 2.0);
+            // La chapa va al ras de la cara de afuera del marco.
+            d.lockX = d.ox + sg * (d.hwOut - t.bodyW / 2.0);
             // Base: lo que necesita la chapa menos lo que ya da la cara del marco, mas 1 cm montado sobre el marco
             // para soldarla (ej. base de 10 cm con marco de 3 cm = placa de 8 cm).
-            double overlap = Math.min(1.0, d.face);
+            // La base sale desde la cara de adentro del marco: base + cara del marco = lo que pide la chapa.
             double inner = d.hwOut - t.baseW;          // hasta donde llega la base (hacia adentro)
-            double onFrame = d.hwIn + overlap;          // donde termina, montada sobre el marco
+            double onFrame = d.hwIn;                    // donde empieza: la cara de adentro del marco
             double pw = onFrame - inner;
             d.plateOn = pw > 0.5;
             d.plateThick = Math.max(0.1, gaugeMm(m.frameGauge, 3.0) / 10.0);
@@ -352,6 +353,103 @@ final class Hardware {
     }
 
     /** Renglones de la lista: bisagras, chapa y su base (se agregan al final, con la numeracion ya hecha). */
+    /**
+     * La base de la chapa es solida: los barrotes que pasan por ella se parten en dos y cada tramo topa con su cara
+     * (los verticales arriba y abajo de la base; los horizontales terminan contra su orilla). Corrige tambien los
+     * renglones de la lista que se usan para la compra.
+     */
+    static void clipInfillAtPlate(ProjectModel m) {
+        Data d = m.hwData;
+        if (d == null || d.lock == null || !d.plateOn) return;
+        double rx0 = Math.min(d.plateX0, d.plateX1);
+        double rx1 = Math.max(d.plateX0, d.plateX1);
+        double ry0 = Math.min(d.plateY0, d.plateY1);
+        double ry1 = Math.max(d.plateY0, d.plateY1);
+        java.util.List<ProjectModel.CutPiece> out = new java.util.ArrayList<>();
+        for (ProjectModel.CutPiece s : m.innerSegments) {
+            double dx = s.x2 - s.x1;
+            double dy = s.y2 - s.y1;
+            double lc = Math.hypot(dx, dy);
+            if (lc < 0.1) {
+                out.add(s);
+                continue;
+            }
+            double ux = dx / lc;
+            double uy = dy / lc;
+            // El barrote toca la base si su ancho la alcanza (se ensancha la base solo de lado a lado del barrote).
+            double hf = Math.max(0.1, m.faceOf(s)) / 2.0;
+            double ex = hf * Math.abs(uy);
+            double ey = hf * Math.abs(ux);
+            double[] tt = clipParams(s.x1, s.y1, dx, dy, rx0 - ex, rx1 + ex, ry0 - ey, ry1 + ey);
+            if (tt == null || tt[1] - tt[0] < 1e-6) {
+                out.add(s);
+                continue;
+            }
+            // Tramos que quedan fuera de la base: [0, t0] y [t1, 1].
+            double extra = Math.max(0.0, s.lengthCm - lc) / 2.0; // puntas de corte en angulo (contra el marco)
+            removeOneRow(m, s);
+            for (int k = 0; k < 2; k++) {
+                double a = k == 0 ? 0.0 : tt[1];
+                double b = k == 0 ? tt[0] : 1.0;
+                if ((b - a) * lc < 0.5) continue;
+                ProjectModel.CutPiece p = new ProjectModel.CutPiece(s.group, s.profileName, 1,
+                        (b - a) * lc + extra, s.cutAngles + " | Topa con la base de la chapa",
+                        s.x1 + dx * a, s.y1 + dy * a, s.x1 + dx * b, s.y1 + dy * b);
+                p.alt = s.alt;
+                p.spec = s.spec;
+                p.solera = s.solera;
+                p.widthCm = s.widthCm;
+                p.sourceStrokeIndex = s.sourceStrokeIndex;
+                p.generatedMemberIndex = s.generatedMemberIndex;
+                out.add(p);
+                ProjectModel.CutPiece r = new ProjectModel.CutPiece("Interior", s.profileName, 1, p.lengthCm,
+                        p.cutAngles, 0, 0, 0, 0);
+                r.alt = s.alt;
+                r.spec = s.spec;
+                r.solera = s.solera;
+                m.cutList.add(r);
+            }
+        }
+        m.innerSegments.clear();
+        m.innerSegments.addAll(out);
+    }
+
+    /** Parte de la recta p + t*(dx, dy), t en [0, 1], dentro del rectangulo; null si no lo toca. */
+    private static double[] clipParams(double px, double py, double dx, double dy, double x0, double x1, double y0,
+                                       double y1) {
+        double t0 = 0.0;
+        double t1 = 1.0;
+        double[] pp = {-dx, dx, -dy, dy};
+        double[] qq = {px - x0, x1 - px, py - y0, y1 - py};
+        for (int i = 0; i < 4; i++) {
+            if (Math.abs(pp[i]) < 1e-12) {
+                if (qq[i] < 0) return null;
+                continue;
+            }
+            double r = qq[i] / pp[i];
+            if (pp[i] < 0) {
+                if (r > t1) return null;
+                if (r > t0) t0 = r;
+            } else {
+                if (r < t0) return null;
+                if (r < t1) t1 = r;
+            }
+        }
+        return new double[]{t0, t1};
+    }
+
+    /** Quita una pieza de la lista de compra (renglon con el mismo largo y material). */
+    private static void removeOneRow(ProjectModel m, ProjectModel.CutPiece s) {
+        for (int i = 0; i < m.cutList.size(); i++) {
+            ProjectModel.CutPiece r = m.cutList.get(i);
+            if (!"Interior".equals(r.group) || r.anchorPost || r.alt != s.alt || r.quantity <= 0) continue;
+            if (Math.abs(r.lengthCm - s.lengthCm) > 0.06) continue;
+            if (r.quantity == 1) m.cutList.remove(i);
+            else r.quantity--;
+            return;
+        }
+    }
+
     static void addCutRows(ProjectModel m) {
         Data d = m.hwData;
         if (d == null) return;
@@ -383,7 +481,7 @@ final class Hardware {
             if (d.plateOn) {
                 double pw = Math.abs(d.plateX1 - d.plateX0);
                 String pd = String.format(Locale.US,
-                        "%s: %s x %s, espesor %.1f mm (el del material del marco) | Por dentro del lado %s, centrada a %s %s, montada 1 cm sobre el marco para soldar",
+                        "%s: %s x %s, espesor %.1f mm (el del material del marco) | Por dentro del lado %s, centrada a %s %s, desde la cara de adentro del marco (base + cara del marco = lo que pide la chapa)",
                         d.lock.baseName, len(m, pw), len(m, d.lock.baseH), d.plateThick * 10.0, SIDE_NAMES[d.lockSide],
                         len(m, d.lockY - d.floorY), ref);
                 ProjectModel.CutPiece b = new ProjectModel.CutPiece("Base", d.lock.baseName, 1, d.lock.baseH, pd, 0, 0, 0, 0);

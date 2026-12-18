@@ -157,6 +157,11 @@ public class ProjectModel {
          * abajo: el mismo diseño en las 4). En el cubo los puntos van en fraccion del hueco de la cara (-0.5 a 0.5).
          */
         public int cubeFace = -1;
+        /**
+         * Cubo: piezas borradas en una sola pared (cara * 100000 + pieza). Borrar en una pared no la quita de las otras;
+         * skippedIndices la quita en todas.
+         */
+        public final List<Integer> cubeSkips = new ArrayList<>();
     }
 
     public static class EndCapGeometry {
@@ -537,6 +542,14 @@ public class ProjectModel {
     public double cubeSkirtThickIn = 0.125;
     public double cubeSkirtWidthIn = 1.5;
     public double cubeSkirtPrice = 0.0;
+    /**
+     * Cubo: parrilla elevadiza con manivela (apagada por defecto). Largo de los PTR de 1" que suben sobre el cubo,
+     * altura de la parrilla sobre el cubo y cantidad de varillas de 1/4".
+     */
+    public boolean cubeGrillOn = false;
+    public double cubeGrillPostCm = 60.0;
+    public double cubeGrillHeightCm = 10.0;
+    public int cubeGrillRods = 9;
     /** Resultado del cubo (piezas, puerta y su marco); null en las demas plantillas. */
     public CubeBox.Data cubeData = null;
 

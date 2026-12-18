@@ -101,6 +101,10 @@ public class GeometryEngine {
             appendCustomStrokes(m, m.innerWidthCm, m.innerHeightCm);
         }
 
+        // Bisagras y chapa (con su base): antes de la compra, porque la base de la chapa corta los barrotes que llegan a ella.
+        Hardware.compute(m);
+        if (!m.shape.isHelical() && !m.shape.isCube()) Hardware.clipInfillAtPlate(m);
+
         List<Double> frameCuts = new ArrayList<>();
         List<Double> postCuts = new ArrayList<>();
         for (ProjectModel.CutPiece cp : m.cutList) {
@@ -223,6 +227,23 @@ public class GeometryEngine {
                     m.minUsableScrapCm
             ));
         }
+        if (m.shape.isCube() && m.cubeData != null && m.cubeData.grill) {
+            // Parrilla elevadiza: un tramo de compra por cada material (sin precio: no se capturo).
+            java.util.LinkedHashMap<String, List<Double>> gc = new java.util.LinkedHashMap<>();
+            for (ProjectModel.CutPiece cp : m.cutList) {
+                if (!"Parrilla".equals(cp.group) || cp.lengthCm <= 0.0) continue;
+                List<Double> l = gc.get(cp.profileName);
+                if (l == null) {
+                    l = new ArrayList<>();
+                    gc.put(cp.profileName, l);
+                }
+                for (int i = 0; i < cp.quantity; i++) l.add(cp.lengthCm);
+            }
+            for (java.util.Map.Entry<String, List<Double>> e : gc.entrySet()) {
+                m.extraStockResults.add(optimizeStock(m, "Parrilla: " + e.getKey(), e.getKey(), e.getValue(),
+                        m.frameStockLenM * 100.0, 0.0, m.kerfMm / 10.0, m.minUsableScrapCm));
+            }
+        }
         if (m.shape.isHelical()) {
             List<Double> poleCuts = new ArrayList<>();
             poleCuts.add(m.helPoleLenCm);
@@ -261,8 +282,6 @@ public class GeometryEngine {
                 (m.altStockResult != null ? m.altStockResult.purchaseCost : 0.0) + extraCost;
         // Pintura por color (litros x precio por litro que indique el herrero) se suma a la pintura de siempre.
         PaintColors.compute(m);
-        // Bisagras y chapa (solo marco cuadrado / rectangular y de 3 lados): piezas compradas.
-        Hardware.compute(m);
         m.totalExtrasCost = m.consumablesCost + m.laborCost + m.paintCost + m.paintColorsCost + m.hardwareCost;
         m.totalProjectQuote = m.totalPurchaseCost + m.totalExtrasCost;
 
