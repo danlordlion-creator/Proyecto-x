@@ -376,9 +376,32 @@ final class PdfDesignPainter {
     }
 
     private static boolean gapFitsInside(GapDimensions.Gap g, float sc, Paint tp) {
-        if (g.exterior) return false;
+        if (g.outside()) return false;
         String txt = g.label();
         return g.sizeCm * sc >= tp.measureText(txt) + 16f;
+    }
+
+    /**
+     * Margen (pt) que necesitan las cotas que van por fuera del marco: una linea por cada cota del mismo lado (las de
+     * las diagonales y las exteriores) mas las que se sacan del marco.
+     */
+    static float outsidePad(List<GapDimensions.Gap> gaps, float sc) {
+        if (gaps == null || gaps.isEmpty()) return 18f;
+        Paint tp = gapTextPaint();
+        int[] side = new int[4];
+        int out = 0;
+        for (GapDimensions.Gap g : gaps) {
+            if (g.diag > 0 && g.diagParts != null) {
+                for (double[] q : g.diagParts) side[Math.max(0, Math.min(3, (int) q[2]))]++;
+            } else if (g.outside()) side[Math.max(0, Math.min(3, g.extSide))]++;
+            else if (!gapFitsInside(g, sc, tp)) out++;
+        }
+        int lanes = 0;
+        for (int k : side) lanes = Math.max(lanes, k);
+        lanes += (out + 1) / 2;
+        if (lanes == 0) return 18f;
+        // Primera linea a 16-26 pt del marco, una mas cada LANE_STEP, y el texto.
+        return Math.max(40f, Math.min(100f, 30f + LANE_STEP * lanes));
     }
 
     /** true si alguna cota no cabe legible dentro de su espacio (hay que sacarla del marco). */
@@ -406,7 +429,7 @@ final class PdfDesignPainter {
      * de su espacio. Entonces la cota se saca del marco (igual que las que no caben).
      */
     private static boolean gapBlocked(GapDimensions.Gap g, float[] tf, Paint tp, List<float[]> obstacles) {
-        if (obstacles == null || obstacles.isEmpty() || g.exterior) return false;
+        if (obstacles == null || obstacles.isEmpty() || g.outside()) return false;
         float sc = tf[0];
         float x1 = tf[1] + (float) g.p1x * sc;
         float y1 = tf[2] - (float) g.p1y * sc;
@@ -448,6 +471,22 @@ final class PdfDesignPainter {
      */
     static void drawGapDims(Canvas c, ProjectModel m, List<GapDimensions.Gap> gaps, float[] tf,
                             float aL, float aT, float aR, float aB, List<float[]> obstacles) {
+        drawGapDims(c, m, gaps, tf, aL, aT, aR, aB, obstacles, null);
+    }
+
+    /** Separacion (pt) entre dos cotas que van por fuera del mismo lado del marco. */
+    private static final float LANE_STEP = 11f;
+    /** Distancia (pt) de la linea de la cota de una diagonal al borde del marco. */
+    private static final float DIAG_OFFSET = 16f;
+
+    /**
+     * Dibuja las cotas sin que se encimen: primero las que caben dentro de su espacio, luego las que se sacan del
+     * marco, luego las de las diagonales y al final las exteriores; cada una que iria encima de otra (linea o texto)
+     * se aleja un poco mas del marco. 'placed' (opcional) recibe, por cada cota, {indice, x1, y1, x2, y2, tx, ty} en
+     * pt: su linea y el centro de su texto, tal como quedaron (el editor de cotas lo usa para tocarlas).
+     */
+    static void drawGapDims(Canvas c, ProjectModel m, List<GapDimensions.Gap> gaps, float[] tf,
+                            float aL, float aT, float aR, float aB, List<float[]> obstacles, List<float[]> placed) {
         if (gaps == null || gaps.isEmpty()) return;
         final float sc = tf[0];
         final float cx = tf[1];
@@ -473,92 +512,199 @@ final class PdfDesignPainter {
         halo.setStyle(Paint.Style.FILL);
         Paint tp = gapTextPaint();
 
-        for (GapDimensions.Gap g : gaps) {
-            float x1 = cx + (float) g.p1x * sc;
-            float y1 = cy - (float) g.p1y * sc;
-            float x2 = cx + (float) g.p2x * sc;
-            float y2 = cy - (float) g.p2y * sc;
-            String txt = g.label();
+        // Lo que ya esta ocupado: {l, t, r, b} en pt (lineas y textos de las cotas ya puestas, numeros de pieza).
+        List<float[]> used = new ArrayList<>();
+        if (obstacles != null) {
+            for (float[] o : obstacles) used.add(new float[]{o[0] - o[2], o[1] - o[2], o[0] + o[2], o[1] + o[2]});
+        }
+        // Orden: 0 dentro de su espacio, 1 sacadas del marco, 2 diagonales, 3 exteriores.
+        int n = gaps.size();
+        int[] cat = new int[n];
+        for (int i = 0; i < n; i++) {
+            GapDimensions.Gap g = gaps.get(i);
+            if (g.exterior) cat[i] = 3;
+            else if (g.diag > 0) cat[i] = 2;
+            else if (gapFitsInside(g, sc, tp) && !gapBlocked(g, tf, tp, obstacles)) cat[i] = 0;
+            else cat[i] = 1;
+        }
+        for (int pass = 0; pass < 4; pass++) {
+            for (int i = 0; i < n; i++) {
+                if (cat[i] != pass) continue;
+                GapDimensions.Gap g = gaps.get(i);
+                float x1 = cx + (float) g.p1x * sc;
+                float y1 = cy - (float) g.p1y * sc;
+                float x2 = cx + (float) g.p2x * sc;
+                float y2 = cy - (float) g.p2y * sc;
+                String txt = g.label();
+                float tw = tp.measureText(txt);
 
-            if (g.exterior) {
-                // Medida exterior: lineas de extension desde las esquinas del marco y cota afuera.
-                float[] dl = exteriorLine(g, tf);
-                float ox = (float) g.nx;
-                float oy = -(float) g.ny;
-                c.drawLine(x1 + ox * 2f, y1 + oy * 2f, dl[0] + ox * 2.5f, dl[1] + oy * 2.5f, ext);
-                c.drawLine(x2 + ox * 2f, y2 + oy * 2f, dl[2] + ox * 2.5f, dl[3] + oy * 2.5f, ext);
-                dimLine(c, dl[0], dl[1], dl[2], dl[3], line);
-                float mx = (dl[0] + dl[2]) / 2f;
-                float my = (dl[1] + dl[3]) / 2f;
-                if (g.extSide <= 1) {
-                    drawHaloText(c, txt, mx + ox * 0f, my + oy * 8f, tp, halo);
-                } else {
-                    c.save();
-                    c.rotate(-90f, mx + ox * 8f, my);
-                    drawHaloText(c, txt, mx + ox * 8f, my, tp, halo);
-                    c.restore();
+                if (pass >= 2) {
+                    // A un lado del marco: linea paralela al lado, afuera de todo el dibujo. La cota de una diagonal
+                    // lleva una linea por punta (la mas corta mas cerca del marco), todas de la misma cota.
+                    List<Object[]> segs = new ArrayList<>();
+                    if (g.diag > 0 && g.diagParts != null) {
+                        Integer[] ord = new Integer[g.diagParts.length];
+                        for (int k = 0; k < ord.length; k++) ord[k] = k;
+                        java.util.Arrays.sort(ord, (u, v) -> Double.compare(g.diagParts[u][7], g.diagParts[v][7]));
+                        for (int k : ord) {
+                            double[] q = g.diagParts[k];
+                            segs.add(new Object[]{(int) q[2], cx + (float) q[3] * sc, cy - (float) q[4] * sc,
+                                    cx + (float) q[5] * sc, cy - (float) q[6] * sc, g.partLabel(k)});
+                        }
+                    } else {
+                        segs.add(new Object[]{g.extSide, x1, y1, x2, y2, txt});
+                    }
+                    for (Object[] sg : segs) {
+                        int side = (Integer) sg[0];
+                        float sx1 = (Float) sg[1], sy1 = (Float) sg[2], sx2 = (Float) sg[3], sy2 = (Float) sg[4];
+                        String st = (String) sg[5];
+                        float stw = tp.measureText(st);
+                        boolean vert = side >= 2;
+                        float off = pass == 3 ? EXT_OFFSET : DIAG_OFFSET;
+                        float[] dl = null;
+                        float tx = 0f, ty = 0f;
+                        float[] tr = null;
+                        float ox = side == 2 ? -1f : side == 3 ? 1f : 0f;
+                        float oy = side == 0 ? -1f : side == 1 ? 1f : 0f;
+                        for (int k = 0; k < 14; k++, off += LANE_STEP) {
+                            dl = sideLine(side, sx1, sy1, sx2, sy2, bx0, by0, bx1, by1, off);
+                            float mx = (dl[0] + dl[2]) / 2f;
+                            float my = (dl[1] + dl[3]) / 2f;
+                            tx = mx + ox * 8f;
+                            ty = my + oy * 8f;
+                            tr = vert ? new float[]{tx - GAP_TEXT_SIZE * 0.7f, my - stw / 2f - 1.5f,
+                                    tx + GAP_TEXT_SIZE * 0.7f, my + stw / 2f + 1.5f}
+                                    : textRect(tx, ty, stw);
+                            if (!hits(used, tr) && !hits(used, lineRect(dl))) break;
+                        }
+                        float ex1 = vert ? dl[0] : sx1;
+                        float ey1 = vert ? sy1 : dl[1];
+                        float ex2 = vert ? dl[2] : sx2;
+                        float ey2 = vert ? sy2 : dl[3];
+                        c.drawLine(sx1 + ox * 2f, sy1 + oy * 2f, ex1 + ox * 2.5f, ey1 + oy * 2.5f, ext);
+                        c.drawLine(sx2 + ox * 2f, sy2 + oy * 2f, ex2 + ox * 2.5f, ey2 + oy * 2.5f, ext);
+                        dimLine(c, dl[0], dl[1], dl[2], dl[3], line);
+                        if (!vert) {
+                            drawHaloText(c, st, tx, ty, tp, halo);
+                        } else {
+                            c.save();
+                            c.rotate(-90f, tx, ty);
+                            drawHaloText(c, st, tx, ty, tp, halo);
+                            c.restore();
+                        }
+                        used.add(lineRect(dl));
+                        used.add(tr);
+                        if (placed != null) placed.add(new float[]{i, dl[0], dl[1], dl[2], dl[3], tx, ty});
+                    }
+                    continue;
                 }
-                continue;
-            }
 
-            if (gapFitsInside(g, sc, tp) && !gapBlocked(g, tf, tp, obstacles)) {
-                dimLine(c, x1, y1, x2, y2, line);
-                drawHaloText(c, txt, (x1 + x2) / 2f, (y1 + y2) / 2f - 1.2f, tp, halo);
-                continue;
-            }
+                if (pass == 0) {
+                    dimLine(c, x1, y1, x2, y2, line);
+                    float tx = (x1 + x2) / 2f;
+                    float ty = (y1 + y2) / 2f - 1.2f;
+                    drawHaloText(c, txt, tx, ty, tp, halo);
+                    used.add(lineRect(new float[]{x1, y1, x2, y2}));
+                    used.add(textRect(tx, ty, tw));
+                    if (placed != null) placed.add(new float[]{i, x1, y1, x2, y2, tx, ty});
+                    continue;
+                }
 
-            // Afuera del marco: se prolongan las dos caras a lo largo del eje de los postes.
-            float dx = (float) g.ux;
-            float dy = -(float) g.uy;
-            float bestT = -1f;
-            float bestSgn = 1f;
-            for (int k = 0; k < 2; k++) {
-                float sgn = (k == 0) ? 1f : -1f;
-                for (float t = 0f; t <= 320f; t += 1f) {
-                    float q1x = x1 + sgn * dx * t;
-                    float q1y = y1 + sgn * dy * t;
-                    float q2x = x2 + sgn * dx * t;
-                    float q2y = y2 + sgn * dy * t;
-                    boolean out1 = outsideBox(q1x, q1y, bx0, by0, bx1, by1, margin);
-                    boolean out2 = outsideBox(q2x, q2y, bx0, by0, bx1, by1, margin);
-                    if (out1 && out2) {
+                // Afuera del marco: se prolongan las dos caras a lo largo del eje de los postes, hasta un lugar libre.
+                float dx = (float) g.ux;
+                float dy = -(float) g.uy;
+                float bestT = -1f;
+                float bestSgn = 1f;
+                for (int k = 0; k < 2; k++) {
+                    float sgn = (k == 0) ? 1f : -1f;
+                    boolean outNow = false;
+                    for (float t = 0f; t <= 420f; t += 1f) {
+                        float q1x = x1 + sgn * dx * t;
+                        float q1y = y1 + sgn * dy * t;
+                        float q2x = x2 + sgn * dx * t;
+                        float q2y = y2 + sgn * dy * t;
+                        if (!outNow) {
+                            outNow = outsideBox(q1x, q1y, bx0, by0, bx1, by1, margin)
+                                    && outsideBox(q2x, q2y, bx0, by0, bx1, by1, margin);
+                            if (!outNow) continue;
+                        }
                         float tx = (q1x + q2x) / 2f + sgn * dx * 8f;
                         float ty = (q1y + q2y) / 2f + sgn * dy * 8f;
                         boolean inArea = q1x > aL + 3f && q1x < aR - 3f && q2x > aL + 3f && q2x < aR - 3f
                                 && q1y > aT + 3f && q1y < aB - 3f && q2y > aT + 3f && q2y < aB - 3f
                                 && tx > aL + 6f && tx < aR - 6f && ty > aT + 6f && ty < aB - 3f;
-                        if (inArea && (bestT < 0f || t < bestT)) {
+                        if (!inArea) break;
+                        if (hits(used, textRect(tx, ty, tw)) || hits(used, lineRect(new float[]{q1x, q1y, q2x, q2y}))) {
+                            continue;
+                        }
+                        if (bestT < 0f || t < bestT) {
                             bestT = t;
                             bestSgn = sgn;
                         }
                         break;
                     }
                 }
-            }
 
-            if (bestT < 0f) {
-                // Sin lugar afuera: se deja junto al espacio, con el texto a un lado.
-                dimLine(c, x1, y1, x2, y2, line);
-                float nx = -(y2 - y1);
-                float ny = (x2 - x1);
-                float nl = (float) Math.hypot(nx, ny);
-                if (nl > 1e-3f) {
-                    nx /= nl;
-                    ny /= nl;
+                if (bestT < 0f) {
+                    // Sin lugar afuera: se deja junto al espacio, con el texto a un lado.
+                    dimLine(c, x1, y1, x2, y2, line);
+                    float nx = -(y2 - y1);
+                    float ny = (x2 - x1);
+                    float nl = (float) Math.hypot(nx, ny);
+                    if (nl > 1e-3f) {
+                        nx /= nl;
+                        ny /= nl;
+                    }
+                    float tx = (x1 + x2) / 2f + nx * 7f;
+                    float ty = (y1 + y2) / 2f + ny * 7f;
+                    drawHaloText(c, txt, tx, ty, tp, halo);
+                    used.add(textRect(tx, ty, tw));
+                    if (placed != null) placed.add(new float[]{i, x1, y1, x2, y2, tx, ty});
+                    continue;
                 }
-                drawHaloText(c, txt, (x1 + x2) / 2f + nx * 7f, (y1 + y2) / 2f + ny * 7f, tp, halo);
-                continue;
-            }
 
-            float q1x = x1 + bestSgn * dx * bestT;
-            float q1y = y1 + bestSgn * dy * bestT;
-            float q2x = x2 + bestSgn * dx * bestT;
-            float q2y = y2 + bestSgn * dy * bestT;
-            c.drawLine(x1, y1, q1x + bestSgn * dx * 2.5f, q1y + bestSgn * dy * 2.5f, ext);
-            c.drawLine(x2, y2, q2x + bestSgn * dx * 2.5f, q2y + bestSgn * dy * 2.5f, ext);
-            dimLine(c, q1x, q1y, q2x, q2y, line);
-            drawHaloText(c, txt, (q1x + q2x) / 2f + bestSgn * dx * 8f, (q1y + q2y) / 2f + bestSgn * dy * 8f, tp, halo);
+                float q1x = x1 + bestSgn * dx * bestT;
+                float q1y = y1 + bestSgn * dy * bestT;
+                float q2x = x2 + bestSgn * dx * bestT;
+                float q2y = y2 + bestSgn * dy * bestT;
+                c.drawLine(x1, y1, q1x + bestSgn * dx * 2.5f, q1y + bestSgn * dy * 2.5f, ext);
+                c.drawLine(x2, y2, q2x + bestSgn * dx * 2.5f, q2y + bestSgn * dy * 2.5f, ext);
+                dimLine(c, q1x, q1y, q2x, q2y, line);
+                float tx = (q1x + q2x) / 2f + bestSgn * dx * 8f;
+                float ty = (q1y + q2y) / 2f + bestSgn * dy * 8f;
+                drawHaloText(c, txt, tx, ty, tp, halo);
+                used.add(lineRect(new float[]{q1x, q1y, q2x, q2y}));
+                used.add(textRect(tx, ty, tw));
+                if (placed != null) placed.add(new float[]{i, q1x, q1y, q2x, q2y, tx, ty});
+            }
         }
+    }
+
+    /** Linea de una cota que va a un lado del marco (0 arriba, 1 abajo, 2 izquierda, 3 derecha), a 'off' pt. */
+    private static float[] sideLine(int side, float x1, float y1, float x2, float y2,
+                                    float bx0, float by0, float bx1, float by1, float off) {
+        switch (side) {
+            case 0: return new float[]{x1, by0 - off, x2, by0 - off};
+            case 1: return new float[]{x1, by1 + off, x2, by1 + off};
+            case 2: return new float[]{bx0 - off, y1, bx0 - off, y2};
+            default: return new float[]{bx1 + off, y1, bx1 + off, y2};
+        }
+    }
+
+    private static float[] textRect(float tx, float ty, float tw) {
+        return new float[]{tx - tw / 2f - 1.5f, ty - GAP_TEXT_SIZE * 0.95f, tx + tw / 2f + 1.5f, ty + GAP_TEXT_SIZE * 0.35f};
+    }
+
+    private static float[] lineRect(float[] l) {
+        return new float[]{Math.min(l[0], l[2]) - 1.2f, Math.min(l[1], l[3]) - 1.2f,
+                Math.max(l[0], l[2]) + 1.2f, Math.max(l[1], l[3]) + 1.2f};
+    }
+
+    private static boolean hits(List<float[]> used, float[] r) {
+        for (float[] u : used) {
+            if (r[0] < u[2] && r[2] > u[0] && r[1] < u[3] && r[3] > u[1]) return true;
+        }
+        return false;
     }
 
     private static boolean outsideBox(float x, float y, float x0, float y0, float x1, float y1, float m) {

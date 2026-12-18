@@ -115,7 +115,7 @@ public class BasicPdfExporter {
             fl.setColor(Color.parseColor("#0F172A"));
             fl.setTextSize(9f);
             fl.setFakeBoldText(true);
-            c.drawText("CARA DELANTERA (puerta)", boxL + 8f, boxT + 14f, fl);
+            c.drawText(BlueprintPdfExporter.cubeFaceTitle(CubeBox.FACE_FRONT), boxL + 8f, boxT + 14f, fl);
         }
 
         // ---------------- Cuadro de informacion: medidas, tipo y grosor del material ----------------
@@ -216,7 +216,11 @@ public class BasicPdfExporter {
             doc.finishPage(page2);
             next++;
         }
-        if (m.shape.isCube() && m.cubeData != null) next = writeCubeBackPage(doc, next, co, m);
+        if (m.shape.isCube() && m.cubeData != null) {
+            next = writeCubeFacePage(doc, next, co, m, CubeBox.FACE_SIDE);
+            next = writeCubeFacePage(doc, next, co, m, CubeBox.FACE_BACK);
+            next = writeCubeFacePage(doc, next, co, m, CubeBox.FACE_TOP);
+        }
         return next;
     }
 
@@ -272,8 +276,8 @@ public class BasicPdfExporter {
         c.drawText(lenText(extH), xDim + 12f, (yTop + yBot) / 2f, dimText);
         c.restore();
 
-        if (all[3] - bb[3] > 0.5) {
-            // Altura total con la parrilla (del piso a la punta de los PTR), a la izquierda.
+        if (all[3] - bb[3] > 0.5 || bb[1] - all[1] > 0.5) {
+            // Altura total con las patas y / o la parrilla (del piso a la punta de los PTR), a la izquierda.
             float yAllTop = cy - (float) all[3] * sc;
             float yAllBot = cy - (float) Math.min(all[1], bb[1]) * sc;
             float xl = Math.min(x0, xAllL) - 24f;
@@ -290,8 +294,8 @@ public class BasicPdfExporter {
         return bb;
     }
 
-    /** Cubo: hoja con la cara trasera (vista desde atras) y sus medidas exteriores. */
-    private static int writeCubeBackPage(PdfDocument doc, int pageNo, CompanyProfile co, ProjectModel m) {
+    /** Cubo: hoja de una cara (lateral, trasera o aerea) con sus medidas exteriores (con patas, si lleva). */
+    private static int writeCubeFacePage(PdfDocument doc, int pageNo, CompanyProfile co, ProjectModel m, int face) {
         PdfDocument.Page page = doc.startPage(new PdfDocument.PageInfo.Builder(612, 792, pageNo).create());
         Canvas c = page.getCanvas();
         Paint border = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -305,32 +309,41 @@ public class BasicPdfExporter {
         bold.setTextSize(13f);
         String shownName = co.name.isEmpty() ? m.workshopName : co.name;
         c.drawText(PdfDesignPainter.fitShrink(shownName + " — " + m.projectName, bold, 540f, 8f), 34, 48, bold);
-        Paint body = new Paint(Paint.ANTI_ALIAS_FLAG);
-        body.setColor(Color.DKGRAY);
-        body.setTextSize(10f);
-        c.drawText("CARA TRASERA DEL CUBO (vista desde atrás)", 34, 66, body);
+        Paint fl = new Paint(Paint.ANTI_ALIAS_FLAG);
+        fl.setColor(Color.parseColor("#0F172A"));
+        fl.setTextSize(10f);
+        fl.setFakeBoldText(true);
+        c.drawText(PdfDesignPainter.fitShrink(BlueprintPdfExporter.cubeFaceTitle(face), fl, 540f, 7f), 34, 66, fl);
         float boxL = 34f, boxT = 80f, boxR = 578f, boxB = 640f;
         c.drawRect(boxL, boxT, boxR, boxB, border);
-        CubeBox.useFace(m, 1);
+        CubeBox.useFace(m, face);
         try {
             drawDesignWithDims(c, m, boxL, boxT, boxR, boxB);
         } finally {
-            CubeBox.useFace(m, 0);
+            CubeBox.useFace(m, CubeBox.FACE_FRONT);
         }
         CubeBox.Data d = m.cubeData;
         Paint blue = new Paint(Paint.ANTI_ALIAS_FLAG);
         blue.setColor(Color.parseColor("#0B5394"));
         blue.setFakeBoldText(true);
         blue.setTextSize(12f);
-        c.drawText("Ancho: " + lenText(d.W) + "     Alto: " + lenText(d.H) + "     Fondo: " + lenText(d.D), 44f, 664f, blue);
+        String sizes = "Ancho: " + lenText(d.W) + "     Alto: " + lenText(d.H) + "     Fondo: " + lenText(d.D);
+        if (d.leg > 0.0) sizes += "     Alto con patas: " + lenText(d.H + d.leg);
+        c.drawText(PdfDesignPainter.fitShrink(sizes, blue, 530f, 8f), 44f, 664f, blue);
+        Paint body = new Paint(Paint.ANTI_ALIAS_FLAG);
+        body.setColor(Color.DKGRAY);
         body.setTextSize(9.5f);
-        c.drawText(PdfDesignPainter.fit("Los lados, la parte de atrás y la de abajo llevan el mismo diseño del interior.",
-                body, 530f), 44f, 682f, body);
+        float y = 682f;
+        if (face != CubeBox.FACE_TOP) {
+            c.drawText(PdfDesignPainter.fit("Los lados, la parte de atrás y la de abajo llevan el mismo diseño del interior.",
+                    body, 530f), 44f, y, body);
+            y += 16f;
+        }
         if (d.grill != null) {
             CubeBox.Grill g = d.grill;
             c.drawText(PdfDesignPainter.fitShrink(String.format(Locale.US,
                     "Parrilla elevadiza con manivela: %s x %s, %d varillas, a %s sobre el cubo.",
-                    lenText(g.gw), lenText(g.gd), g.bars, lenText(g.height)), body, 530f, 6f), 44f, 698f, body);
+                    lenText(g.gw), lenText(g.gd), g.bars, lenText(g.height)), body, 530f, 6f), 44f, y, body);
         }
         doc.finishPage(page);
         return pageNo + 1;

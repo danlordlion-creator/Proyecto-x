@@ -118,6 +118,7 @@ public class MainActivity extends AppCompatActivity {
             cbWide = new CheckBox(MainActivity.this);
             cbWide.setText("Cara ancha al frente y atrás (caras angostas a los lados)");
             cbWide.setTextColor(android.graphics.Color.parseColor("#E2E8F0"));
+            WhiteCheckDrawable.apply(cbWide);
             cbWide.setChecked(checked);
             cbWide.setOnCheckedChangeListener((b, c) -> {
                 if (!syncingInputs) recalculateAll();
@@ -288,7 +289,6 @@ public class MainActivity extends AppCompatActivity {
     private Button btnStrokeMinus, btnStrokePlus, btnTiltMinus, btnTiltPlus;
     /** Cubo: solera alrededor de las patas y partes del interior que no se usan en el cubo. */
     private View llSkirtBlock, tvSense1Label, llSecondRow;
-    private TextView tvSkirtCount, tvSkirtFloor;
     private EditText etSkirtPrice;
     private MaterialPicker skirtPicker;
     /** Postes de anclaje del barandal / pasamanos: cantidad y material propio. */
@@ -450,8 +450,6 @@ public class MainActivity extends AppCompatActivity {
         llSkirtBlock = findViewById(R.id.llSkirtBlock);
         tvSense1Label = findViewById(R.id.tvSense1Label);
         llSecondRow = findViewById(R.id.llSecondRow);
-        tvSkirtCount = findViewById(R.id.tvSkirtCount);
-        tvSkirtFloor = findViewById(R.id.tvSkirtFloor);
         etSkirtPrice = findViewById(R.id.etSkirtPrice);
         tvAltLabel = findViewById(R.id.tvAltLabel);
         spPlateThick = findViewById(R.id.spPlateThick);
@@ -546,7 +544,11 @@ public class MainActivity extends AppCompatActivity {
         }
         // Cubo: mientras no se dibuje nada, el boton de inclinacion es el tamaño de la puerta.
         boolean cube = model.shape.isCube();
-        boolean doorTurn = cube && model.customStrokes.isEmpty();
+        boolean doorTurn = doorTurnNow();
+        if (skirtTurn()) {
+            int idx = model.customStrokes.indexOf(s) + 1;
+            tvBrushStrokeLabel.setText("Soleras de las patas (grupo #" + idx + "):");
+        }
         btnTiltMinus.setText(doorTurn ? "-" : "-5°");
         btnTiltPlus.setText(doorTurn ? "+" : "+5°");
         if (doorTurn) {
@@ -609,6 +611,15 @@ public class MainActivity extends AppCompatActivity {
             tvSoleraDist.setText(LocalizationHelper.formatShortLength(Math.max(0.0, model.soleraDistCm), model.unitSystem));
         }
         if (grill) llSoleraRow.setVisibility(View.GONE);
+        if (model.shape.isCube()) {
+            // Cubo: el boton de distancia solo sirve para la solera de las patas en turno (distancia al piso).
+            ProjectModel.CustomStroke ks = skirtTurn() && model.cubeLegCm > 0.0 ? activeStroke() : null;
+            llSoleraRow.setVisibility(ks != null && !grill ? View.VISIBLE : View.GONE);
+            if (ks != null) {
+                ((TextView) findViewById(R.id.tvSoleraLabel)).setText("Distancia de la solera al piso:");
+                tvSoleraDist.setText(LocalizationHelper.formatShortLength(skirtFloorShown(ks), model.unitSystem));
+            }
+        }
         refreshToolRows(tpl, legTurn, shortActive, grill);
     }
 
@@ -641,10 +652,12 @@ public class MainActivity extends AppCompatActivity {
         llPostRow.setVisibility(hel || grill ? View.GONE : View.VISIBLE);
         // Renglon de grupo e inclinacion.
         ProjectModel.CustomStroke s = activeStroke();
-        boolean doorTurn = cube && !strokes;
+        boolean doorTurn = doorTurnNow();
+        boolean skirt = skirtTurn();
         boolean countUse = hel || tpl || grill || (strokes && !(s != null && s.solera));
+        // Solera de las patas: no se inclina (su boton de distancia al piso va en el renglon de distancia).
         boolean tiltUse = hel || grill || doorTurn || stairFrameTiltTurn()
-                || (strokes && !(s != null && s.postMode == 3 && model.shape.isStair()));
+                || (strokes && !skirt && !(s != null && s.postMode == 3 && model.shape.isStair()));
         int cv = countUse ? View.VISIBLE : View.GONE;
         btnStrokeMinus.setVisibility(cv);
         btnStrokePlus.setVisibility(cv);
@@ -724,7 +737,32 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /** Acerca (-) o aleja (+) del marco, de centimetro en centimetro, la solera en turno y su espejo. */
+    /** Distancia al piso de la solera de abajo de un grupo de las patas (como quedo, dentro de las patas). */
+    private double skirtFloorShown(ProjectModel.CustomStroke ks) {
+        CubeBox.Data d = model.cubeData;
+        double f = Math.max(0.0, ks.floorCm);
+        if (d != null && d.leg > 0.0) f = Math.min(f, Math.max(0.0, d.leg - 0.5 - d.skirtW));
+        return f;
+    }
+
     private void changeSoleraDist(int dir) {
+        if (skirtTurn()) {
+            // Solera de las patas: sube (+) o baja (-) su distancia al piso, de cm en cm.
+            ProjectModel.CustomStroke ks = activeStroke();
+            CubeBox.Data d = model.cubeData;
+            double top = (d != null && d.leg > 0.0) ? Math.max(0.0, d.leg - 0.5 - d.skirtW) : 0.0;
+            double cur = skirtFloorShown(ks);
+            double next = Math.max(0.0, Math.min(top, cur + dir * shortStepCm()));
+            if (Math.abs(next - cur) < 1e-6) {
+                Toast.makeText(this, dir > 0 ? "La solera ya llegó arriba de las patas" : "La solera ya está en el piso",
+                        Toast.LENGTH_SHORT).show();
+                return;
+            }
+            ks.floorCm = next;
+            ks.skippedIndices.clear();
+            recalculateAll();
+            return;
+        }
         if (model.shape.isStair()) {
             // Barandal de escalera: aumenta o disminuye cuanto sobresale hacia abajo el poste de anclaje con su placa.
             model.anchorDropCm = Math.max(0.0, model.anchorDropCm + dir * shortStepCm());
@@ -1248,6 +1286,9 @@ public class MainActivity extends AppCompatActivity {
             et.setHintTextColor(android.graphics.Color.parseColor("#94A3B8"));
         } else if (v instanceof Spinner) {
             v.setBackgroundColor(android.graphics.Color.WHITE);
+        } else if (v instanceof CheckBox) {
+            // Casillas para marcar: cuadro con fondo blanco.
+            WhiteCheckDrawable.apply((CheckBox) v);
         } else if (v instanceof android.view.ViewGroup) {
             android.view.ViewGroup g = (android.view.ViewGroup) v;
             for (int i = 0; i < g.getChildCount(); i++) whiteInputs(g.getChildAt(i));
@@ -1445,6 +1486,7 @@ public class MainActivity extends AppCompatActivity {
             // Tambien regresan los postes de la plantilla automatica que se habian borrado.
             model.autoDeleted = "";
             model.autoDeletedSig = "";
+            model.cubeSkirtCount = 0;
             workshop3DView.setDeletePostMode(false, null);
             recalculateAll();
         });
@@ -1498,8 +1540,9 @@ public class MainActivity extends AppCompatActivity {
                     s.skippedPanels = "";
                     recalculateAll();
                 } else {
-                    Toast.makeText(this,
-                            "Límite alcanzado: no cabe otro poste con mínimo 1.0 cm de luz libre.",
+                    Toast.makeText(this, s.cubeFace == CubeBox.STROKE_SKIRT
+                            ? "Ya no cabe otra solera en las patas (alárgalas o baja la distancia al piso)"
+                            : "Límite alcanzado: no cabe otro poste con mínimo 1.0 cm de luz libre.",
                             Toast.LENGTH_SHORT).show();
                 }
             }
@@ -1514,10 +1557,11 @@ public class MainActivity extends AppCompatActivity {
                 changeHelTilt(-5.0);
                 return;
             }
-            if (model.shape.isCube() && model.customStrokes.isEmpty()) {
+            if (doorTurnNow()) {
                 changeDoorSize(-1);
                 return;
             }
+            if (skirtTurn()) return;
             if (stairFrameTiltTurn()) {
                 changeStairTilt(-5.0);
                 return;
@@ -1540,10 +1584,11 @@ public class MainActivity extends AppCompatActivity {
                 changeHelTilt(5.0);
                 return;
             }
-            if (model.shape.isCube() && model.customStrokes.isEmpty()) {
+            if (doorTurnNow()) {
                 changeDoorSize(1);
                 return;
             }
+            if (skirtTurn()) return;
             if (stairFrameTiltTurn()) {
                 changeStairTilt(5.0);
                 return;
@@ -1732,35 +1777,6 @@ public class MainActivity extends AppCompatActivity {
             model.hwLockHeightCm = Math.max(0.0, Math.ceil(cur / 5.0) * 5.0 - 5.0);
             recalculateAll();
         });
-        // Cubo: soleras alrededor de las patas (cantidad y distancia de la de abajo al piso, de 5 en 5 cm).
-        findViewById(R.id.btnSkirtMinus).setOnClickListener(v -> {
-            int cur = model.cubeData != null ? model.cubeData.skirtN : model.cubeSkirtCount;
-            if (cur > 0) {
-                model.cubeSkirtCount = cur - 1;
-                recalculateAll();
-            }
-        });
-        findViewById(R.id.btnSkirtPlus).setOnClickListener(v -> {
-            int cur = model.cubeData != null ? model.cubeData.skirtN : model.cubeSkirtCount;
-            model.cubeSkirtCount = cur + 1;
-            recalculateAll();
-            if (model.cubeData != null && model.cubeData.skirtN <= cur) {
-                model.cubeSkirtCount = cur;
-                Toast.makeText(this, "Ya no cabe otra solera en las patas (alárgalas o baja la distancia al piso)",
-                        Toast.LENGTH_SHORT).show();
-                recalculateAll();
-            }
-        });
-        findViewById(R.id.btnSkirtFloorMinus).setOnClickListener(v -> {
-            model.cubeSkirtFloorCm = Math.max(0.0, model.cubeSkirtFloorCm - CubeBox.LEG_STEP_CM);
-            recalculateAll();
-        });
-        findViewById(R.id.btnSkirtFloorPlus).setOnClickListener(v -> {
-            model.cubeSkirtFloorCm = Math.min(Math.max(0.0, model.cubeLegCm - CubeBox.LEG_STEP_CM),
-                    model.cubeSkirtFloorCm + CubeBox.LEG_STEP_CM);
-            recalculateAll();
-        });
-
         // Cubo: parrilla elevadiza con manivela.
         cbGrill.setOnCheckedChangeListener((b, c) -> {
             if (syncingInputs) return;
@@ -2015,6 +2031,22 @@ public class MainActivity extends AppCompatActivity {
     private boolean templateTurn() {
         return model.altTemplate != 0 && model.customStrokes.isEmpty()
                 && !model.shape.isHelical() && !model.shape.isCube();
+    }
+
+    /** Cubo: el grupo en turno es una solera de las patas (dibujada con el pincel en las patas). */
+    private boolean skirtTurn() {
+        if (!model.shape.isCube()) return false;
+        ProjectModel.CustomStroke s = activeStroke();
+        return s != null && s.cubeFace == CubeBox.STROKE_SKIRT;
+    }
+
+    /** Cubo: mientras no se dibuje nada en las caras (ni este en turno una solera de las patas): tamaño de la puerta. */
+    private boolean doorTurnNow() {
+        if (!model.shape.isCube() || skirtTurn()) return false;
+        for (ProjectModel.CustomStroke st : model.customStrokes) {
+            if (st.cubeFace != CubeBox.STROKE_SKIRT) return false;
+        }
+        return true;
     }
 
     /** Cubo: el renglon de "Tamaño poste corto" mueve las patas, salvo que el grupo en turno sea de postes cortos. */
@@ -2283,9 +2315,6 @@ public class MainActivity extends AppCompatActivity {
                     LocalizationHelper.formatShortLength(g.maxHeight, model.unitSystem)));
         }
         if (model.shape.isCube()) {
-            CubeBox.Data cd = model.cubeData;
-            tvSkirtCount.setText(String.valueOf(cd != null ? cd.skirtN : model.cubeSkirtCount));
-            tvSkirtFloor.setText(LocalizationHelper.formatShortLength(model.cubeSkirtFloorCm, model.unitSystem));
             llSkirtBlock.setVisibility(model.cubeLegCm > 0.0 ? View.VISIBLE : View.GONE);
         }
         if (model.shape.isHelical()) {
@@ -2379,8 +2408,9 @@ public class MainActivity extends AppCompatActivity {
         } finally {
             model.pdfGaps = null;
             model.pdfOvDims = null;
+            model.pdfGapsSide = null;
             model.pdfGapsBack = null;
-            model.pdfTopDims = null;
+            model.pdfGapsTop = null;
         }
     }
 

@@ -87,6 +87,35 @@ public final class MiterGeometry {
         }
     }
 
+    /**
+     * Cubo: contornos con el corte ideal de las piezas de una cara (hueco w x h centrado en 0, 0): contra las 4
+     * caras del hueco y contra las otras piezas de la misma cara (inglete, corte a la cara del poste, etc.).
+     */
+    public static void buildPanelContours(ProjectModel m, List<ProjectModel.CutPiece> pcs, double w, double h) {
+        if (pcs == null || pcs.isEmpty()) return;
+        List<Plane> box = boxPlanes(w / 2.0, h / 2.0);
+        List<ProjectModel.CutPiece> noSol = new ArrayList<>();
+        for (ProjectModel.CutPiece p : pcs) {
+            if (!p.solera) noSol.add(p);
+        }
+        for (ProjectModel.CutPiece p : pcs) {
+            double hf = Math.max(0.25, m.faceOf(p) / 2.0);
+            if (p.solera) {
+                double sdx = p.x2 - p.x1;
+                double sdy = p.y2 - p.y1;
+                double sl = Math.hypot(sdx, sdy);
+                if (sl < 0.1) continue;
+                double snx = -sdy / sl * hf;
+                double sny = sdx / sl * hf;
+                p.contour2D = new double[][]{
+                        {p.x1 + snx, p.y1 + sny}, {p.x2 + snx, p.y2 + sny},
+                        {p.x2 - snx, p.y2 - sny}, {p.x1 - snx, p.y1 - sny}};
+                continue;
+            }
+            p.contour2D = buildOne(m, p, hf, box, noSol);
+        }
+    }
+
     private static List<Plane> boxPlanes(double hw, double hh) {
         List<Plane> out = new ArrayList<>();
         out.add(new Plane(1, 0, hw));
@@ -381,5 +410,3 @@ public final class MiterGeometry {
         return String.format(Locale.US, "%s", sig);
     }
 }
-
-

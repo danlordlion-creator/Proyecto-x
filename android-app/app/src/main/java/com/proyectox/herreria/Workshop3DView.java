@@ -487,10 +487,62 @@ public class Workshop3DView extends View {
         return false;
     }
 
+    /** Trazo del pincel que se dibuja en las patas (vista de frente de una cara: u = horizontal, y del mundo). */
+    private boolean skirtDrawing;
+
+    /**
+     * Cubo con patas: si el trazo empieza en la zona de las patas (abajo del marco de abajo, en cualquiera de las 4
+     * caras) se vuelve una solera alrededor de las patas a esa altura del piso. true = el toque ya se atendio.
+     */
+    private boolean handleSkirtBrush(MotionEvent event, double[] raw) {
+        CubeBox.Data d = model.cubeData;
+        int act = event.getAction();
+        if (act == MotionEvent.ACTION_DOWN) {
+            skirtDrawing = false;
+            if (d.leg <= 0.0 || cubePanel > 3) return false;
+            double half = (cubePanel == 1 || cubePanel == 2) ? d.D / 2.0 : d.W / 2.0;
+            double yb = -d.H / 2.0;
+            if (raw[1] > yb || raw[1] < d.floorY() - 2.0 || Math.abs(raw[0]) > half + d.skirtT + 3.0) return false;
+            getParent().requestDisallowInterceptTouchEvent(true);
+            skirtDrawing = true;
+            currentStroke = new ProjectModel.CustomStroke();
+            currentStroke.cubeFace = CubeBox.STROKE_SKIRT;
+            currentStroke.copies = 1;
+            currentStroke.postMode = 0;
+            currentStroke.floorCm = CubeBox.skirtFloorFor(d, raw[1]);
+            currentStroke.pointsCm.add(new double[]{raw[0], raw[1]});
+            model.customStrokes.add(currentStroke);
+            model.activeStrokeIndex = model.customStrokes.size() - 1;
+            invalidate();
+            return true;
+        }
+        if (!skirtDrawing) return false;
+        if (act == MotionEvent.ACTION_MOVE && currentStroke != null) {
+            currentStroke.pointsCm.add(new double[]{raw[0], raw[1]});
+            invalidate();
+            return true;
+        }
+        if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+            getParent().requestDisallowInterceptTouchEvent(false);
+            skirtDrawing = false;
+            if (currentStroke != null && currentStroke.pointsCm.size() < 2) {
+                // Un toque tambien sirve: la solera queda a la altura que se toco.
+                double[] p0 = currentStroke.pointsCm.get(0);
+                currentStroke.pointsCm.add(new double[]{p0[0] + 1.0, p0[1]});
+            }
+            currentStroke = null;
+            if (onStrokeFinished != null) onStrokeFinished.run();
+            invalidate();
+            return true;
+        }
+        return true;
+    }
+
     /** Cubo: borra la pieza del pincel mas cercana al toque, solo en la cara que se toco (puerta o esa pared). */
     private boolean tryDeleteCubeBarAt(float sx, float sy) {
         CubeBox.Data d = model.cubeData;
         if (d == null) return false;
+        if (tryDeleteSkirtAt(sx, sy, d)) return true;
         float best = 48f;
         CubeBox.Bar hit = null;
         for (CubeBox.Bar b : d.bars) {
@@ -511,6 +563,35 @@ public class Workshop3DView extends View {
         } else if (!st.skippedIndices.contains(hit.member)) {
             st.skippedIndices.add(hit.member);
         }
+        model.activeStrokeIndex = hit.stroke;
+        if (onPostDeleted != null) onPostDeleted.run();
+        else GeometryEngine.calculate(model);
+        invalidate();
+        return true;
+    }
+
+    /** Borrar: la solera de las patas que se toco (se quita esa vuelta completa, las 4 piezas). */
+    private boolean tryDeleteSkirtAt(float sx, float sy, CubeBox.Data d) {
+        float best = 30f;
+        CubeBox.Part hit = null;
+        for (CubeBox.Part p : d.parts) {
+            if (p.kind != CubeBox.K_SKIRT || p.stroke < 0 || p.member <= 0) continue;
+            double ym = (p.y0 + p.y1) / 2.0;
+            double xm = (p.x0 + p.x1) / 2.0;
+            double zm = (p.z0 + p.z1) / 2.0;
+            float[] pA = p.axis == 'x' ? project3D(p.x0, ym, zm, lastRx, lastRy, lastScale, lastCx, lastCy)
+                    : project3D(xm, ym, p.z0, lastRx, lastRy, lastScale, lastCx, lastCy);
+            float[] pB = p.axis == 'x' ? project3D(p.x1, ym, zm, lastRx, lastRy, lastScale, lastCx, lastCy)
+                    : project3D(xm, ym, p.z1, lastRx, lastRy, lastScale, lastCx, lastCy);
+            float dd = distPointToSegmentPx(sx, sy, pA[0], pA[1], pB[0], pB[1]);
+            if (dd < best) {
+                best = dd;
+                hit = p;
+            }
+        }
+        if (hit == null || hit.stroke >= model.customStrokes.size()) return false;
+        ProjectModel.CustomStroke st = model.customStrokes.get(hit.stroke);
+        if (!st.skippedIndices.contains(hit.member)) st.skippedIndices.add(hit.member);
         model.activeStrokeIndex = hit.stroke;
         if (onPostDeleted != null) onPostDeleted.run();
         else GeometryEngine.calculate(model);
@@ -540,6 +621,7 @@ public class Workshop3DView extends View {
             float y = event.getY();
             double[] pt = screenToModelCm(x, y);
             boolean cube = model.shape.isCube() && model.cubeData != null && cubePanel >= 0;
+            if (cube && handleSkirtBrush(event, pt)) return true;
             if (cube) {
                 // Cubo: el punto va en fraccion del hueco de la cara (el mismo diseño se estira a las paredes).
                 CubeBox.Panel pn = model.cubeData.panels[cubePanel];
@@ -1047,6 +1129,19 @@ public class Workshop3DView extends View {
                 }
                 canvas.drawPath(path, brushPaint);
             }
+            // Trazo en las patas (mientras se dibuja): se ve donde va a quedar la solera.
+            ProjectModel.CustomStroke cs = currentStroke;
+            if (cs != null && cs.cubeFace == CubeBox.STROKE_SKIRT && cs.pointsCm.size() >= 1) {
+                Path path = new Path();
+                for (int i = 0; i < cs.pointsCm.size(); i++) {
+                    double[] pt = cs.pointsCm.get(i);
+                    float px = cx + (float) (pt[0] * scale);
+                    float py = cy - (float) (pt[1] * scale);
+                    if (i == 0) path.moveTo(px, py);
+                    else path.lineTo(px, py);
+                }
+                canvas.drawPath(path, brushPaint);
+            }
         }
 
         String hud = zoomMode
@@ -1056,6 +1151,7 @@ public class Workshop3DView extends View {
                 : (brushMode && cubePanel >= 0)
                 ? "PINCEL: " + CubeBox.PANEL_NAMES[cubePanel].toUpperCase(Locale.US)
                 + (cubePanel == 0 ? "" : " (lados, atrás y abajo llevan el mismo diseño)")
+                + (d.leg > 0.0 && cubePanel < 4 ? " | En las patas = solera alrededor" : "")
                 : deletePostMode ? "TOCA UNA PIEZA DEL INTERIOR PARA BORRARLA"
                 : String.format(Locale.US, "Cubo %s x %s x %s | 3D (%.0f°, %.0f°)",
                 LocalizationHelper.formatShortLength(d.W, model.unitSystem),
@@ -1172,6 +1268,10 @@ public class Workshop3DView extends View {
     /** Barra del interior del cubo (prisma a lo largo de a-b, ancho 'across', fondo 'nrm'). */
     private void addBar3D(List<Quad3D> out, CubeBox.Bar b, int base, int edge, double rx, double ry, float scale,
                           float cx, float cy) {
+        if (b.contour != null && b.contour.length >= 3 && b.pn != null && !b.round) {
+            addBarContour3D(out, b, base, edge, rx, ry, scale, cx, cy);
+            return;
+        }
         double hf = b.face / 2.0;
         double hd = b.depth / 2.0;
         double[][] c = new double[8][];
@@ -1194,6 +1294,55 @@ public class Workshop3DView extends View {
         out.add(makeQuad(c[3], c[0], c[4], c[7], lit(base, -nAcross[0], -nAcross[1], -nAcross[2]), edge));
         out.add(makeQuad(c[0], c[1], c[2], c[3], base, edge));
         out.add(makeQuad(c[4], c[5], c[6], c[7], base, edge));
+    }
+
+    /**
+     * Pieza del interior del cubo con su corte ideal: el contorno (en la cara) se levanta como prisma con el fondo de
+     * la pieza, centrado en el plano de la cara.
+     */
+    private void addBarContour3D(List<Quad3D> out, CubeBox.Bar b, int base, int edge, double rx, double ry,
+                                 float scale, float cx, float cy) {
+        double[][] poly = b.contour;
+        int n = poly.length;
+        double hd = b.depth / 2.0;
+        double[] nN = b.nrm;
+        double[][] f = new double[n][];
+        double[][] k = new double[n][];
+        double[][] w = new double[n][];
+        for (int i = 0; i < n; i++) {
+            w[i] = b.pn.at(poly[i][0], poly[i][1]);
+            f[i] = project3DWithZ(w[i][0] + nN[0] * hd, w[i][1] + nN[1] * hd, w[i][2] + nN[2] * hd, rx, ry, scale, cx, cy);
+            k[i] = project3DWithZ(w[i][0] - nN[0] * hd, w[i][1] - nN[1] * hd, w[i][2] - nN[2] * hd, rx, ry, scale, cx, cy);
+        }
+        int front = lit(base, nN[0], nN[1], nN[2]);
+        int back = lit(base, -nN[0], -nN[1], -nN[2]);
+        if (n == 4) {
+            out.add(makeQuad(f[0], f[1], f[2], f[3], front, edge));
+            out.add(makeQuad(k[0], k[1], k[2], k[3], back, edge));
+        } else {
+            for (int i = 1; i + 1 < n; i++) {
+                out.add(makeQuad(f[0], f[i], f[i + 1], f[i + 1], front, front));
+                out.add(makeQuad(k[0], k[i], k[i + 1], k[i + 1], back, back));
+            }
+        }
+        // Orden del contorno (para que la normal de cada lado apunte hacia afuera).
+        double area = 0.0;
+        for (int i = 0; i < n; i++) {
+            int j = (i + 1) % n;
+            area += poly[i][0] * poly[j][1] - poly[j][0] * poly[i][1];
+        }
+        double sg = area >= 0.0 ? 1.0 : -1.0;
+        for (int i = 0; i < n; i++) {
+            int j = (i + 1) % n;
+            double ex = poly[j][0] - poly[i][0];
+            double ey = poly[j][1] - poly[i][1];
+            if (Math.hypot(ex, ey) < 1e-6) continue;
+            // Normal hacia afuera en la cara (ey, -ex) * sg, llevada al mundo.
+            double ox = ey * sg, oy = -ex * sg;
+            double[] wn = {b.pn.ex[0] * ox + b.pn.ey[0] * oy, b.pn.ex[1] * ox + b.pn.ey[1] * oy,
+                    b.pn.ex[2] * ox + b.pn.ey[2] * oy};
+            out.add(makeQuad(f[i], f[j], k[j], k[i], lit(base, wn[0], wn[1], wn[2]), edge));
+        }
     }
 
     private void drawHelicalStair(Canvas canvas, int w, int h) {

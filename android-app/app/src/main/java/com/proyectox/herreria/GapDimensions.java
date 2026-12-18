@@ -49,6 +49,18 @@ public final class GapDimensions {
          * inclinados), 1 = en vertical, 2 = en horizontal.
          */
         public int measure;
+        /**
+         * Cota de un poste en diagonal (0 = no es; 1 = si). Es UNA sola cota con la medida de cada punta del poste
+         * (diagParts), dibujada por fuera del marco principal. Cada punta: {tipo, punta, lado, p1x, p1y, p2x, p2y,
+         * medida} con tipo DIAG_ALT (altura: de la cara de adentro del marco de abajo a la cara de abajo de la
+         * diagonal, medida sobre la cara del marco o del poste donde topa) o DIAG_DIST (distancia: de la cara de
+         * adentro del marco izquierdo a la cara izquierda de la diagonal, medida sobre la cara donde topa); punta 0 =
+         * inicial (la de la izquierda), 1 = final; lado 0 arriba, 1 abajo, 2 izquierda, 3 derecha.
+         */
+        public int diag;
+        public double[][] diagParts;
+        /** Centro de la diagonal acotada (para no repetir la misma cota). */
+        public double diagKx, diagKy;
         // uso interno
         int aId, bId;
         boolean aWall, bWall;
@@ -68,7 +80,19 @@ public final class GapDimensions {
             g.bucket = bucket; g.sLo = sLo; g.sHi = sHi; g.sCur = sCur;
             g.exterior = exterior; g.extSide = extSide;
             g.measure = measure;
+            g.diag = diag;
+            if (diagParts != null) {
+                g.diagParts = new double[diagParts.length][];
+                for (int i = 0; i < diagParts.length; i++) g.diagParts[i] = diagParts[i].clone();
+            }
+            g.diagKx = diagKx;
+            g.diagKy = diagKy;
             return g;
+        }
+
+        /** true = se dibuja afuera del marco, a un lado (medidas exteriores y cotas de diagonales). */
+        public boolean outside() {
+            return exterior || diag > 0;
         }
 
         /** Direccion de medida (de la cara A a la cara B) y su componente sobre la normal; null si no aplica. */
@@ -91,7 +115,7 @@ public final class GapDimensions {
          * de su espacio donde las dos puntas quedan sobre las caras; null si no cabe.
          */
         Gap axisAligned(boolean vertical) {
-            if (exterior || centerToCenter || measure != 0) return null;
+            if (outside() || centerToCenter || measure != 0) return null;
             Gap v = copy();
             v.measure = vertical ? 1 : 2;
             double[] d = v.measureDir();
@@ -150,7 +174,7 @@ public final class GapDimensions {
 
         /** Misma cota pero medida como luz libre (false) o de centro a centro (true). */
         public Gap withKind(boolean center) {
-            if (exterior) return copy();
+            if (outside()) return copy();
             Gap g = copy();
             if (center == centerToCenter) return g;
             double[] md = measureDir();
@@ -176,7 +200,7 @@ public final class GapDimensions {
 
         /** Misma cota deslizada a la posicion s (cm medidos a lo largo del eje de los postes). */
         public Gap placedAt(double s) {
-            if (exterior) return copy();
+            if (outside()) return copy();
             Gap g = copy();
             double lo = sLo + 0.5;
             double hi = sHi - 0.5;
@@ -192,11 +216,30 @@ public final class GapDimensions {
 
         /** Texto de la cota: "12.3" (luz) o "12.3 c/c" (centro a centro). */
         public String label() {
+            if (diag > 0 && diagParts != null) {
+                StringBuilder sb = new StringBuilder();
+                for (int k = 0; k < diagParts.length; k++) {
+                    if (k > 0) sb.append(" | ");
+                    sb.append(partLabel(k));
+                }
+                return sb.toString();
+            }
             return String.format(Locale.US, centerToCenter ? "%.1f c/c" : "%.1f", sizeCm);
+        }
+
+        /** Texto de una punta de la cota de una diagonal: "25.0 (Alt. inicial)". */
+        public String partLabel(int k) {
+            double[] q = diagParts[k];
+            String n = (int) q[0] == DIAG_ALT ? ((int) q[1] == 0 ? "Alt. inicial" : "Alt. final")
+                    : ((int) q[1] == 0 ? "Dist. inicial" : "Dist. final");
+            return String.format(Locale.US, "%.1f (%s)", q[7], n);
         }
 
         /** Mismo espacio (los dos elementos) y mismo tipo de cota. */
         public boolean sameSpace(Gap o) {
+            if (o != null && (diag > 0 || o.diag > 0)) {
+                return diag == o.diag && Math.abs(diagKx - o.diagKx) < 0.3 && Math.abs(diagKy - o.diagKy) < 0.3;
+            }
             if (o != null && (exterior || o.exterior)) {
                 return exterior == o.exterior && extSide == o.extSide;
             }
@@ -227,6 +270,9 @@ public final class GapDimensions {
             return x * ux + y * uy;
         }
     }
+
+    public static final int DIAG_ALT = 1;
+    public static final int DIAG_DIST = 2;
 
     private static final class Elem {
         int id;
@@ -491,8 +537,215 @@ public final class GapDimensions {
         List<Gap> result = computeInterior(m);
         Gap dg = cubeDoorGap(m);
         if (dg != null) result.add(dg);
+        addDiagonalGaps(m, result);
         addExteriorGaps(m, result);
         return result;
+    }
+
+    /**
+     * Hueco donde se miden las puntas de las diagonales {minX, minY, maxX, maxY}: el de la cara del cubo en turno o
+     * el interior del marco rectangular; null en los demas marcos.
+     */
+    private static double[] diagWall(ProjectModel m) {
+        if (m == null) return null;
+        if (m.shape.isCube()) return m.cubeWall;
+        if (m.shape.isCustomPoly() || isCirclePizza(m)) return null;
+        if (!m.shape.isBoxShape()) return null;
+        double hw = m.innerWidthCm / 2.0;
+        double hh = m.innerHeightCm / 2.0;
+        if (hw <= 0.5 || hh <= 0.5) return null;
+        return new double[]{-hw, -hh, hw, hh};
+    }
+
+    /** Postes del interior que van en diagonal (ni parados ni acostados). */
+    private static List<ProjectModel.CutPiece> diagonalPieces(ProjectModel m) {
+        List<ProjectModel.CutPiece> out = new ArrayList<>();
+        if (m == null || m.innerSegments == null) return out;
+        for (ProjectModel.CutPiece p : m.innerSegments) {
+            if (p.solera || p.noGap) continue;
+            double dx = p.x2 - p.x1;
+            double dy = p.y2 - p.y1;
+            double l = Math.hypot(dx, dy);
+            if (l < 2.0) continue;
+            if (Math.abs(dx) / l < 0.08 || Math.abs(dy) / l < 0.08) continue;
+            out.add(p);
+        }
+        return out;
+    }
+
+    /** Medio ancho (cara) de una pieza del interior. */
+    private static double halfOf(ProjectModel m, ProjectModel.CutPiece p) {
+        double f = 0.0;
+        try {
+            f = m.faceOf(p);
+        } catch (RuntimeException ignored) {
+            f = 0.0;
+        }
+        if (!(f > 0.0)) f = p.widthCm;
+        return Math.max(0.15, f / 2.0);
+    }
+
+    /**
+     * Donde topa una punta de una diagonal: {vertical(1)/horizontal(0), coordenada de la cara donde topa (x si es
+     * vertical, y si es horizontal)}; null si no topa con el marco ni con un poste parado o acostado.
+     */
+    private static double[] supportAt(ProjectModel m, double[] w, ProjectModel.CutPiece diag, double ex, double ey,
+                                      double ox, double oy) {
+        double tol = 1.2;
+        // Cara del marco (por dentro).
+        if (Math.abs(ex - w[0]) <= tol) return new double[]{1, w[0]};
+        if (Math.abs(ex - w[2]) <= tol) return new double[]{1, w[2]};
+        if (Math.abs(ey - w[1]) <= tol) return new double[]{0, w[1]};
+        if (Math.abs(ey - w[3]) <= tol) return new double[]{0, w[3]};
+        // Un poste parado o acostado: la cara del poste que da hacia la diagonal (ox, oy = hacia donde sale la punta).
+        double[] best = null;
+        double bestD = Double.MAX_VALUE;
+        for (ProjectModel.CutPiece q : m.innerSegments) {
+            if (q == diag || q.solera || q.noGap) continue;
+            double dx = q.x2 - q.x1;
+            double dy = q.y2 - q.y1;
+            double l = Math.hypot(dx, dy);
+            if (l < 1.0) continue;
+            double hq = halfOf(m, q);
+            if (Math.abs(dx) / l < 0.08) {
+                double qx = (q.x1 + q.x2) / 2.0;
+                double lo = Math.min(q.y1, q.y2) - tol, hi = Math.max(q.y1, q.y2) + tol;
+                if (ey < lo || ey > hi) continue;
+                double d = Math.abs(ex - qx);
+                if (d > hq + tol || d >= bestD) continue;
+                // Cara del poste del lado de la diagonal (la punta sale hacia el poste).
+                double face = ox > 0 ? qx - hq : qx + hq;
+                bestD = d;
+                best = new double[]{1, face};
+            } else if (Math.abs(dy) / l < 0.08) {
+                double qy = (q.y1 + q.y2) / 2.0;
+                double lo = Math.min(q.x1, q.x2) - tol, hi = Math.max(q.x1, q.x2) + tol;
+                if (ex < lo || ex > hi) continue;
+                double d = Math.abs(ey - qy);
+                if (d > hq + tol || d >= bestD) continue;
+                double face = oy > 0 ? qy - hq : qy + hq;
+                bestD = d;
+                best = new double[]{0, face};
+            }
+        }
+        return best;
+    }
+
+    /**
+     * La cota de una diagonal: por cada punta, si topa con una cara parada (marco o poste) su ALTURA = de la cara de
+     * adentro del marco de abajo a la cara de abajo de la diagonal, medida sobre esa cara; si topa con una cara
+     * acostada su DISTANCIA = de la cara de adentro del marco izquierdo a la cara izquierda de la diagonal, medida
+     * sobre esa cara. Las alturas se dibujan a la derecha del marco y las distancias abajo. null si ninguna punta se
+     * puede medir.
+     */
+    private static Gap diagGap(ProjectModel m, double[] w, ProjectModel.CutPiece p) {
+        double ax = p.x1, ay = p.y1, bx = p.x2, by = p.y2;
+        if (ax > bx) {
+            double t = ax; ax = bx; bx = t;
+            t = ay; ay = by; by = t;
+        }
+        double len = Math.hypot(bx - ax, by - ay);
+        if (len < 1e-6) return null;
+        double ux = (bx - ax) / len, uy = (by - ay) / len; // ux > 0
+        double h = halfOf(m, p);
+        // Cara de abajo (normal hacia abajo) y cara izquierda (normal hacia la izquierda) de la diagonal.
+        double dnx = uy, dny = -ux;                       // dny < 0
+        double lnx = uy > 0 ? -uy : uy, lny = uy > 0 ? ux : -ux; // lnx < 0
+        List<double[]> parts = new ArrayList<>();
+        for (int end = 0; end < 2; end++) {
+            double ex = end == 0 ? ax : bx;
+            double ey = end == 0 ? ay : by;
+            double ox = end == 0 ? -ux : ux;
+            double oy = end == 0 ? -uy : uy;
+            double[] sup = supportAt(m, w, p, ex, ey, ox, oy);
+            if (sup == null) continue;
+            double[] part = null;
+            if (sup[0] == 1) {
+                double fx = sup[1];
+                double px0 = ex + dnx * h, py0 = ey + dny * h;
+                double yl = py0 + (fx - px0) * uy / ux;
+                double v = yl - w[1];
+                if (v >= 0.3) part = new double[]{DIAG_ALT, end, 3, fx, w[1], fx, yl, v};
+            }
+            if (part == null && Math.abs(uy) > 1e-6) {
+                double fy = sup[0] == 0 ? sup[1] : (oy < 0 ? w[1] : w[3]);
+                double px0 = ex + lnx * h, py0 = ey + lny * h;
+                double xl = px0 + (fy - py0) * ux / uy;
+                double v = xl - w[0];
+                boolean top = fy > (w[1] + w[3]) / 2.0;
+                if (v >= 0.3 && sup[0] == 0) part = new double[]{DIAG_DIST, end, top ? 0 : 1, w[0], fy, xl, fy, v};
+            }
+            if (part != null) parts.add(part);
+        }
+        if (parts.isEmpty()) return null;
+        Gap g = new Gap();
+        g.diag = 1;
+        g.diagParts = parts.toArray(new double[0][]);
+        g.diagKx = (ax + bx) / 2.0;
+        g.diagKy = (ay + by) / 2.0;
+        double[] f = g.diagParts[0];
+        g.extSide = (int) f[2];
+        g.p1x = f[3];
+        g.p1y = f[4];
+        g.p2x = f[5];
+        g.p2y = f[6];
+        g.sizeCm = f[7];
+        g.overlapCm = f[7];
+        g.sgn = 1.0;
+        g.bucket = -7;
+        g.aId = -7000;
+        g.bId = -7000;
+        return g;
+    }
+
+    /** Cotas automaticas de las diagonales: una por cada diagonal (con sus dos puntas), sin repetir medidas iguales. */
+    private static void addDiagonalGaps(ProjectModel m, List<Gap> out) {
+        double[] w = diagWall(m);
+        if (w == null) return;
+        List<Gap> mine = new ArrayList<>();
+        for (ProjectModel.CutPiece p : diagonalPieces(m)) {
+            Gap g = diagGap(m, w, p);
+            if (g == null) continue;
+            boolean dup = false;
+            for (Gap o : mine) {
+                if (o.diagParts.length != g.diagParts.length) continue;
+                boolean same = true;
+                for (int k = 0; k < g.diagParts.length && same; k++) {
+                    double[] a = o.diagParts[k], b = g.diagParts[k];
+                    same = a[0] == b[0] && a[1] == b[1] && Math.abs(a[7] - b[7]) <= SIZE_TOL_CM;
+                }
+                if (same) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup && mine.size() < 8) mine.add(g);
+        }
+        out.addAll(mine);
+    }
+
+    /**
+     * Editor de cotas: la cota de la diagonal que se toco (cerca de cualquiera de sus puntas o en medio), con las
+     * medidas de sus dos puntas; null si no se toco una diagonal que se pueda medir.
+     */
+    public static Gap diagonalAt(ProjectModel m, double x, double y, double tolCm) {
+        double[] w = diagWall(m);
+        if (w == null) return null;
+        Gap best = null;
+        double bestD = tolCm;
+        for (ProjectModel.CutPiece p : diagonalPieces(m)) {
+            double dx = p.x2 - p.x1;
+            double dy = p.y2 - p.y1;
+            double l2 = dx * dx + dy * dy;
+            double t = Math.max(0.0, Math.min(1.0, ((x - p.x1) * dx + (y - p.y1) * dy) / l2));
+            double d = Math.hypot(x - (p.x1 + t * dx), y - (p.y1 + t * dy)) - halfOf(m, p);
+            if (d > bestD) continue;
+            Gap g = diagGap(m, w, p);
+            if (g == null) continue;
+            bestD = d;
+            best = g;
+        }
+        return best;
     }
 
     /** Medidas exteriores del diseño: ancho total (abajo) y alto total (a la derecha). */

@@ -59,21 +59,24 @@ final class CotaEditorDialog {
         title.setTypeface(null, android.graphics.Typeface.BOLD);
         root.addView(title);
 
-        // Escalera helicoidal: el PDF lleva dos hojas con dibujo (el peldaño y la escalera completa);
-        // se cambia de hoja en hoja para editar las cotas de cada una.
-        // Cubo / cajon: igual, dos hojas: la cara delantera (puerta) y la cara trasera, cada una con sus cotas.
-        final boolean cube = model.shape.isCube() && model.cubeData != null;
-        final boolean twoSheets = model.shape.isHelical() || cube;
-        final Button bSheet1 = plainButton(ctx, cube ? "Hoja 1: Cara delantera" : "Hoja 1: Peldaño", "#0EA5E9", "#0F172A");
-        final Button bSheet2 = plainButton(ctx, cube ? "Hoja 2: Cara trasera" : "Hoja 2: Escalera completa", "#0EA5E9", "#0F172A");
-        // Cubo: la vista desde arriba (hoja 2 del PDF, abajo) con sus cotas exteriores de ancho y fondo.
-        final Button bSheet3 = plainButton(ctx, "Vista desde arriba", "#0EA5E9", "#0F172A");
-        if (twoSheets) {
+        // Escalera helicoidal: dos hojas (el peldaño y la escalera completa).
+        // Cubo / cajon: cuatro hojas: cara delantera, cara lateral, cara trasera y cara aerea, cada una con sus cotas.
+        final boolean cube = view.cube;
+        final boolean helical = model.shape.isHelical();
+        final List<Button> sheetButtons = new ArrayList<>();
+        if (cube) {
+            String[] names = {"Hoja 1 · Cara 1", "Hoja 2 · Cara 2", "Hoja 3 · Cara 3", "Hoja 4 · Aérea"};
+            for (String n : names) sheetButtons.add(plainButton(ctx, n, "#0EA5E9", "#0F172A"));
+        } else if (helical) {
+            sheetButtons.add(plainButton(ctx, "Hoja 1: Peldaño", "#0EA5E9", "#0F172A"));
+            sheetButtons.add(plainButton(ctx, "Hoja 2: Escalera completa", "#0EA5E9", "#0F172A"));
+        }
+        for (int row = 0; row * 2 < sheetButtons.size(); row++) {
             LinearLayout sheets = new LinearLayout(ctx);
             sheets.setOrientation(LinearLayout.HORIZONTAL);
-            sheets.addView(bSheet1, weight(dp, 0));
-            sheets.addView(bSheet2, weight(dp, 6));
-            if (cube) sheets.addView(bSheet3, weight(dp, 6));
+            for (int k = row * 2; k < Math.min(sheetButtons.size(), row * 2 + 2); k++) {
+                sheets.addView(sheetButtons.get(k), weight(dp, k % 2 == 0 ? 0 : 6));
+            }
             LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             slp.topMargin = Math.round(4 * dp);
@@ -125,38 +128,30 @@ final class CotaEditorDialog {
             bDel.setAlpha(view.mode == MODE_DELETE ? 1f : 0.45f);
             bClear.setAlpha(view.mode == MODE_ADD_CLEAR ? 1f : 0.45f);
             bCenter.setAlpha(view.mode == MODE_ADD_CENTER ? 1f : 0.45f);
-            bSheet1.setAlpha(view.page == 0 ? 1f : 0.45f);
-            bSheet2.setAlpha(view.page == 1 ? 1f : 0.45f);
-            bSheet3.setAlpha(view.page == 2 ? 1f : 0.45f);
+            for (int k = 0; k < sheetButtons.size(); k++) sheetButtons.get(k).setAlpha(view.page == k ? 1f : 0.45f);
             if (cube) {
-                title.setText(view.page == 0
-                        ? "EDITOR DE COTAS · Hoja 1: cara delantera (así saldrá en el PDF de taller)"
-                        : view.page == 1
-                        ? "EDITOR DE COTAS · Hoja 2: cara trasera, vista desde atrás (así saldrá en el PDF de taller)"
-                        : "EDITOR DE COTAS · Hoja 2 (abajo): vista desde arriba (así saldrá en el PDF de taller)");
-            } else if (twoSheets) {
+                title.setText("EDITOR DE COTAS · " + BlueprintPdfExporter.cubeFaceTitle(view.page)
+                        + " (así saldrá en el PDF de taller)");
+            } else if (helical) {
                 title.setText(view.page == 0
                         ? "EDITOR DE COTAS · Hoja 1 de 2: el peldaño (así saldrá en el PDF de taller)"
                         : "EDITOR DE COTAS · Hoja 2 de 2: escalera completa (así saldrá en el PDF de taller)");
             }
             String what;
             if (view.mode == MODE_DELETE) {
-                what = "Toca el número rojo de la cota que quieras quitar.";
-            } else if (view.page == 2) {
-                what = "Toca arriba o abajo del marco para la cota del ANCHO, o a un lado para la del FONDO.";
-            } else if (view.page == 1 && !cube) {
+                what = "Toca la cota que quieras quitar (su número o su línea).";
+            } else if (view.overviewPage()) {
                 what = "Toca donde quieras la cota: planta arriba = ancho del peldaño, planta abajo = diámetro; "
                         + "vista de lado: un peldaño = su altura desde el piso, el poste = su largo, "
                         + "debajo del piso = diámetro, orilla izquierda = altura de cada escalón.";
-            } else if (view.mode == MODE_ADD_CLEAR) {
-                what = "Toca el espacio entre dos postes para agregar su cota de LUZ (entre caras). "
-                        + "Toca el marco (arriba/abajo = ancho, lados = alto) para la cota EXTERIOR.";
             } else {
-                what = "Toca el espacio entre dos postes para agregar su cota de CENTRO A CENTRO. "
+                String kind = view.mode == MODE_ADD_CLEAR ? "LUZ (entre caras)" : "CENTRO A CENTRO";
+                what = "Toca el espacio entre dos postes para su cota de " + kind + ". "
+                        + "Toca un poste en diagonal (en cualquier punta) para su cota de ALTURA INICIAL y FINAL. "
                         + "Toca el marco (arriba/abajo = ancho, lados = alto) para la cota EXTERIOR.";
             }
             hint.setText(String.format(Locale.US, "Cotas: %d  ·  %s",
-                    view.page == 2 ? view.top.size() : view.page == 1 && !cube ? view.ov.size() : view.cur().size(), what));
+                    view.overviewPage() ? view.ov.size() : view.cur().size(), what));
             view.invalidate();
         };
         view.onChanged = refresh;
@@ -173,26 +168,22 @@ final class CotaEditorDialog {
             view.mode = MODE_ADD_CENTER;
             refresh.run();
         });
-        bSheet1.setOnClickListener(v -> {
-            view.page = 0;
-            refresh.run();
-        });
-        bSheet3.setOnClickListener(v -> {
-            view.page = 2;
-            refresh.run();
-        });
-        bSheet2.setOnClickListener(v -> {
-            view.page = 1;
-            refresh.run();
-        });
+        for (int k = 0; k < sheetButtons.size(); k++) {
+            final int pg = k;
+            sheetButtons.get(k).setOnClickListener(v -> {
+                view.page = pg;
+                refresh.run();
+            });
+        }
         bUndo.setOnClickListener(v -> view.undo());
         bReset.setOnClickListener(v -> view.resetToAuto());
         bCancel.setOnClickListener(v -> dlg.dismiss());
         bOk.setOnClickListener(v -> {
-            List<GapDimensions.Gap> out = view.snapshot();
-            model.pdfOvDims = model.shape.isHelical() ? view.ovSnapshot() : null;
-            model.pdfGapsBack = cube ? view.backSnapshot() : null;
-            model.pdfTopDims = cube ? new ArrayList<>(view.top) : null;
+            List<GapDimensions.Gap> out = view.snapshot(0);
+            model.pdfOvDims = helical ? view.ovSnapshot() : null;
+            model.pdfGapsSide = cube ? view.snapshot(CubeBox.FACE_SIDE) : null;
+            model.pdfGapsBack = cube ? view.snapshot(CubeBox.FACE_BACK) : null;
+            model.pdfGapsTop = cube ? view.snapshot(CubeBox.FACE_TOP) : null;
             dlg.dismiss();
             onAccept.onAccept(out);
         });
@@ -213,8 +204,7 @@ final class CotaEditorDialog {
     }
 
     private static Button modeButton(Context ctx, String text) {
-        Button b = plainButton(ctx, text, "#F59E0B", "#0F172A");
-        return b;
+        return plainButton(ctx, text, "#F59E0B", "#0F172A");
     }
 
     private static Button plainButton(Context ctx, String text, String bg, String fg) {
@@ -232,36 +222,34 @@ final class CotaEditorDialog {
     private static final class EditorView extends View {
 
         final ProjectModel model;
-        final List<GapDimensions.Gap> auto;
-        final List<GapDimensions.Gap> candidates;
-        List<GapDimensions.Gap> gaps = new ArrayList<>();
-        /** Cubo: la hoja 2 es la cara trasera (mismo editor, sus propias cotas). */
+        /** Cubo: 4 hojas (una por cara); los demas diseños: 1 (o 2 con la escalera helicoidal). */
         final boolean cube;
-        final List<GapDimensions.Gap> autoBack = new ArrayList<>();
-        final List<GapDimensions.Gap> candidatesBack = new ArrayList<>();
-        List<GapDimensions.Gap> gapsBack = new ArrayList<>();
-        /** Cubo: lados con cota en la vista desde arriba (0 arriba, 1 abajo, 2 izquierda, 3 derecha). */
-        List<Integer> top = new ArrayList<>();
-        final List<float[]> topMarks = new ArrayList<>();
-        /** Cotas de la hoja 2 (escalera completa): {tipo, peldaño}. */
+        final boolean helical;
+        /** Cotas automaticas, espacios donde se puede agregar y cotas editadas, por hoja (cara del cubo). */
+        final List<List<GapDimensions.Gap>> auto = new ArrayList<>();
+        final List<List<GapDimensions.Gap>> candidates = new ArrayList<>();
+        List<List<GapDimensions.Gap>> gaps = new ArrayList<>();
+        /** Cotas de la hoja 2 de la escalera helicoidal (escalera completa): {tipo, peldaño}. */
         List<int[]> ov = HelicalOverview.defaultDims();
-        /** Hoja que se esta editando: 0 = peldaño (o el diseño), 1 = escalera completa. */
+        /** Hoja que se esta editando. */
         int page = 0;
-        /** Centro de cada cota de la hoja 2 dibujada: {indice, x, y} en pt del PDF. */
+        /** Centro de cada cota de la hoja 2 de la escalera dibujada: {indice, x, y} en pt del PDF. */
         final List<float[]> ovMarks = new ArrayList<>();
+        /** Donde quedo dibujada cada cota de la hoja en turno: {indice, x1, y1, x2, y2, tx, ty} en pt del PDF. */
+        final List<float[]> placed = new ArrayList<>();
         final List<Object[]> history = new ArrayList<>();
         int mode = MODE_DELETE;
         Runnable onChanged;
 
         private final Paint boxFill = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint boxStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint badge = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint badgeText = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint faceTitle = new Paint(Paint.ANTI_ALIAS_FLAG);
 
         // transformacion vista <- coordenadas del PDF (pt)
         private float viewK = 1f;
         private float viewOx = 0f;
         private float viewOy = 0f;
+        private float boxL, boxT;
         // transformacion del dibujo: pt = cx + cm * sc
         private float[] tf = new float[]{1f, 0f, 0f};
 
@@ -270,58 +258,65 @@ final class CotaEditorDialog {
         EditorView(Context ctx, ProjectModel m, List<GapDimensions.Gap> autoGaps) {
             super(ctx);
             this.model = m;
-            this.auto = new ArrayList<>();
-            if (autoGaps != null) {
-                for (GapDimensions.Gap g : autoGaps) auto.add(g.copy());
-            }
-            this.candidates = GapDimensions.computeCandidates(m);
-            for (GapDimensions.Gap g : auto) gaps.add(g.copy());
             this.cube = m.shape.isCube() && m.cubeData != null;
-            if (cube) {
-                CubeBox.useFace(m, 1);
-                try {
-                    List<GapDimensions.Gap> ab = m.pdfGapsBack != null ? m.pdfGapsBack : GapDimensions.compute(m);
-                    for (GapDimensions.Gap g : ab) autoBack.add(g.copy());
-                    candidatesBack.addAll(GapDimensions.computeCandidates(m));
-                } finally {
-                    CubeBox.useFace(m, 0);
-                }
-                for (GapDimensions.Gap g : autoBack) gapsBack.add(g.copy());
-                top.addAll(m.pdfTopDims != null ? m.pdfTopDims : CubeBox.defaultTopDims());
+            this.helical = m.shape.isHelical();
+            // Hoja 1 (o cara delantera): las cotas que llegaron.
+            List<GapDimensions.Gap> a0 = new ArrayList<>();
+            if (autoGaps != null) {
+                for (GapDimensions.Gap g : autoGaps) a0.add(g.copy());
             }
+            auto.add(a0);
+            candidates.add(GapDimensions.computeCandidates(m));
+            if (cube) {
+                // Caras lateral, trasera y aerea: sus cotas (las editadas antes o las automaticas).
+                for (int f = CubeBox.FACE_SIDE; f <= CubeBox.FACE_TOP; f++) {
+                    CubeBox.useFace(m, f);
+                    try {
+                        List<GapDimensions.Gap> af = new ArrayList<>();
+                        for (GapDimensions.Gap g : BlueprintPdfExporter.cubeFaceGaps(m, f)) af.add(g.copy());
+                        auto.add(af);
+                        candidates.add(GapDimensions.computeCandidates(m));
+                    } finally {
+                        CubeBox.useFace(m, CubeBox.FACE_FRONT);
+                    }
+                }
+            }
+            for (List<GapDimensions.Gap> a : auto) gaps.add(copyList(a));
 
             boxFill.setColor(Color.WHITE);
             boxFill.setStyle(Paint.Style.FILL);
             boxStroke.setColor(Color.BLACK);
             boxStroke.setStyle(Paint.Style.STROKE);
             boxStroke.setStrokeWidth(1.2f);
-            badge.setColor(Color.parseColor("#DC2626"));
-            badge.setStyle(Paint.Style.FILL);
-            badgeText.setColor(Color.WHITE);
-            badgeText.setTextAlign(Paint.Align.CENTER);
-            badgeText.setFakeBoldText(true);
+            faceTitle.setColor(Color.parseColor("#0F172A"));
+            faceTitle.setTextSize(9f);
+            faceTitle.setFakeBoldText(true);
+            faceTitle.setTextAlign(Paint.Align.RIGHT);
         }
 
-        List<GapDimensions.Gap> snapshot() {
+        private static List<GapDimensions.Gap> copyList(List<GapDimensions.Gap> l) {
             List<GapDimensions.Gap> out = new ArrayList<>();
-            for (GapDimensions.Gap g : gaps) out.add(g.copy());
+            for (GapDimensions.Gap g : l) out.add(g.copy());
             return out;
         }
 
-        /** true = se edita la cara trasera del cubo. */
-        boolean backPage() {
-            return cube && page == 1;
+        /** true = hoja 2 de la escalera helicoidal (escalera completa). */
+        boolean overviewPage() {
+            return helical && !cube && page == 1;
         }
 
-        /** Cotas de la hoja en turno (peldaño / diseño / cara delantera, o cara trasera del cubo). */
+        /** Indice de la lista de cotas de la hoja en turno. */
+        private int listIndex() {
+            return cube ? Math.max(0, Math.min(gaps.size() - 1, page)) : 0;
+        }
+
         List<GapDimensions.Gap> cur() {
-            return backPage() ? gapsBack : gaps;
+            return gaps.get(listIndex());
         }
 
-        List<GapDimensions.Gap> backSnapshot() {
-            List<GapDimensions.Gap> out = new ArrayList<>();
-            for (GapDimensions.Gap g : gapsBack) out.add(g.copy());
-            return out;
+        List<GapDimensions.Gap> snapshot(int idx) {
+            if (idx < 0 || idx >= gaps.size()) return new ArrayList<>();
+            return copyList(gaps.get(idx));
         }
 
         List<int[]> ovSnapshot() {
@@ -331,7 +326,9 @@ final class CotaEditorDialog {
         }
 
         private void pushHistory() {
-            history.add(new Object[]{snapshot(), ovSnapshot(), backSnapshot(), new ArrayList<>(top)});
+            List<List<GapDimensions.Gap>> all = new ArrayList<>();
+            for (List<GapDimensions.Gap> l : gaps) all.add(copyList(l));
+            history.add(new Object[]{all, ovSnapshot()});
             if (history.size() > 60) history.remove(0);
         }
 
@@ -342,25 +339,28 @@ final class CotaEditorDialog {
                 return;
             }
             Object[] st = history.remove(history.size() - 1);
-            gaps = (List<GapDimensions.Gap>) st[0];
+            gaps = (List<List<GapDimensions.Gap>>) st[0];
             ov = (List<int[]>) st[1];
-            gapsBack = (List<GapDimensions.Gap>) st[2];
-            top = (List<Integer>) st[3];
             changed();
         }
 
         void resetToAuto() {
             pushHistory();
-            if (page == 2) {
-                top = CubeBox.defaultTopDims();
-            } else if (backPage()) {
-                gapsBack = new ArrayList<>();
-                for (GapDimensions.Gap g : autoBack) gapsBack.add(g.copy());
-            } else if (page == 1) {
+            if (overviewPage()) {
                 ov = HelicalOverview.defaultDims();
             } else {
-                gaps = new ArrayList<>();
-                for (GapDimensions.Gap g : auto) gaps.add(g.copy());
+                int i = listIndex();
+                List<GapDimensions.Gap> a = auto.get(i);
+                if (cube && i > 0) {
+                    // Las automaticas de esa cara (no las que se habian editado antes).
+                    CubeBox.useFace(model, i);
+                    try {
+                        a = GapDimensions.compute(model);
+                    } finally {
+                        CubeBox.useFace(model, CubeBox.FACE_FRONT);
+                    }
+                }
+                gaps.set(i, copyList(a));
             }
             changed();
         }
@@ -368,15 +368,6 @@ final class CotaEditorDialog {
         private void changed() {
             if (onChanged != null) onChanged.run();
             invalidate();
-        }
-
-        /** Punto medio de una cota en pt del PDF (la exterior se mide en su linea, afuera del marco). */
-        private float[] midPt(GapDimensions.Gap g) {
-            if (g.exterior) {
-                float[] dl = PdfDesignPainter.exteriorLine(g, tf);
-                return new float[]{(dl[0] + dl[2]) / 2f, (dl[1] + dl[3]) / 2f};
-            }
-            return new float[]{tf[1] + (float) g.midX() * tf[0], tf[2] - (float) g.midY() * tf[0]};
         }
 
         /** Distancia de un punto a un poligono (0 si cae dentro), en cm. */
@@ -421,19 +412,18 @@ final class CotaEditorDialog {
             return nxv < 0 ? 2 : 3;
         }
 
-        private void addExterior(int side) {
-            // Ancho (arriba / abajo) y alto del marco (derecha); a la izquierda, el alto total con patas o parrilla.
-            GapDimensions.Gap fresh = GapDimensions.exteriorFor(model, side);
+        private void addGap(List<GapDimensions.Gap> gl, GapDimensions.Gap fresh) {
             pushHistory();
-            List<GapDimensions.Gap> gl = cur();
-            for (int i = gl.size() - 1; i >= 0; i--) {
-                if (gl.get(i).sameSpace(fresh)) gl.remove(i);
+            List<GapDimensions.Gap> list = cur();
+            // Si ya habia una cota de ese mismo espacio (o lado / punta), se cambia por la nueva.
+            for (int i = list.size() - 1; i >= 0; i--) {
+                if (list.get(i).sameSpace(fresh)) list.remove(i);
             }
-            gl.add(fresh);
+            list.add(fresh);
             changed();
         }
 
-        /** Hoja 2 (escalera completa): se ve la hoja entera, con sus cotas y un numero rojo en cada una. */
+        /** Hoja 2 de la escalera: se ve la hoja entera con sus cotas (se tocan para quitarlas). */
         private void drawOverviewPage(Canvas c) {
             final float pl = 24f, pt = 24f, pr = 588f, pb = 768f;
             final float w = getWidth();
@@ -449,12 +439,6 @@ final class CotaEditorDialog {
             c.drawRect(pl, pt, pr, pb, boxFill);
             ovMarks.clear();
             HelicalOverview.drawPage(c, model, "VISTA GENERAL DE LA ESCALERA — " + model.projectName, ov, ovMarks);
-            float r = 7f;
-            badgeText.setTextSize(8.5f);
-            for (float[] mk : ovMarks) {
-                c.drawCircle(mk[1], mk[2], r, badge);
-                c.drawText(String.valueOf((int) mk[0] + 1), mk[1], mk[2] + 3f, badgeText);
-            }
             c.restore();
         }
 
@@ -477,8 +461,7 @@ final class CotaEditorDialog {
                     ov.remove(best);
                     changed();
                 } else {
-                    Toast.makeText(getContext(), "Toca el número rojo de la cota que quieras quitar",
-                            Toast.LENGTH_SHORT).show();
+                    Toast.makeText(getContext(), "Toca la cota que quieras quitar", Toast.LENGTH_SHORT).show();
                 }
                 return;
             }
@@ -497,143 +480,62 @@ final class CotaEditorDialog {
             changed();
         }
 
-        /** Cubo: vista desde arriba como sale en la hoja 2 del PDF, con un numero rojo en cada cota. */
-        private void drawTopPage(Canvas c) {
-            final float pl = 34f, pt = 366f, pr = 578f, pb = 756f;
-            final float w = getWidth();
-            final float h = getHeight();
-            if (w <= 0 || h <= 0) return;
-            viewK = Math.min(w / (pr - pl), h / (pb - pt));
-            viewOx = (w - (pr - pl) * viewK) / 2f;
-            viewOy = (h - (pb - pt) * viewK) / 2f;
-            c.save();
-            c.translate(viewOx, viewOy);
-            c.scale(viewK, viewK);
-            c.translate(-pl, -pt);
-            c.drawRect(pl, pt, pr, pb, boxFill);
-            Paint body = new Paint(Paint.ANTI_ALIAS_FLAG);
-            body.setColor(Color.DKGRAY);
-            body.setTextSize(8.5f);
-            Paint dim = new Paint(Paint.ANTI_ALIAS_FLAG);
-            dim.setColor(Color.parseColor("#0B5394"));
-            dim.setTextSize(8.5f);
-            dim.setFakeBoldText(true);
-            topMarks.clear();
-            BlueprintPdfExporter.drawCubeTopView(c, model, BlueprintPdfExporter.TOP_L, BlueprintPdfExporter.TOP_T,
-                    BlueprintPdfExporter.TOP_R, BlueprintPdfExporter.TOP_B, body, dim, top, topMarks);
-            c.drawRect(pl, pt, pr, pb, boxStroke);
-            badgeText.setTextSize(8.5f);
-            for (float[] mk : topMarks) {
-                c.drawCircle(mk[1], mk[2], 7f, badge);
-                c.drawText(String.valueOf((int) mk[0] + 1), mk[1], mk[2] + 3f, badgeText);
-            }
-            c.restore();
+        /** Pone la cara de la hoja en turno (cubo); se regresa a la delantera con restoreFace(). */
+        private void useFace() {
+            if (cube) CubeBox.useFace(model, listIndex());
         }
 
-        private void handleTopTap(float x, float y) {
-            float px = (x - viewOx) / viewK + 34f;
-            float py = (y - viewOy) / viewK + 366f;
-            float density = getResources().getDisplayMetrics().density;
-            if (mode == MODE_DELETE) {
-                int best = -1;
-                double bestD = Double.MAX_VALUE;
-                for (float[] mk : topMarks) {
-                    double d = Math.hypot(px - mk[1], py - mk[2]) * viewK;
-                    if (d < bestD) {
-                        bestD = d;
-                        best = (int) mk[0];
-                    }
-                }
-                if (best >= 0 && best < top.size() && bestD <= 34f * density) {
-                    pushHistory();
-                    top.remove(best);
-                    changed();
-                } else {
-                    Toast.makeText(getContext(), "Toca el número rojo de la cota que quieras quitar",
-                            Toast.LENGTH_SHORT).show();
-                }
-                return;
-            }
-            float cx = (BlueprintPdfExporter.TOP_L + BlueprintPdfExporter.TOP_R) / 2f;
-            float cy = (BlueprintPdfExporter.TOP_T + BlueprintPdfExporter.TOP_B) / 2f;
-            CubeBox.Data d = model.cubeData;
-            float hx = (BlueprintPdfExporter.TOP_R - BlueprintPdfExporter.TOP_L) / 2f;
-            float hy = (BlueprintPdfExporter.TOP_B - BlueprintPdfExporter.TOP_T) / 2f;
-            if (d != null && d.W > 0 && d.D > 0) hy = (float) Math.min(hy, hx * d.D / d.W);
-            float nx = (px - cx) / Math.max(1f, hx);
-            float ny = (py - cy) / Math.max(1f, hy);
-            int side = Math.abs(ny) >= Math.abs(nx) ? (ny < 0 ? 0 : 1) : (nx < 0 ? 2 : 3);
-            if (top.contains(side)) {
-                Toast.makeText(getContext(), "Esa cota ya está en la hoja", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            pushHistory();
-            top.add(side);
-            changed();
+        private void restoreFace() {
+            if (cube) CubeBox.useFace(model, CubeBox.FACE_FRONT);
         }
 
         @Override
         protected void onDraw(Canvas c) {
             super.onDraw(c);
-            if (page == 2) {
-                drawTopPage(c);
-                return;
-            }
-            if (page == 1 && !cube) {
+            if (overviewPage()) {
                 drawOverviewPage(c);
                 return;
             }
-            if (backPage()) {
-                // Cara trasera del cubo: se dibuja con su propia vista y sus cotas.
-                CubeBox.useFace(model, 1);
-                try {
-                    drawDesignPage(c, gapsBack);
-                } finally {
-                    CubeBox.useFace(model, 0);
-                }
-                return;
+            useFace();
+            try {
+                drawDesignPage(c, cur());
+            } finally {
+                restoreFace();
             }
-            drawDesignPage(c, gaps);
         }
 
-        private void drawDesignPage(Canvas c, List<GapDimensions.Gap> gaps) {
-            final float boxW = BlueprintPdfExporter.DRAW_R - BlueprintPdfExporter.DRAW_L;
-            final float boxH = BlueprintPdfExporter.DRAW_B - BlueprintPdfExporter.DRAW_T;
+        private void drawDesignPage(Canvas c, List<GapDimensions.Gap> gl) {
+            // Hoja 1: el recuadro del dibujo de la hoja 1 del PDF; hojas 2 a 4 del cubo: el recuadro grande.
+            boolean faceSheet = cube && page > 0;
+            final float L = faceSheet ? BlueprintPdfExporter.FACE_L : BlueprintPdfExporter.DRAW_L;
+            final float T = faceSheet ? BlueprintPdfExporter.FACE_T : BlueprintPdfExporter.DRAW_T;
+            final float R = faceSheet ? BlueprintPdfExporter.FACE_R : BlueprintPdfExporter.DRAW_R;
+            final float B = faceSheet ? BlueprintPdfExporter.FACE_B : BlueprintPdfExporter.DRAW_B;
+            final float dB = faceSheet ? B - 8f : B;
+            final float boxW = R - L;
+            final float boxH = B - T;
             final float w = getWidth();
             final float h = getHeight();
             if (w <= 0 || h <= 0) return;
             viewK = Math.min(w / boxW, h / boxH);
             viewOx = (w - boxW * viewK) / 2f;
             viewOy = (h - boxH * viewK) / 2f;
+            boxL = L;
+            boxT = T;
 
             c.save();
             c.translate(viewOx, viewOy);
             c.scale(viewK, viewK);
-            c.translate(-BlueprintPdfExporter.DRAW_L, -BlueprintPdfExporter.DRAW_T);
-
-            final float L = BlueprintPdfExporter.DRAW_L;
-            final float T = BlueprintPdfExporter.DRAW_T;
-            final float R = BlueprintPdfExporter.DRAW_R;
-            final float B = BlueprintPdfExporter.DRAW_B;
+            c.translate(-L, -T);
             c.drawRect(L, T, R, B, boxFill);
-            float pad = BlueprintPdfExporter.designPad(model, gaps);
-            // En el editor NO se dibuja la numeracion de los postes (tapaba cotas); en el PDF si sale, y la cota
-            // que quede tapada por un numero se pasa por fuera del marco.
-            tf = PdfDesignPainter.drawDesign(c, model, L, T, R, B, pad, false);
-            PdfDesignPainter.drawGapDims(c, model, gaps, tf, L, T, R, B);
+            float pad = faceSheet ? BlueprintPdfExporter.designPad(model, gl, L, T, R, dB)
+                    : BlueprintPdfExporter.designPad(model, gl);
+            // En el editor NO se dibuja la numeracion de las piezas (tapaba cotas).
+            tf = PdfDesignPainter.drawDesign(c, model, L, T, R, dB, pad, false);
+            placed.clear();
+            PdfDesignPainter.drawGapDims(c, model, gl, tf, L, T, R, dB, null, placed);
+            if (cube) c.drawText(BlueprintPdfExporter.cubeFaceTitle(page), R - 8f, T + 13f, faceTitle);
             c.drawRect(L, T, R, B, boxStroke);
-
-            // Numeros rojos en el espacio de cada cota (para tocarlos y eliminar).
-            float r = 5.2f;
-            badgeText.setTextSize(6.6f);
-            for (int i = 0; i < gaps.size(); i++) {
-                GapDimensions.Gap g = gaps.get(i);
-                float[] mid = midPt(g);
-                float bx = mid[0];
-                float by = mid[1];
-                c.drawCircle(bx, by, r, badge);
-                c.drawText(String.valueOf(i + 1), bx, by + 2.3f, badgeText);
-            }
             c.restore();
         }
 
@@ -656,30 +558,33 @@ final class CotaEditorDialog {
         }
 
         private void handleTap(float x, float y) {
-            if (page == 2) {
-                handleTopTap(x, y);
-                return;
-            }
-            if (page == 1 && !cube) {
+            if (overviewPage()) {
                 handleOverviewTap(x, y);
                 return;
             }
-            if (backPage()) {
-                CubeBox.useFace(model, 1);
-                try {
-                    handleDesignTap(x, y, gapsBack, candidatesBack);
-                } finally {
-                    CubeBox.useFace(model, 0);
-                }
-                return;
+            useFace();
+            try {
+                handleDesignTap(x, y, cur(), candidates.get(listIndex()));
+            } finally {
+                restoreFace();
             }
-            handleDesignTap(x, y, gaps, candidates);
         }
 
-        private void handleDesignTap(float x, float y, List<GapDimensions.Gap> gaps, List<GapDimensions.Gap> candidates) {
+        /** Distancia (pt) de un punto a la cota dibujada (a su linea o a su texto). */
+        private static double distToPlaced(float[] pl, float px, float py) {
+            float vx = pl[3] - pl[1];
+            float vy = pl[4] - pl[2];
+            float l2 = vx * vx + vy * vy;
+            float t = l2 < 1e-6f ? 0f : Math.max(0f, Math.min(1f, ((px - pl[1]) * vx + (py - pl[2]) * vy) / l2));
+            double dLine = Math.hypot(px - (pl[1] + t * vx), py - (pl[2] + t * vy));
+            double dText = Math.hypot(px - pl[5], py - pl[6]);
+            return Math.min(dLine, dText);
+        }
+
+        private void handleDesignTap(float x, float y, List<GapDimensions.Gap> gl, List<GapDimensions.Gap> cands) {
             // pantalla -> pt del PDF
-            float px = (x - viewOx) / viewK + BlueprintPdfExporter.DRAW_L;
-            float py = (y - viewOy) / viewK + BlueprintPdfExporter.DRAW_T;
+            float px = (x - viewOx) / viewK + boxL;
+            float py = (y - viewOy) / viewK + boxT;
             float sc = tf[0];
             if (sc <= 0f) return;
             double cmX = (px - tf[1]) / sc;
@@ -689,30 +594,36 @@ final class CotaEditorDialog {
             if (mode == MODE_DELETE) {
                 int best = -1;
                 double bestD = Double.MAX_VALUE;
-                for (int i = 0; i < gaps.size(); i++) {
-                    GapDimensions.Gap g = gaps.get(i);
-                    float[] mp = midPt(g);
-                    double d = Math.hypot(px - mp[0], py - mp[1]) * viewK; // en px de pantalla
+                for (float[] pl : placed) {
+                    double d = distToPlaced(pl, px, py) * viewK; // en px de pantalla
                     if (d < bestD) {
                         bestD = d;
-                        best = i;
+                        best = (int) pl[0];
                     }
                 }
-                if (best >= 0 && bestD <= 34f * density) {
+                if (best >= 0 && best < gl.size() && bestD <= 26f * density) {
                     pushHistory();
-                    gaps.remove(best);
+                    cur().remove(best);
                     changed();
                 } else {
-                    Toast.makeText(getContext(), "Toca el número rojo de la cota que quieras quitar",
+                    Toast.makeText(getContext(), "Toca la cota que quieras quitar (su número o su línea)",
                             Toast.LENGTH_SHORT).show();
                 }
+                return;
+            }
+
+            // Poste en diagonal: una cota con la altura (o distancia) de sus dos puntas, por fuera del marco.
+            double tolPiece = 8f * density / (sc * viewK);
+            GapDimensions.Gap dg = GapDimensions.diagonalAt(model, cmX, cmY, tolPiece);
+            if (dg != null) {
+                addGap(gl, dg);
                 return;
             }
 
             GapDimensions.Gap bestC = null;
             double bestDist = Double.MAX_VALUE;
             double bestArea = Double.MAX_VALUE;
-            for (GapDimensions.Gap cand : candidates) {
+            for (GapDimensions.Gap cand : cands) {
                 double d = cand.distanceToSpace(cmX, cmY);
                 double area = (cand.sHi - cand.sLo) * (cand.oHi - cand.oLo);
                 if (d < bestDist - 1e-9 || (Math.abs(d - bestDist) <= 1e-9 && area < bestArea)) {
@@ -725,30 +636,21 @@ final class CotaEditorDialog {
             if (bestC == null || bestDist > 1e-9) {
                 int side = frameSideAt(cmX, cmY, 10f * density / (sc * viewK));
                 if (side >= 0) {
-                    addExterior(side);
+                    addGap(gl, GapDimensions.exteriorFor(model, side));
                     return;
                 }
             }
-            if (candidates.isEmpty()) {
-                Toast.makeText(getContext(), "Este diseño no tiene espacios entre postes para acotar",
-                        Toast.LENGTH_SHORT).show();
+            if (cands.isEmpty()) {
+                Toast.makeText(getContext(), "Esta hoja no tiene espacios entre postes para acotar; toca el marco "
+                        + "para sus medidas exteriores", Toast.LENGTH_SHORT).show();
                 return;
             }
             if (bestC == null || bestDist * sc * viewK > 30f * density) {
-                Toast.makeText(getContext(), "Toca dentro de un espacio entre dos postes",
-                        Toast.LENGTH_SHORT).show();
+                Toast.makeText(getContext(), "Toca dentro de un espacio entre dos postes", Toast.LENGTH_SHORT).show();
                 return;
             }
             boolean center = (mode == MODE_ADD_CENTER);
-            GapDimensions.Gap fresh = bestC.withKind(center).placedAt(bestC.alongAxis(cmX, cmY));
-
-            pushHistory();
-            // Si ya habia una cota del mismo tipo en ese mismo espacio, se mueve a donde se toco.
-            for (int i = gaps.size() - 1; i >= 0; i--) {
-                if (gaps.get(i).sameSpace(fresh)) gaps.remove(i);
-            }
-            gaps.add(fresh);
-            changed();
+            addGap(gl, bestC.withKind(center).placedAt(bestC.alongAxis(cmX, cmY)));
         }
     }
 }

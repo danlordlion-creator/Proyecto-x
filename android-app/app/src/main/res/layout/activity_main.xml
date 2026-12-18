@@ -660,85 +660,14 @@
                     android:text="0"
                     android:textColor="#FFFFFF" />
 
-                <LinearLayout
+                <TextView
+                    android:id="@+id/tvSkirtHint"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:layout_marginTop="6dp">
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1.2"
-                        android:text="Soleras alrededor de las patas:"
-                        android:textColor="#E2E8F0"
-                        android:textSize="12sp" />
-
-                    <Button
-                        android:id="@+id/btnSkirtMinus"
-                        android:layout_width="40dp"
-                        android:layout_height="40dp"
-                        android:text="-"
-                        android:textSize="12sp" />
-
-                    <TextView
-                        android:id="@+id/tvSkirtCount"
-                        android:layout_width="72dp"
-                        android:layout_height="wrap_content"
-                        android:gravity="center"
-                        android:text="0"
-                        android:textColor="#38BDF8"
-                        android:textSize="13sp"
-                        android:textStyle="bold" />
-
-                    <Button
-                        android:id="@+id/btnSkirtPlus"
-                        android:layout_width="40dp"
-                        android:layout_height="40dp"
-                        android:text="+"
-                        android:textSize="12sp" />
-                </LinearLayout>
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:layout_marginTop="6dp">
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1.2"
-                        android:text="Distancia de la solera de abajo al piso:"
-                        android:textColor="#E2E8F0"
-                        android:textSize="12sp" />
-
-                    <Button
-                        android:id="@+id/btnSkirtFloorMinus"
-                        android:layout_width="40dp"
-                        android:layout_height="40dp"
-                        android:text="-"
-                        android:textSize="12sp" />
-
-                    <TextView
-                        android:id="@+id/tvSkirtFloor"
-                        android:layout_width="72dp"
-                        android:layout_height="wrap_content"
-                        android:gravity="center"
-                        android:text="10 cm"
-                        android:textColor="#38BDF8"
-                        android:textSize="13sp"
-                        android:textStyle="bold" />
-
-                    <Button
-                        android:id="@+id/btnSkirtFloorPlus"
-                        android:layout_width="40dp"
-                        android:layout_height="40dp"
-                        android:text="+"
-                        android:textSize="12sp" />
-                </LinearLayout>
+                    android:layout_marginTop="6dp"
+                    android:text="Para ponerla: activa el Pincel y dibuja en las patas (en cualquiera de las 4 caras); la solera rodea las 4 patas. La cantidad va en Grupo y la distancia al piso en el botón de distancia."
+                    android:textColor="#94A3B8"
+                    android:textSize="11sp" />
             </LinearLayout>
         </LinearLayout>
 

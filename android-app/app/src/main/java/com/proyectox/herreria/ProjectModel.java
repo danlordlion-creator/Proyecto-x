@@ -162,6 +162,8 @@ public class ProjectModel {
          * Texto "cara:poste;cara:poste" (cara 1 a 4 como en CubeBox.PANEL_NAMES).
          */
         public String skippedPanels = "";
+        /** Cubo, grupo dibujado en las patas (soleras): alto de la orilla de abajo de la primera solera al piso (cm). */
+        public double floorCm = 0.0;
 
         /** true si el poste 'member' de este grupo se borro solo en la cara 'panel' del cubo. */
         public boolean panelSkipped(int panel, int member) {
@@ -681,11 +683,10 @@ public class ProjectModel {
      */
     public List<GapDimensions.Gap> pdfGaps = null;
 
-    /** Cubo: cotas editadas de la cara trasera (null = automaticas). */
+    /** Cubo: cotas editadas de la cara lateral, la trasera y la aerea (null = automaticas). */
+    public List<GapDimensions.Gap> pdfGapsSide = null;
     public List<GapDimensions.Gap> pdfGapsBack = null;
-
-    /** Cubo: cotas de la vista desde arriba (lados: 0 arriba, 1 abajo, 2 izquierda, 3 derecha); null = automaticas. */
-    public List<Integer> pdfTopDims = null;
+    public List<GapDimensions.Gap> pdfGapsTop = null;
 
     /**
      * Cotas de la hoja "vista general" de la escalera helicoidal editadas por el usuario: {tipo, peldaño}.

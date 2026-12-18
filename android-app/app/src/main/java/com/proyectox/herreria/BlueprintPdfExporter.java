@@ -41,7 +41,7 @@ public class BlueprintPdfExporter {
         if (gaps != null && !gaps.isEmpty()) {
             float[] t0 = PdfDesignPainter.transform(m, DRAW_L, DRAW_T, DRAW_R, DRAW_B, 18f);
             if (PdfDesignPainter.gapsNeedOutside(gaps, t0[0])) {
-                pad = 40f;
+                pad = Math.max(40f, PdfDesignPainter.outsidePad(gaps, t0[0]));
             } else if (PdfDesignPainter.gapsBlocked(gaps, t0, PdfDesignPainter.labelCircles(m, t0))) {
                 // Alguna cota quedaria tapada por un numero de pieza: se deja lugar afuera para sacarla.
                 pad = 40f;
@@ -145,7 +145,7 @@ public class BlueprintPdfExporter {
             face.setTextSize(7f);
             face.setFakeBoldText(true);
             face.setTextAlign(Paint.Align.RIGHT);
-            c.drawText("CARA DELANTERA (puerta) · hoja 1", drawRight - 6f, anyAltPiece ? 108 : 99, face);
+            c.drawText(cubeFaceTitle(CubeBox.FACE_FRONT), drawRight - 6f, anyAltPiece ? 108 : 99, face);
         }
 
         if (m.shape.isHelical()) {
@@ -289,249 +289,107 @@ public class BlueprintPdfExporter {
             doc.finishPage(page);
         }
         if (m.shape.isCube() && m.cubeData != null) {
-            // Cubo: hoja aparte con la cara trasera (con sus cotas) y la vista desde arriba (parrilla, si lleva).
-            pageNo++;
-            page = doc.startPage(new PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNo).create());
-            drawCubeBackPage(page.getCanvas(), m, company, border, titleP, headerP, bodyP, dimP);
-            doc.finishPage(page);
+            // Cubo: una hoja por cara (lateral, trasera y aerea), cada una con sus cotas.
+            int[] faces = {CubeBox.FACE_SIDE, CubeBox.FACE_BACK, CubeBox.FACE_TOP};
+            for (int f : faces) {
+                pageNo++;
+                page = doc.startPage(new PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNo).create());
+                drawCubeFacePage(page.getCanvas(), m, company, f, border, titleP, headerP, bodyP, dimP);
+                doc.finishPage(page);
+            }
         }
         return pageNo + 1;
     }
 
-    /** Cubo, hoja 2: cara trasera (vista desde atras) con sus cotas, datos y vista desde arriba. */
-    private static void drawCubeBackPage(Canvas c, ProjectModel m, CompanyProfile company, Paint border, Paint titleP,
-                                         Paint headerP, Paint bodyP, Paint dimP) {
+    /** Titulo de la cara del cubo en su hoja: "HOJA 2 · CARA 2 — CARA LATERAL (...)". */
+    static String cubeFaceTitle(int face) {
+        String sheet = face == CubeBox.FACE_TOP ? "HOJA 4" : String.format(Locale.US, "HOJA %d · CARA %d", face + 1, face + 1);
+        return sheet + " — " + CubeBox.FACE_NAMES[face] + " " + CubeBox.FACE_NOTES[face];
+    }
+
+    /** Recuadro del dibujo de las hojas 2, 3 y 4 del cubo (lo usa tambien el editor de cotas). */
+    static final float FACE_L = 34f, FACE_T = 88f, FACE_R = 578f, FACE_B = 640f;
+
+    /** Cotas de una cara del cubo: las que dejo el usuario en el editor o las automaticas (con esa cara puesta). */
+    static List<GapDimensions.Gap> cubeFaceGaps(ProjectModel m, int face) {
+        List<GapDimensions.Gap> ed = face == CubeBox.FACE_SIDE ? m.pdfGapsSide
+                : face == CubeBox.FACE_BACK ? m.pdfGapsBack
+                : face == CubeBox.FACE_TOP ? m.pdfGapsTop : m.pdfGaps;
+        return ed != null ? ed : GapDimensions.compute(m);
+    }
+
+    /** Cubo, hojas 2 a 4: cara lateral, trasera o aerea con sus cotas y los datos del cubo. */
+    private static void drawCubeFacePage(Canvas c, ProjectModel m, CompanyProfile company, int face, Paint border,
+                                         Paint titleP, Paint headerP, Paint bodyP, Paint dimP) {
         drawHeader(c, m, company, border, titleP, bodyP, dimP);
-        float drawLeft = 34f, drawTop = 88f, drawRight = 340f, drawBottom = 355f;
-        c.drawRect(drawLeft, drawTop, drawRight, drawBottom, border);
-        CubeBox.useFace(m, 1);
+        c.drawRect(FACE_L, FACE_T, FACE_R, FACE_B, border);
+        CubeBox.useFace(m, face);
         try {
-            List<GapDimensions.Gap> gaps = (m.pdfGapsBack != null) ? m.pdfGapsBack : GapDimensions.compute(m);
-            float pad = designPad(m, gaps);
-            float[] tf = PdfDesignPainter.drawDesign(c, m, drawLeft, drawTop, drawRight, 326f, pad, true);
+            List<GapDimensions.Gap> gaps = cubeFaceGaps(m, face);
+            float pad = designPad(m, gaps, FACE_L, FACE_T, FACE_R, FACE_B);
+            float[] tf = PdfDesignPainter.drawDesign(c, m, FACE_L, FACE_T, FACE_R, FACE_B - 8f, pad, true);
             if (!gaps.isEmpty()) {
-                PdfDesignPainter.drawGapDims(c, m, gaps, tf, drawLeft, drawTop, drawRight, 326f,
+                PdfDesignPainter.drawGapDims(c, m, gaps, tf, FACE_L, FACE_T, FACE_R, FACE_B - 8f,
                         PdfDesignPainter.labelCircles(m, tf));
                 Paint legend = new Paint(Paint.ANTI_ALIAS_FLAG);
                 legend.setColor(Color.parseColor("#0E7490"));
                 legend.setTextSize(6.5f);
-                c.drawText("Cotas entre postes (cm)", 42, 99, legend);
+                c.drawText("Cotas (cm)", FACE_L + 8f, FACE_T + 11f, legend);
             }
         } finally {
-            CubeBox.useFace(m, 0);
+            CubeBox.useFace(m, CubeBox.FACE_FRONT);
         }
-        Paint face = new Paint(Paint.ANTI_ALIAS_FLAG);
-        face.setColor(Color.parseColor("#0F172A"));
-        face.setTextSize(7f);
-        face.setFakeBoldText(true);
-        face.setTextAlign(Paint.Align.RIGHT);
-        c.drawText("CARA TRASERA (vista desde atrás) · hoja 2", drawRight - 6f, 99, face);
-        CubeBox.Data d = m.cubeData;
-        c.drawText(PdfDesignPainter.fitShrink(String.format(Locale.US, "Hueco de la cara trasera: %.1f x %.1f cm (entre postes y marcos)",
-                d.openW, d.openH), dimP, drawRight - 46f, 6f), 42, 336, dimP);
-        c.drawText(PdfDesignPainter.fitShrink("Lados, atrás y abajo llevan el mismo diseño del interior (estirado a cada pared)",
-                bodyP, drawRight - 46f, 6f), 42, 348, bodyP);
+        Paint fp = new Paint(Paint.ANTI_ALIAS_FLAG);
+        fp.setColor(Color.parseColor("#0F172A"));
+        fp.setTextSize(9f);
+        fp.setFakeBoldText(true);
+        fp.setTextAlign(Paint.Align.RIGHT);
+        c.drawText(cubeFaceTitle(face), FACE_R - 8f, FACE_T + 13f, fp);
 
-        // Datos a la derecha.
-        float rightLeft = 350f;
-        c.drawRect(rightLeft, drawTop, 578, drawBottom, border);
-        float ry = 104f;
-        c.drawText("DATOS DEL CUBO", rightLeft + 8, ry, headerP);
-        ry += 15f;
+        // Datos de la cara y del cubo.
+        CubeBox.Data d = m.cubeData;
+        float boxT = FACE_B + 8f;
+        c.drawRect(FACE_L, boxT, FACE_R, 756f, border);
+        float ry = boxT + 15f;
+        c.drawText("DATOS DEL CUBO", FACE_L + 8f, ry, headerP);
+        ry += 13f;
         Paint small = new Paint(bodyP);
         small.setTextSize(7.8f);
-        float wMax = 572f - (rightLeft + 8);
+        float wMax = FACE_R - FACE_L - 16f;
+        List<String> lines = new ArrayList<>();
+        if (face == CubeBox.FACE_SIDE) {
+            lines.add(String.format(Locale.US, "Cara lateral (lado derecho): %.1f x %.1f cm exterior, hueco %.1f x %.1f cm",
+                    d.D, d.H, d.D - 2.0 * d.pd, d.openH));
+            lines.add("El lado izquierdo es igual (visto desde la izquierda); los lados llevan el mismo diseño del interior");
+        } else if (face == CubeBox.FACE_BACK) {
+            lines.add(String.format(Locale.US, "Cara trasera: hueco %.1f x %.1f cm (entre postes y marcos)", d.openW, d.openH));
+            lines.add("Lados, atrás y abajo llevan el mismo diseño del interior (estirado a cada pared)");
+        } else {
+            lines.add(String.format(Locale.US, "Cara aérea: marco de arriba %.1f x %.1f cm (ancho x fondo) con uniones a 45°",
+                    d.W, d.D));
+        }
         for (String line : d.info.split("\n")) {
-            for (String part : line.split(" \\| ")) {
-                if (ry > drawBottom - 8f) break;
-                c.drawText(PdfDesignPainter.fitShrink(part.trim(), small, wMax, 5.5f), rightLeft + 8, ry, small);
-                small.setTextSize(7.8f);
-                ry += 10f;
-            }
+            for (String part : line.split(" \\| ")) lines.add(part.trim());
         }
-
-        // Vista desde arriba (planta): marco de arriba y, si lleva, la parrilla con sus guias, PTR, barra y cadenas.
-        float tTop = 366f;
-        c.drawRect(34, tTop, 578, 756, border);
-        c.drawText(d.grill != null ? "VISTA DESDE ARRIBA: PARRILLA ELEVADIZA" : "VISTA DESDE ARRIBA", 42, tTop + 16f, headerP);
-        drawCubeTopView(c, m, 44f, tTop + 26f, 568f, 742f, bodyP, dimP,
-                m.pdfTopDims != null ? m.pdfTopDims : CubeBox.defaultTopDims(), null);
+        for (String line : lines) {
+            if (ry > 750f) break;
+            c.drawText(PdfDesignPainter.fitShrink(line, small, wMax, 5.5f), FACE_L + 8f, ry, small);
+            small.setTextSize(7.8f);
+            ry += 10f;
+        }
     }
 
-    /** Planta del cubo (frente abajo): marco de arriba, PTR de 1", guias en C, parrilla, varillas, barra y cadenas. */
-    /** Recuadro de la vista desde arriba en la hoja 2 del cubo (lo usa tambien el editor de cotas). */
-    static final float TOP_L = 44f, TOP_T = 392f, TOP_R = 568f, TOP_B = 742f;
-
-    /**
-     * Planta del cubo (frente abajo) con sus cotas exteriores: dims = lados con cota (0 = ancho arriba, 1 = ancho abajo,
-     * 2 = fondo a la izquierda, 3 = fondo a la derecha). marks (opcional) recibe {indice, x, y} del centro de cada cota.
-     */
-    static void drawCubeTopView(Canvas c, ProjectModel m, float l, float t, float r, float b, Paint bodyP, Paint dimP,
-                                List<Integer> dims, List<float[]> marks) {
-        CubeBox.Data d = m.cubeData;
-        CubeBox.Grill g = d.grill;
-        double hw = d.W / 2.0;
-        double hd = d.D / 2.0;
-        double minX = -hw;
-        double maxX = hw;
-        if (g != null) {
-            minX = Math.min(minX, g.barX0);
-            maxX = Math.max(maxX, g.barX1 + CubeBox.CRANK_HANDLE_CM);
-        }
-        float pad = 44f;
-        float k = (float) Math.min((r - l - 2 * pad) / (maxX - minX), (b - t - 2 * pad) / (2.0 * hd));
-        float ox = (l + r) / 2f - (float) ((minX + maxX) / 2.0) * k;
-        float oz = (t + b) / 2f;
-        Paint frame = new Paint(Paint.ANTI_ALIAS_FLAG);
-        frame.setColor(Color.parseColor("#CBD5E1"));
-        Paint white = new Paint(Paint.ANTI_ALIAS_FLAG);
-        white.setColor(Color.WHITE);
-        Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
-        stroke.setStyle(Paint.Style.STROKE);
-        stroke.setColor(Color.parseColor("#334155"));
-        stroke.setStrokeWidth(0.9f);
-        Paint dark = new Paint(Paint.ANTI_ALIAS_FLAG);
-        dark.setColor(Color.parseColor("#64748B"));
-        Paint steel = new Paint(Paint.ANTI_ALIAS_FLAG);
-        steel.setColor(Color.parseColor("#94A3B8"));
-        // Marco de arriba (anillo) con sus ingletes.
-        c.drawRect(ox + (float) -hw * k, oz + (float) -hd * k, ox + (float) hw * k, oz + (float) hd * k, frame);
-        c.drawRect(ox + (float) (-hw + d.fd) * k, oz + (float) (-hd + d.fd) * k, ox + (float) (hw - d.fd) * k,
-                oz + (float) (hd - d.fd) * k, white);
-        c.drawRect(ox + (float) -hw * k, oz + (float) -hd * k, ox + (float) hw * k, oz + (float) hd * k, stroke);
-        c.drawRect(ox + (float) (-hw + d.fd) * k, oz + (float) (-hd + d.fd) * k, ox + (float) (hw - d.fd) * k,
-                oz + (float) (hd - d.fd) * k, stroke);
-        for (int sx = -1; sx <= 1; sx += 2) {
-            for (int sz = -1; sz <= 1; sz += 2) {
-                c.drawLine(ox + (float) (sx * hw) * k, oz + (float) (sz * hd) * k,
-                        ox + (float) (sx * (hw - d.fd)) * k, oz + (float) (sz * (hd - d.fd)) * k, stroke);
+    /** designPad para un recuadro cualquiera. */
+    static float designPad(ProjectModel m, List<GapDimensions.Gap> gaps, float l, float t, float r, float b) {
+        float pad = 18f;
+        if (gaps != null && !gaps.isEmpty()) {
+            float[] t0 = PdfDesignPainter.transform(m, l, t, r, b, 18f);
+            if (PdfDesignPainter.gapsNeedOutside(gaps, t0[0])
+                    || PdfDesignPainter.gapsBlocked(gaps, t0, PdfDesignPainter.labelCircles(m, t0))) {
+                pad = Math.max(40f, PdfDesignPainter.outsidePad(gaps, t0[0]));
             }
         }
-        Paint lbl = new Paint(dimP);
-        lbl.setTextAlign(Paint.Align.CENTER);
-        lbl.setTextSize(8f);
-        c.drawText("FRENTE (puerta)", ox, oz + (float) hd * k + 12f, lbl);
-        c.drawText("ATRÁS", ox, oz - (float) hd * k - 5f, lbl);
-        // Cotas exteriores del marco visto desde arriba (ancho y fondo), afuera de todo el dibujo.
-        if (dims != null) {
-            Paint dl = new Paint(Paint.ANTI_ALIAS_FLAG);
-            dl.setColor(Color.parseColor("#0E7490"));
-            dl.setStyle(Paint.Style.STROKE);
-            dl.setStrokeWidth(0.7f);
-            Paint ext = new Paint(dl);
-            ext.setStrokeWidth(0.5f);
-            ext.setPathEffect(new android.graphics.DashPathEffect(new float[]{2.5f, 2f}, 0f));
-            Paint dt = new Paint(Paint.ANTI_ALIAS_FLAG);
-            dt.setColor(Color.parseColor("#0E7490"));
-            dt.setTextSize(8f);
-            dt.setFakeBoldText(true);
-            dt.setTextAlign(Paint.Align.CENTER);
-            float fx0 = ox + (float) -hw * k, fx1 = ox + (float) hw * k;
-            float fz0 = oz + (float) -hd * k, fz1 = oz + (float) hd * k;
-            float ax0 = ox + (float) minX * k, ax1 = ox + (float) maxX * k;
-            for (int i = 0; i < dims.size(); i++) {
-                int side = dims.get(i);
-                float mx;
-                float my;
-                if (side == 0 || side == 1) {
-                    float y = side == 0 ? fz0 - 22f : fz1 + 24f;
-                    float ye = side == 0 ? fz0 - 2f : fz1 + 2f;
-                    c.drawLine(fx0, ye, fx0, y + (side == 0 ? -3f : 3f), ext);
-                    c.drawLine(fx1, ye, fx1, y + (side == 0 ? -3f : 3f), ext);
-                    topArrowLine(c, fx0, y, fx1, y, dl);
-                    mx = (fx0 + fx1) / 2f;
-                    my = y;
-                    c.drawText(String.format(Locale.US, "%.1f", d.W), mx, y - 3f, dt);
-                } else {
-                    float x = side == 2 ? ax0 - 22f : ax1 + 22f;
-                    float xe = side == 2 ? fx0 - 2f : fx1 + 2f;
-                    c.drawLine(xe, fz0, x + (side == 2 ? -3f : 3f), fz0, ext);
-                    c.drawLine(xe, fz1, x + (side == 2 ? -3f : 3f), fz1, ext);
-                    topArrowLine(c, x, fz0, x, fz1, dl);
-                    mx = x;
-                    my = (fz0 + fz1) / 2f;
-                    c.save();
-                    c.rotate(-90f, x - 4f, my);
-                    c.drawText(String.format(Locale.US, "%.1f", d.D), x - 4f, my, dt);
-                    c.restore();
-                }
-                if (marks != null) marks.add(new float[]{i, mx, my});
-            }
-        }
-        if (g == null) return;
-        // Parrilla: marco de 1/2" y varillas de 1/4" de lado a lado.
-        float gx0 = ox + (float) (-g.gw / 2.0) * k;
-        float gx1 = ox + (float) (g.gw / 2.0) * k;
-        float gz0 = oz + (float) (-g.gd / 2.0) * k;
-        float gz1 = oz + (float) (g.gd / 2.0) * k;
-        float fk = (float) CubeBox.GRILL_FRAME_CM * k;
-        c.drawRect(gx0, gz0, gx1, gz1, steel);
-        c.drawRect(gx0 + fk, gz0 + fk, gx1 - fk, gz1 - fk, white);
-        c.drawRect(gx0, gz0, gx1, gz1, stroke);
-        c.drawRect(gx0 + fk, gz0 + fk, gx1 - fk, gz1 - fk, stroke);
-        Paint rod = new Paint(Paint.ANTI_ALIAS_FLAG);
-        rod.setColor(Color.parseColor("#B45309"));
-        rod.setStrokeWidth(Math.max(0.6f, (float) CubeBox.GRILL_ROD_CM * k));
-        double gdIn = g.gd - 2.0 * CubeBox.GRILL_FRAME_CM;
-        for (int i = 0; i < g.bars; i++) {
-            double zc = -gdIn / 2.0 + g.barGap * (i + 1) + CubeBox.GRILL_ROD_CM * (i + 0.5);
-            float zz = oz + (float) zc * k;
-            c.drawLine(gx0 + fk, zz, gx1 - fk, zz, rod);
-        }
-        // Cadenas (vistas desde arriba: de la barra a las dos esquinas de cada lado).
-        Paint ch = new Paint(Paint.ANTI_ALIAS_FLAG);
-        ch.setColor(Color.parseColor("#475569"));
-        ch.setStrokeWidth(0.8f);
-        ch.setPathEffect(new android.graphics.DashPathEffect(new float[]{2f, 1.5f}, 0f));
-        for (double[][] cc : g.chains) {
-            c.drawLine(ox + (float) cc[0][0] * k, oz + (float) cc[0][2] * k, ox + (float) cc[1][0] * k,
-                    oz + (float) cc[1][2] * k, ch);
-        }
-        // Barra larga (al centro del fondo; atraviesa la punta de los PTR) con la manivela del lado derecho.
-        float br = Math.max(0.8f, (float) (CubeBox.GRILL_BAR_D_CM / 2.0) * k);
-        c.drawRect(ox + (float) g.barX0 * k, oz - br, ox + (float) (g.barX1 + CubeBox.CRANK_HANDLE_CM) * k, oz + br, dark);
-        c.drawRect(ox + (float) g.barX0 * k, oz - br, ox + (float) (g.barX1 + CubeBox.CRANK_HANDLE_CM) * k, oz + br, stroke);
-        // PTR de 1" y guias en C (espalda pegada a la parrilla, alas abrazando el PTR, abierta hacia afuera).
-        double tC = CubeBox.GUIDE_T_CM;
-        double gz = CubeBox.GUIDE_W_CM / 2.0;
-        for (int s = -1; s <= 1; s += 2) {
-            double a0 = s * g.postIn;
-            double a1 = s * g.postOut;
-            c.drawRect(ox + (float) Math.min(a0, a1) * k, oz + (float) (-CubeBox.GRILL_POST_CM / 2.0) * k,
-                    ox + (float) Math.max(a0, a1) * k, oz + (float) (CubeBox.GRILL_POST_CM / 2.0) * k, dark);
-            double xb = s * g.guideBack;
-            double xt = s * g.guideTip;
-            double xbi = xb + s * tC;
-            float[][] rs = {
-                    {(float) Math.min(xb, xbi), (float) -gz, (float) Math.max(xb, xbi), (float) gz},
-                    {(float) Math.min(xb, xt), (float) (gz - tC), (float) Math.max(xb, xt), (float) gz},
-                    {(float) Math.min(xb, xt), (float) -gz, (float) Math.max(xb, xt), (float) (-gz + tC)}};
-            for (float[] q : rs) {
-                c.drawRect(ox + q[0] * k, oz + q[1] * k, ox + q[2] * k, oz + q[3] * k, steel);
-                c.drawRect(ox + q[0] * k, oz + q[1] * k, ox + q[2] * k, oz + q[3] * k, stroke);
-            }
-        }
-        Paint note = new Paint(bodyP);
-        note.setTextSize(7.5f);
-        note.setTextAlign(Paint.Align.LEFT);
-        float ny = b - 4f;
-        c.drawText(PdfDesignPainter.fitShrink(String.format(Locale.US,
-                "Parrilla %.1f x %.1f cm (por dentro de la cara interna del marco) · %d varillas de 1/4\" (luz %.1f cm) · "
-                        + "a %.1f cm sobre el cubo · PTR de 1\" de %.1f cm · guías en C de 1 1/4\" de 10 cm",
-                g.gw, g.gd, g.bars, g.barGap, g.height, g.postLen), note, r - l, 5f), l, ny, note);
-    }
-
-    /** Linea de cota con puntas de flecha (vista desde arriba del cubo). */
-    private static void topArrowLine(Canvas c, float ax, float ay, float bx, float by, Paint p) {
-        c.drawLine(ax, ay, bx, by, p);
-        float len = (float) Math.hypot(bx - ax, by - ay);
-        if (len < 1f) return;
-        float ux = (bx - ax) / len, uy = (by - ay) / len;
-        float px = -uy, py = ux;
-        c.drawLine(ax, ay, ax + ux * 4.2f + px * 1.8f, ay + uy * 4.2f + py * 1.8f, p);
-        c.drawLine(ax, ay, ax + ux * 4.2f - px * 1.8f, ay + uy * 4.2f - py * 1.8f, p);
-        c.drawLine(bx, by, bx - ux * 4.2f + px * 1.8f, by - uy * 4.2f + py * 1.8f, p);
-        c.drawLine(bx, by, bx - ux * 4.2f - px * 1.8f, by - uy * 4.2f - py * 1.8f, p);
+        return pad;
     }
 
     private static void drawHeader(Canvas c, ProjectModel m, CompanyProfile co, Paint border,
