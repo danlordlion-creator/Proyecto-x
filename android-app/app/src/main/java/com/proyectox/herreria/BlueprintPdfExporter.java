@@ -154,8 +154,9 @@ public class BlueprintPdfExporter {
         } else if (m.shape.isStraightStair() && m.straightData != null) {
             StraightStair.Data sd = m.straightData;
             c.drawText(PdfDesignPainter.fitShrink(String.format(Locale.US,
-                    "Un peldaño de %d | %.1f x %.1f cm (largo entre zancas x huella) | Sube %.1f cm | Avanza %.1f cm | %.0f°",
-                    sd.n, sd.stepLen, sd.stepDepth, sd.rise, sd.going, sd.angleDeg), dimP, drawRight - 46f, 6f), 42, 336, dimP);
+                    "Un peldaño de %d | %.1f x %.1f cm (%s x huella) | Sube %.1f cm | Avanza %.1f cm | %.0f°",
+                    sd.n, sd.stepLen, sd.stepDepth, sd.layout == 0 ? "largo entre zancas" : "largo",
+                    sd.rise, sd.going, sd.angleDeg), dimP, drawRight - 46f, 6f), 42, 336, dimP);
         } else if (m.shape.isCube() && m.cubeData != null) {
             c.drawText(PdfDesignPainter.fitShrink(String.format(Locale.US,
                     "Cubo: %.1f x %.1f x %.1f cm (ancho x alto x fondo, exterior) | Puerta %.1f x %.1f cm | Luz puerta-marco 1/8\" (0.32 cm)",

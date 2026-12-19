@@ -25,6 +25,12 @@ public class ProjectModel {
         STAIR_HELICAL("Escalera helicoidal", 4),
         /** Escalera recta: dos zancas (canal en C o PTR) a los lados y los peldaños de angulo por dentro. */
         STAIR_STRAIGHT("Escalera recta con zancas laterales", 4),
+        /** Escalera recta: una zanca al centro por debajo de los peldaños y un triangulo bajo cada peldaño. */
+        STAIR_CENTRAL_TRI("Escalera recta con zanca central y triángulos", 4),
+        /** Escalera recta: los peldaños encima de las dos zancas, con un triangulo bajo cada peldaño. */
+        STAIR_TOP_TRI("Escalera recta con escalones encima de las zancas (triángulos)", 4),
+        /** Escalera recta: zanca central quebrada (vertical desde el piso, inclinada y horizontal arriba). */
+        STAIR_BENT("Escalera recta con zanca central quebrada", 4),
         /** Cubo / cajon (asadores, gabinetes): 4 postes, marcos de arriba y abajo, y puerta al frente con bisagras. */
         CUBE("Cubo / cajón con puerta (asador, gabinete)", 4);
 
@@ -44,7 +50,7 @@ public class ProjectModel {
         /** Figuras con contorno propio (arco, esquinas redondeadas, pasamanos inclinado). */
         public boolean isCustomPoly() {
             return this == ARCH || this == ROUNDED || this == STAIR_RAIL || this == STAIR_HELICAL
-                    || this == STAIR_STRAIGHT;
+                    || isStraightStair();
         }
 
         /** Cubo / cajon con puerta. */
@@ -64,7 +70,18 @@ public class ProjectModel {
 
         /** Escalera recta de zancas laterales (peldaños de angulo entre dos zancas). */
         public boolean isStraightStair() {
-            return this == STAIR_STRAIGHT;
+            return this == STAIR_STRAIGHT || this == STAIR_CENTRAL_TRI || this == STAIR_TOP_TRI || this == STAIR_BENT;
+        }
+
+        /**
+         * Acomodo de la escalera recta: 0 = zancas laterales, 1 = zanca central con triangulos, 2 = escalones encima
+         * de las zancas con triangulos, 3 = zanca central quebrada.
+         */
+        public int straightLayout() {
+            if (this == STAIR_CENTRAL_TRI) return 1;
+            if (this == STAIR_TOP_TRI) return 2;
+            if (this == STAIR_BENT) return 3;
+            return 0;
         }
 
         /**
@@ -72,7 +89,7 @@ public class ProjectModel {
          * interior) y se repite en toda la escalera.
          */
         public boolean isStepStair() {
-            return this == STAIR_HELICAL || this == STAIR_STRAIGHT;
+            return this == STAIR_HELICAL || isStraightStair();
         }
     }
 
@@ -450,6 +467,10 @@ public class ProjectModel {
     public String stairAnchorSkip = "";
     /** Escalera recta, barandal (postes sobre la zanca, barandas y pasamanos): 1 = izquierdo, 2 = derecho, 3 = los dos. */
     public int stairRailSide = 2;
+    /** Postes horizontales a la pared (pincel con linea horizontal): largo de la zanca a la pared (cm). */
+    public double stairHPostLenCm = 20.0;
+    /** Zanca central quebrada: lo que sigue en horizontal atras del ultimo peldaño (cm). */
+    public double stairTopTailCm = 20.0;
     /** Escalera recta (calculado): zancas, peldaños y medidas de la escalera completa. */
     public transient StraightStair.Data straightData = null;
     /** Escalera helicoidal: altura de cada escalon (16 a 22 cm). */

@@ -63,11 +63,12 @@ final class CotaEditorDialog {
         // Cubo / cajon: cuatro hojas: cara delantera, cara lateral, cara trasera y cara aerea, cada una con sus cotas.
         final boolean cube = view.cube;
         final boolean helical = model.shape.isHelical();
+        final boolean straight = view.straight;
         final List<Button> sheetButtons = new ArrayList<>();
         if (cube) {
             String[] names = {"Hoja 1 · Cara 1", "Hoja 2 · Cara 2", "Hoja 3 · Cara 3", "Hoja 4 · Aérea"};
             for (String n : names) sheetButtons.add(plainButton(ctx, n, "#0EA5E9", "#0F172A"));
-        } else if (helical) {
+        } else if (helical || straight) {
             sheetButtons.add(plainButton(ctx, "Hoja 1: Peldaño", "#0EA5E9", "#0F172A"));
             sheetButtons.add(plainButton(ctx, "Hoja 2: Escalera completa", "#0EA5E9", "#0F172A"));
         }
@@ -132,7 +133,7 @@ final class CotaEditorDialog {
             if (cube) {
                 title.setText("EDITOR DE COTAS · " + BlueprintPdfExporter.cubeFaceTitle(view.page)
                         + " (así saldrá en el PDF de taller)");
-            } else if (helical) {
+            } else if (helical || straight) {
                 title.setText(view.page == 0
                         ? "EDITOR DE COTAS · Hoja 1 de 2: el peldaño (así saldrá en el PDF de taller)"
                         : "EDITOR DE COTAS · Hoja 2 de 2: escalera completa (así saldrá en el PDF de taller)");
@@ -140,6 +141,10 @@ final class CotaEditorDialog {
             String what;
             if (view.mode == MODE_DELETE) {
                 what = "Toca la cota que quieras quitar (su número o su línea).";
+            } else if (view.overviewPage() && straight) {
+                what = "Toca donde quieras la cota: de lado, la orilla izquierda = altura, debajo del piso = largo en planta, "
+                        + "un peldaño = su altura (1o = sube, 2o = avanza), la zanca = su largo, un triángulo = sus medidas, "
+                        + "el pasamanos = su altura; planta: abajo = ancho, izquierda = largo, derecha = huella, arriba = peldaño.";
             } else if (view.overviewPage()) {
                 what = "Toca donde quieras la cota: planta arriba = ancho del peldaño, planta abajo = diámetro; "
                         + "vista de lado: un peldaño = su altura desde el piso, el poste = su largo, "
@@ -180,7 +185,7 @@ final class CotaEditorDialog {
         bCancel.setOnClickListener(v -> dlg.dismiss());
         bOk.setOnClickListener(v -> {
             List<GapDimensions.Gap> out = view.snapshot(0);
-            model.pdfOvDims = helical ? view.ovSnapshot() : null;
+            model.pdfOvDims = (helical || straight) ? view.ovSnapshot() : null;
             model.pdfGapsSide = cube ? view.snapshot(CubeBox.FACE_SIDE) : null;
             model.pdfGapsBack = cube ? view.snapshot(CubeBox.FACE_BACK) : null;
             model.pdfGapsTop = cube ? view.snapshot(CubeBox.FACE_TOP) : null;
@@ -225,6 +230,8 @@ final class CotaEditorDialog {
         /** Cubo: 4 hojas (una por cara); los demas diseños: 1 (o 2 con la escalera helicoidal). */
         final boolean cube;
         final boolean helical;
+        /** Escalera recta: hoja 2 con la escalera completa (vista de lado y planta). */
+        final boolean straight;
         /** Cotas automaticas, espacios donde se puede agregar y cotas editadas, por hoja (cara del cubo). */
         final List<List<GapDimensions.Gap>> auto = new ArrayList<>();
         final List<List<GapDimensions.Gap>> candidates = new ArrayList<>();
@@ -260,6 +267,8 @@ final class CotaEditorDialog {
             this.model = m;
             this.cube = m.shape.isCube() && m.cubeData != null;
             this.helical = m.shape.isHelical();
+            this.straight = m.shape.isStraightStair() && m.straightData != null;
+            if (straight) ov = StraightStairOverview.defaultDims();
             // Hoja 1 (o cara delantera): las cotas que llegaron.
             List<GapDimensions.Gap> a0 = new ArrayList<>();
             if (autoGaps != null) {
@@ -302,7 +311,7 @@ final class CotaEditorDialog {
 
         /** true = hoja 2 de la escalera helicoidal (escalera completa). */
         boolean overviewPage() {
-            return helical && !cube && page == 1;
+            return (helical || straight) && !cube && page == 1;
         }
 
         /** Indice de la lista de cotas de la hoja en turno. */
@@ -347,7 +356,7 @@ final class CotaEditorDialog {
         void resetToAuto() {
             pushHistory();
             if (overviewPage()) {
-                ov = HelicalOverview.defaultDims();
+                ov = straight ? StraightStairOverview.defaultDims() : HelicalOverview.defaultDims();
             } else {
                 int i = listIndex();
                 List<GapDimensions.Gap> a = auto.get(i);
@@ -438,7 +447,11 @@ final class CotaEditorDialog {
             c.translate(-pl, -pt);
             c.drawRect(pl, pt, pr, pb, boxFill);
             ovMarks.clear();
-            HelicalOverview.drawPage(c, model, "VISTA GENERAL DE LA ESCALERA — " + model.projectName, ov, ovMarks);
+            if (straight) {
+                StraightStairOverview.drawPage(c, model, "ESCALERA COMPLETA — " + model.projectName, true, ov, ovMarks);
+            } else {
+                HelicalOverview.drawPage(c, model, "VISTA GENERAL DE LA ESCALERA — " + model.projectName, ov, ovMarks);
+            }
             c.restore();
         }
 
@@ -465,13 +478,25 @@ final class CotaEditorDialog {
                 }
                 return;
             }
-            int[] pick = HelicalOverview.pickDim(model, px, py);
+            int[] pick;
+            if (straight) {
+                List<int[]> saved = model.pdfOvDims;
+                model.pdfOvDims = ov;
+                try {
+                    pick = StraightStairOverview.pickDim(model, px, py);
+                } finally {
+                    model.pdfOvDims = saved;
+                }
+            } else {
+                pick = HelicalOverview.pickDim(model, px, py);
+            }
             if (pick == null) {
                 Toast.makeText(getContext(), "Toca la planta o la vista de lado para agregar una cota",
                         Toast.LENGTH_SHORT).show();
                 return;
             }
-            if (HelicalOverview.indexOf(ov, pick[0], pick[1]) >= 0) {
+            if ((straight ? StraightStairOverview.indexOf(ov, pick[0], pick[1])
+                    : HelicalOverview.indexOf(ov, pick[0], pick[1])) >= 0) {
                 Toast.makeText(getContext(), "Esa cota ya está en la hoja", Toast.LENGTH_SHORT).show();
                 return;
             }

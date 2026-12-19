@@ -236,12 +236,10 @@ public class GeometryEngine {
             ));
         }
         if (m.shape.isStraightStair() && m.straightData != null && m.straightData.stringerLen > 0.0) {
-            List<Double> zc = new ArrayList<>();
-            zc.add(m.straightData.stringerLen);
-            zc.add(m.straightData.stringerLen);
+            List<Double> zc = new ArrayList<>(m.straightData.beamStock);
             m.extraStockResults.add(optimizeStock(
                     m,
-                    "Zancas",
+                    m.straightData.triCount > 0 ? "Zancas y triángulos" : "Zancas",
                     StraightStair.stringerName(m),
                     zc,
                     m.frameStockLenM * 100.0,
@@ -923,7 +921,9 @@ public class GeometryEngine {
         m.stairAngleDeg = Math.max(StraightStair.ANGLE_MIN, Math.min(StraightStair.ANGLE_MAX, m.stairAngleDeg));
         m.stairWidthCm = Math.max(StraightStair.WIDTH_MIN, m.stairWidthCm);
         double b = Math.max(1.0, m.stringerSideBIn * INCH_TO_CM);
-        double stepLen = Math.max(20.0, m.stairWidthCm - 2.0 * b);
+        // Zancas laterales: el peldaño va entre las dos zancas; en los demas acomodos va encima (todo el ancho).
+        boolean sideStringers = m.shape.straightLayout() == 0;
+        double stepLen = Math.max(20.0, sideStringers ? m.stairWidthCm - 2.0 * b : m.stairWidthCm);
         double depth = Math.max(StraightStair.TREAD_MIN, m.helTreadWideCm);
         m.helTreadWideCm = depth;
 
@@ -947,7 +947,9 @@ public class GeometryEngine {
         double[][] cLeft = {{-a, -e}, {-a, e}, {-a + fl, e - fl}, {-a + fl, -e + fl}};
         double[][] cRight = {{a, -e}, {a - fl, -e + fl}, {a - fl, e - fl}, {a, e}};
         String dLong = "Ext. A/B (esquinas): 45.0° tubo (45.0° tronz.), inglete [Frente y parte de atrás del peldaño]";
-        String dShort = "Ext. A/B (esquinas): 45.0° tubo (45.0° tronz.), inglete [Lados del peldaño, contra las zancas]";
+        String dShort = sideStringers
+                ? "Ext. A/B (esquinas): 45.0° tubo (45.0° tronz.), inglete [Lados del peldaño, contra las zancas]"
+                : "Ext. A/B (esquinas): 45.0° tubo (45.0° tronz.), inglete [Lados del peldaño]";
         double ym = e - fl / 2.0;
         double xm = a - fl / 2.0;
         m.outerSegments.add(makeStraightPiece(m, stepLen, dLong, -a, ym, a, ym, cFront));

@@ -1638,8 +1638,16 @@ public class Workshop3DView extends View {
                 }
                 mx /= stairBrushPts.size();
                 my /= stairBrushPts.size();
+                float minX = Float.MAX_VALUE, maxX = -Float.MAX_VALUE, minY = Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
+                for (float[] q : stairBrushPts) {
+                    minX = Math.min(minX, q[0]);
+                    maxX = Math.max(maxX, q[0]);
+                    minY = Math.min(minY, q[1]);
+                    maxY = Math.max(maxY, q[1]);
+                }
                 ProjectModel.CustomStroke st = new ProjectModel.CustomStroke();
-                st.cubeFace = StraightStair.STROKE_VPOST;
+                // Linea vertical = postes verticales al piso; linea horizontal = postes horizontales a la pared.
+                st.cubeFace = (maxY - minY) >= (maxX - minX) ? StraightStair.STROKE_VPOST : StraightStair.STROKE_HPOST;
                 st.stairSide = nearestStairSide(mx, my);
                 st.copies = model.straightData.n >= 4 ? 2 : 1;
                 st.pointsCm.add(new double[]{0.0, 0.0});
@@ -1660,7 +1668,8 @@ public class Workshop3DView extends View {
         StraightStair.Solid best = null;
         double bestD = 44.0;
         for (StraightStair.Solid so : d.solids) {
-            if (so.kind != StraightStair.K_ANCHOR && so.kind != StraightStair.K_VPOST) continue;
+            if (so.kind != StraightStair.K_ANCHOR && so.kind != StraightStair.K_VPOST
+                    && so.kind != StraightStair.K_HPOST) continue;
             double X = 0.0, Z = 0.0;
             for (double[] q : so.side2) {
                 X += q[0];
@@ -1815,37 +1824,43 @@ public class Workshop3DView extends View {
             }
         }
 
-        // Zancas: una de cada lado (la cara corta arriba y abajo).
-        if (d.poly != null && d.poly.length >= 3) {
-            double cosA = Math.cos(Math.toRadians(d.angleDeg));
-            double sinA = Math.sin(Math.toRadians(d.angleDeg));
-            for (int sd = -1; sd <= 1; sd += 2) {
-                double xOut = sd * d.W / 2.0;
-                double xIn = sd * (d.W / 2.0 - d.b);
-                if (!d.channel) {
-                    addPrismRun(quads, d.poly, xIn, xOut, zOff, yMid, rx, ry, scale, cx, cy, zBase, zEdge);
-                    continue;
+        // Zancas (laterales, central o quebrada) y triangulos bajo los peldaños.
+        for (StraightStair.Beam bm : d.beams) {
+            if (bm.poly == null || bm.poly.length < 3) continue;
+            if (bm.web == 0) {
+                addPrismRun(quads, bm.poly, bm.y0, bm.y1, zOff, yMid, rx, ry, scale, cx, cy, zBase, zEdge);
+                continue;
+            }
+            // Canal en C: el alma de un lado y las alas por las orillas paralelas al eje de la pieza.
+            double w0 = bm.web < 0 ? bm.y0 : bm.y1 - d.t;
+            double w1 = bm.web < 0 ? bm.y0 + d.t : bm.y1;
+            addPrismRun(quads, bm.poly, w0, w1, zOff, yMid, rx, ry, scale, cx, cy, zBase, zEdge);
+            double ux = Math.cos(Math.toRadians(bm.axisDeg));
+            double uz = Math.sin(Math.toRadians(bm.axisDeg));
+            double gx = 0.0, gz = 0.0;
+            for (double[] q : bm.poly) {
+                gx += q[0];
+                gz += q[1];
+            }
+            gx /= bm.poly.length;
+            gz /= bm.poly.length;
+            int np = bm.poly.length;
+            for (int k = 0; k < np; k++) {
+                double[] pa = bm.poly[k];
+                double[] pb = bm.poly[(k + 1) % np];
+                double ex = pb[0] - pa[0];
+                double ez = pb[1] - pa[1];
+                double el = Math.hypot(ex, ez);
+                if (el < 0.5 || Math.abs(ex * uz - ez * ux) / el > 0.02) continue;
+                // Normal hacia adentro de la pieza.
+                double nx = -uz;
+                double nz = ux;
+                if ((gx - pa[0]) * nx + (gz - pa[1]) * nz < 0) {
+                    nx = -nx;
+                    nz = -nz;
                 }
-                // Alma (cara larga) por fuera o por dentro, y las dos alas a lo largo de las orillas inclinadas.
-                double w0 = d.webOut ? xOut - sd * d.t : xIn;
-                double w1 = d.webOut ? xOut : xIn + sd * d.t;
-                addPrismRun(quads, d.poly, w0, w1, zOff, yMid, rx, ry, scale, cx, cy, zBase, zEdge);
-                int np = d.poly.length;
-                for (int k = 0; k < np; k++) {
-                    double[] pa = d.poly[k];
-                    double[] pb = d.poly[(k + 1) % np];
-                    double ex = pb[0] - pa[0];
-                    double ez = pb[1] - pa[1];
-                    double el = Math.hypot(ex, ez);
-                    if (el < 0.5 || Math.abs(ex) < 1e-6 || Math.abs(ez / ex - d.tanA) > 0.02) continue;
-                    double midX = (pa[0] + pb[0]) / 2.0;
-                    double midZ = (pa[1] + pb[1]) / 2.0;
-                    boolean top = midZ > d.zc0 + midX * d.tanA;
-                    double nx = top ? sinA : -sinA;
-                    double nz = top ? -cosA : cosA;
-                    double[][] fl = {pa, pb, {pb[0] + nx * d.t, pb[1] + nz * d.t}, {pa[0] + nx * d.t, pa[1] + nz * d.t}};
-                    addPrismRun(quads, fl, xIn, xOut, zOff, yMid, rx, ry, scale, cx, cy, zBase, zEdge);
-                }
+                double[][] fl = {pa, pb, {pb[0] + nx * d.t, pb[1] + nz * d.t}, {pa[0] + nx * d.t, pa[1] + nz * d.t}};
+                addPrismRun(quads, fl, bm.y0, bm.y1, zOff, yMid, rx, ry, scale, cx, cy, zBase, zEdge);
             }
         }
 
@@ -1880,8 +1895,8 @@ public class Workshop3DView extends View {
         }
         String hud = zoomMode
                 ? String.format(Locale.US, "ZOOM x%.1f · 2 dedos = zoom · 1 dedo = mover", zoom)
-                : brushMode ? "PINCEL: dibuja una línea de un lado = postes verticales al piso"
-                : deletePostMode ? "BORRAR: toca el poste de anclaje o vertical que quieras quitar"
+                : brushMode ? "PINCEL: línea vertical = postes al piso · línea horizontal = postes a la pared"
+                : deletePostMode ? "BORRAR: toca el poste que quieras quitar"
                 : String.format(Locale.US, "Escalera recta | %d peldaños | %.0f° | 3D (%.0f°, %.0f°)",
                 n, d.angleDeg, rotX, rotY);
         canvas.drawText(hud, 18f, 42f, textPaint);
