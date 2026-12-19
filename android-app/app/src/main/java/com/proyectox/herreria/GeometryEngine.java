@@ -31,6 +31,7 @@ public class GeometryEngine {
         m.helTurnDeg = 0.0;
         m.cubeData = null;
         m.straightData = null;
+        m.hubPiece = null;
 
         m.frameFaceCm = (m.frameEdgeOn ? m.frameSideBIn : m.frameSideAIn) * INCH_TO_CM;
         m.frameDepthCm = (m.frameEdgeOn ? m.frameSideAIn : m.frameSideBIn) * INCH_TO_CM;
@@ -111,6 +112,8 @@ public class GeometryEngine {
             // de la base se parten o se acortan para topar con ella (antes de calcular tramos y numeracion).
             Hardware.compute(m);
             Hardware.clipInfill(m);
+            // Pieza del centro del modo radial (tubo o aro de PTR rolado).
+            buildHubPiece(m);
         }
 
         List<Double> frameCuts = new ArrayList<>();
@@ -294,6 +297,20 @@ public class GeometryEngine {
                 }
             }
         }
+        if (m.hubPiece != null) {
+            List<Double> hubCuts = new ArrayList<>();
+            hubCuts.add(hubCutLen(m));
+            m.extraStockResults.add(optimizeStock(
+                    m,
+                    m.hubPiece.type == 1 ? "Tubo del centro (radial)" : "Aro de PTR rolado del centro (radial)",
+                    m.hubProfileName + " (" + m.hubGauge + ")",
+                    hubCuts,
+                    m.frameStockLenM * 100.0,
+                    m.hubPrice,
+                    m.kerfMm / 10.0,
+                    m.minUsableScrapCm
+            ));
+        }
         double extraCost = 0.0;
         for (ProjectModel.StockResult xr : m.extraStockResults) extraCost += xr.purchaseCost;
 
@@ -316,6 +333,7 @@ public class GeometryEngine {
 
         // Bisagras, chapa y base para la chapa al final de la lista (con su propia clave).
         Hardware.addCutRows(m);
+        addHubRow(m);
 
         if (m.shape == ProjectModel.ShapeType.CIRCLE && !m.outerSegments.isEmpty()) {
             // El aro es una sola pieza curvada: un unico numero "M1" en el dibujo y en la lista.
@@ -536,7 +554,9 @@ public class GeometryEngine {
                 m.shape, m.infillType, m.infillCount, m.secondCount, m.enableSecondDirection, m.altTemplate,
                 m.altShortLenCm, m.widthCm, m.heightCm, m.isOuterMeasure, m.frameFaceCm, m.infillFaceCm, m.altFaceCm,
                 m.frameDepthCm, m.cornerRadiusCm, m.stairTiltDeg, m.frameMitreCut, m.centerHubDiameterCm,
-                m.anchorPostCount);
+                m.anchorPostCount)
+                // Con pieza en el centro los postes del modo radial cambian de largo (sin pieza, la firma de siempre).
+                + (hubPieceOuterR(m) > 0.0 ? String.format(Locale.US, "|hub%.2f", hubPieceOuterR(m)) : "");
     }
 
     /** Clave de un poste de la plantilla: su centro (cm) y su angulo (grados, 0 a 180). */
@@ -2205,7 +2225,7 @@ public class GeometryEngine {
             return;
         }
         if (m.infillType == ProjectModel.InfillType.PIZZA_RADIAL) {
-            double hubR = m.showCenterHubCircle ? Math.max(barW * 0.5, m.centerHubDiameterCm / 2.0) : 0.0;
+            double hubR = hubRadius(m, barW);
             addGenRays(m, poly, curved, Math.max(3, count), 90.0, hubR, true);
             m.spacingAdvisory = "Radial (pizza): piezas desde el centro hasta el marco.";
             return;
@@ -2277,6 +2297,110 @@ public class GeometryEngine {
     }
 
     /** Una fila por tamano de placa en la lista de cortes (P1, P2...), sin tocar el resto de la lista. */
+    // ------------------------------------------------------------------
+    // Pieza del centro del modo radial: tubo redondo o aro de PTR rolado (del catalogo)
+    // ------------------------------------------------------------------
+
+    /** Ancho del aro de PTR visto de frente (cm): la cara angosta, o la ancha si se pidio la cara ancha al frente. */
+    static double hubRingFaceCm(ProjectModel m) {
+        double a = Math.max(m.hubSideAIn, m.hubSideBIn);
+        double b = Math.min(m.hubSideAIn, m.hubSideBIn);
+        return (m.hubWide ? a : b) * INCH_TO_CM;
+    }
+
+    /** Fondo del aro de PTR (cm): el otro lado del perfil. */
+    static double hubRingDepthCm(ProjectModel m) {
+        double a = Math.max(m.hubSideAIn, m.hubSideBIn);
+        double b = Math.min(m.hubSideAIn, m.hubSideBIn);
+        return (m.hubWide ? b : a) * INCH_TO_CM;
+    }
+
+    /** Radio exterior (cm) de la pieza del centro elegida (0 = sin pieza o sin modo radial). */
+    static double hubPieceOuterR(ProjectModel m) {
+        if (m.infillType != ProjectModel.InfillType.PIZZA_RADIAL || m.shape.isStepStair() || m.shape.isCube()) {
+            return 0.0;
+        }
+        if (m.hubPieceType == 1) return Math.max(0.3, m.hubSideAIn * INCH_TO_CM / 2.0);
+        if (m.hubPieceType == 2) return Math.max(hubRingFaceCm(m) + 0.5, m.hubRingDiamCm / 2.0);
+        return 0.0;
+    }
+
+    /**
+     * Hasta donde llegan los postes del modo radial (radio, cm): el nucleo (si se muestra) o la pieza del centro, el
+     * que sea mayor. Con una pieza mas grande que el nucleo los postes se acortan para que la pieza entre justo.
+     */
+    static double hubRadius(ProjectModel m, double barW) {
+        double r = m.showCenterHubCircle ? Math.max(barW * 0.5, m.centerHubDiameterCm / 2.0) : 0.0;
+        return Math.max(r, hubPieceOuterR(m));
+    }
+
+    /** Largo de la pieza del centro: el tramo del tubo (fondo) o el aro medido por su eje. */
+    static double hubCutLen(ProjectModel m) {
+        ProjectModel.HubPiece h = m.hubPiece;
+        if (h == null) return 0.0;
+        if (h.type == 1) return h.depth;
+        return Math.PI * Math.max(1.0, h.rOut + h.rIn);
+    }
+
+    /** Arma la pieza del centro (si hay postes del modo radial) y deja los postes a tope contra ella. */
+    private static void buildHubPiece(ProjectModel m) {
+        double rOut = hubPieceOuterR(m);
+        if (rOut <= 0.0) return;
+        boolean rays = false;
+        for (ProjectModel.CutPiece p : m.innerSegments) {
+            if (p.sourceStrokeIndex < 0 && !p.anchorPost && !p.solera && "Interior".equals(p.group)) rays = true;
+        }
+        if (!rays) return;
+        ProjectModel.HubPiece h = new ProjectModel.HubPiece();
+        h.type = m.hubPieceType;
+        h.rOut = rOut;
+        if (h.type == 1) {
+            h.rIn = Math.max(0.1, rOut - Math.max(0.05, m.hubWallMm / 10.0));
+            h.depth = Math.max(0.3, Math.max(m.frameDepthCm, m.infillDepthCm));
+        } else {
+            h.rIn = Math.max(0.1, rOut - hubRingFaceCm(m));
+            h.depth = Math.max(0.3, hubRingDepthCm(m));
+        }
+        h.label = "C1";
+        m.hubPiece = h;
+        // Si la pieza es mas grande que el nucleo, los postes llegan a tope contra ella (no se cortan a inglete).
+        if (rOut + 1e-6 >= hubRadius(m, m.infillFaceCm) - 1e-6) {
+            String what = h.type == 1 ? "el tubo del centro" : "el aro del centro";
+            for (ProjectModel.CutPiece p : m.innerSegments) retopCenter(p, what);
+            for (ProjectModel.CutPiece p : m.cutList) {
+                if ("Interior".equals(p.group)) retopCenter(p, what);
+            }
+        }
+    }
+
+    private static void retopCenter(ProjectModel.CutPiece p, String what) {
+        if (p.anchorPost || p.solera || p.cutAngles == null || !p.cutAngles.startsWith("Centro:")) return;
+        int bar = p.cutAngles.indexOf('|');
+        String rest = bar >= 0 ? p.cutAngles.substring(bar) : "";
+        p.cutAngles = "Centro: 90° tubo (0° tronz.), a tope contra " + what + " (ajustar a la curva) " + rest.trim();
+    }
+
+    /** Renglon de la pieza del centro en la lista de cortes (al final, con su clave C1). */
+    private static void addHubRow(ProjectModel m) {
+        ProjectModel.HubPiece h = m.hubPiece;
+        if (h == null) return;
+        String desc;
+        if (h.type == 1) {
+            desc = String.format(Locale.US,
+                    "Tubo del centro: %s, Ø ext. %s, tramo de %s (fondo del marco) | Corte recto 90° (0° tronz.) | Va al centro, los postes llegan a tope contra el tubo",
+                    m.hubDesc, fmtLen(m, 2.0 * h.rOut), fmtLen(m, h.depth));
+        } else {
+            desc = String.format(Locale.US,
+                    "Aro de PTR rolado (%s): Ø ext. %s | Ø int. %s | Radio de rolado (eje) %s | Corte recto 90° y soldar a tope | Va al centro, los postes llegan a tope por fuera del aro",
+                    m.hubDesc, fmtLen(m, 2.0 * h.rOut), fmtLen(m, 2.0 * h.rIn), fmtLen(m, (h.rOut + h.rIn) / 2.0));
+        }
+        ProjectModel.CutPiece row = new ProjectModel.CutPiece("Centro", m.hubProfileName, 1, hubCutLen(m), desc,
+                0, 0, 0, 0);
+        row.label = h.label;
+        row.number = 1;
+        m.cutList.add(row);
+    }
+
     private static void addPlateRows(ProjectModel m) {
         if (m.plates.isEmpty()) return;
         List<double[]> kinds = new ArrayList<>();
@@ -3247,7 +3371,7 @@ public class GeometryEngine {
 
         if (m.infillType == ProjectModel.InfillType.PIZZA_RADIAL) {
             int rays = Math.max(4, count);
-            double hubR = m.showCenterHubCircle ? Math.max(barW * 0.5, m.centerHubDiameterCm / 2.0) : 0.0;
+            double hubR = hubRadius(m, barW);
             double[][] targets = new double[][]{
                     {-inW / 2.0, -inH / 2.0}, {inW / 2.0, -inH / 2.0},
                     {inW / 2.0, inH / 2.0}, {-inW / 2.0, inH / 2.0},
@@ -3821,7 +3945,7 @@ public class GeometryEngine {
 
         if (m.infillType == ProjectModel.InfillType.PIZZA_RADIAL) {
             int rays = Math.max(3, count);
-            double hubR = m.showCenterHubCircle ? Math.max(barW * 0.5, m.centerHubDiameterCm / 2.0) : 0.0;
+            double hubR = hubRadius(m, barW);
             double rayLen = Math.max(2.0, radiusIn - hubR);
             double wedgeAngle = 360.0 / rays;
             double centerCut = wedgeAngle / 2.0;

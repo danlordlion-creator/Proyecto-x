@@ -58,6 +58,12 @@ public final class GapDimensions {
          * inicial (la de la izquierda), 1 = final; lado 0 arriba, 1 abajo, 2 izquierda, 3 derecha.
          */
         public int diag;
+        /**
+         * Hexagono y octagono: 0 = cota de siempre, 1 = medida por dentro del marco entre las caras internas mas
+         * alejadas (se dibuja afuera como las exteriores: arriba el ancho, a la izquierda el alto), 2 = largo de una
+         * arista exterior del marco (se dibuja afuera, paralela a la arista).
+         */
+        public int special;
         public double[][] diagParts;
         /** Centro de la diagonal acotada (para no repetir la misma cota). */
         public double diagKx, diagKy;
@@ -81,6 +87,7 @@ public final class GapDimensions {
             g.exterior = exterior; g.extSide = extSide;
             g.measure = measure;
             g.diag = diag;
+            g.special = special;
             if (diagParts != null) {
                 g.diagParts = new double[diagParts.length][];
                 for (int i = 0; i < diagParts.length; i++) g.diagParts[i] = diagParts[i].clone();
@@ -92,7 +99,7 @@ public final class GapDimensions {
 
         /** true = se dibuja afuera del marco, a un lado (medidas exteriores y cotas de diagonales). */
         public boolean outside() {
-            return exterior || diag > 0;
+            return exterior || diag > 0 || special == 2;
         }
 
         /** Direccion de medida (de la cara A a la cara B) y su componente sobre la normal; null si no aplica. */
@@ -237,6 +244,10 @@ public final class GapDimensions {
 
         /** Mismo espacio (los dos elementos) y mismo tipo de cota. */
         public boolean sameSpace(Gap o) {
+            if (o != null && (special > 0 || o.special > 0)) {
+                // Medidas por dentro del hexagono / octagono y aristas: cada una es su propio lugar.
+                return special == o.special && extSide == o.extSide && (special != 2 || aId == o.aId);
+            }
             if (o != null && (diag > 0 || o.diag > 0)) {
                 return diag == o.diag && Math.abs(diagKx - o.diagKx) < 0.3 && Math.abs(diagKy - o.diagKy) < 0.3;
             }
@@ -534,12 +545,169 @@ public final class GapDimensions {
     public static List<Gap> compute(ProjectModel m) {
         // Cubo / cajon: cotas de la cara en turno (delantera o trasera, ver CubeBox.useFace): luces del interior
         // dibujado con el pincel, la luz de 1/8" entre puerta y marco y las medidas exteriores.
+        if (regularPolygon(m)) {
+            // Hexagono y octagono: solo las medidas de afuera, la medida por dentro del marco entre sus caras internas
+            // mas alejadas y el largo de una arista (las luces entre postes se agregan a mano en el editor).
+            List<Gap> poly = new ArrayList<>();
+            addExteriorGaps(m, poly);
+            addPolygonInnerGaps(m, poly);
+            Gap eg = polygonEdgeGap(m, defaultPolygonEdge(m));
+            if (eg != null) poly.add(eg);
+            return poly;
+        }
         List<Gap> result = computeInterior(m);
         Gap dg = cubeDoorGap(m);
         if (dg != null) result.add(dg);
         addDiagonalGaps(m, result);
         addExteriorGaps(m, result);
         return result;
+    }
+
+    // ------------------------------------------------------------------
+    // Hexagono y octagono: medidas por dentro del marco y aristas
+    // ------------------------------------------------------------------
+
+    /** Hexagono u octagono regular (con sus piezas del marco ya calculadas). */
+    public static boolean regularPolygon(ProjectModel m) {
+        return m != null && (m.shape == ProjectModel.ShapeType.HEXAGON || m.shape == ProjectModel.ShapeType.OCTAGON)
+                && m.outerSegments != null && !m.outerSegments.isEmpty();
+    }
+
+    /**
+     * Medidas por dentro del marco: de la cara interna mas a la izquierda a la mas a la derecha (arriba del dibujo)
+     * y de la de abajo a la de arriba (a la izquierda). Con punta (esquina) se mide desde la esquina interna.
+     */
+    private static void addPolygonInnerGaps(ProjectModel m, List<Gap> out) {
+        List<double[]> pts = new ArrayList<>();
+        for (ProjectModel.CutPiece seg : m.outerSegments) {
+            if (seg.contour2D == null || seg.contour2D.length < 4) continue;
+            pts.add(seg.contour2D[2]);
+            pts.add(seg.contour2D[3]);
+        }
+        if (pts.size() < 3) return;
+        double minX = Double.MAX_VALUE, maxX = -Double.MAX_VALUE, minY = Double.MAX_VALUE, maxY = -Double.MAX_VALUE;
+        for (double[] p : pts) {
+            minX = Math.min(minX, p[0]);
+            maxX = Math.max(maxX, p[0]);
+            minY = Math.min(minY, p[1]);
+            maxY = Math.max(maxY, p[1]);
+        }
+        if (maxX - minX > 0.5) {
+            Gap g = Gap.exteriorGap(minX, 0, maxX, 0, 0);
+            g.p1y = meanAt(pts, minX, true);
+            g.p2y = meanAt(pts, maxX, true);
+            g.sizeCm = maxX - minX;
+            g.special = 1;
+            out.add(g);
+        }
+        if (maxY - minY > 0.5) {
+            Gap g = Gap.exteriorGap(0, minY, 0, maxY, 2);
+            g.p1x = meanAt(pts, minY, false);
+            g.p2x = meanAt(pts, maxY, false);
+            g.sizeCm = maxY - minY;
+            g.special = 1;
+            out.add(g);
+        }
+    }
+
+    /** Promedio de la otra coordenada de los puntos que llegan a ese extremo (x si byX, y si no). */
+    private static double meanAt(List<double[]> pts, double v, boolean byX) {
+        double sum = 0.0;
+        int n = 0;
+        for (double[] p : pts) {
+            double c = byX ? p[0] : p[1];
+            if (Math.abs(c - v) > 0.01) continue;
+            sum += byX ? p[1] : p[0];
+            n++;
+        }
+        return n == 0 ? 0.0 : sum / n;
+    }
+
+    /** Arista que lleva su cota de inicio: la de arriba a la derecha (la mas cercana a 45°). */
+    private static int defaultPolygonEdge(ProjectModel m) {
+        int best = -1;
+        double bestD = Double.MAX_VALUE;
+        for (int i = 0; i < m.outerSegments.size(); i++) {
+            double[][] c = m.outerSegments.get(i).contour2D;
+            if (c == null || c.length < 4) continue;
+            double mx = (c[0][0] + c[1][0]) / 2.0;
+            double my = (c[0][1] + c[1][1]) / 2.0;
+            double ang = Math.toDegrees(Math.atan2(my, mx));
+            if (ang <= 1.0 || ang >= 89.0) continue;
+            double d = Math.abs(ang - 45.0);
+            if (d < bestD) {
+                bestD = d;
+                best = i;
+            }
+        }
+        return best;
+    }
+
+    /** Cota del largo de la arista exterior de una pieza del marco del hexagono / octagono; null si no aplica. */
+    public static Gap polygonEdgeGap(ProjectModel m, int segIndex) {
+        if (!regularPolygon(m) || segIndex < 0 || segIndex >= m.outerSegments.size()) return null;
+        double[][] c = m.outerSegments.get(segIndex).contour2D;
+        if (c == null || c.length < 4) return null;
+        double len = Math.hypot(c[1][0] - c[0][0], c[1][1] - c[0][1]);
+        double mx = (c[0][0] + c[1][0]) / 2.0;
+        double my = (c[0][1] + c[1][1]) / 2.0;
+        double ml = Math.hypot(mx, my);
+        if (len < 0.5 || ml < 1e-6) return null;
+        Gap g = new Gap();
+        g.special = 2;
+        g.p1x = c[0][0];
+        g.p1y = c[0][1];
+        g.p2x = c[1][0];
+        g.p2y = c[1][1];
+        // Se saca hacia afuera del marco (perpendicular a la arista).
+        g.ux = mx / ml;
+        g.uy = my / ml;
+        g.nx = (c[1][0] - c[0][0]) / len;
+        g.ny = (c[1][1] - c[0][1]) / len;
+        g.sgn = 1.0;
+        g.sizeCm = len;
+        g.overlapCm = len;
+        g.aId = -9000 - segIndex;
+        g.bId = -9000;
+        g.bucket = -9;
+        g.extSide = Math.abs(g.uy) >= Math.abs(g.ux) ? (g.uy > 0 ? 0 : 1) : (g.ux < 0 ? 2 : 3);
+        double s0 = mx * g.ux + my * g.uy;
+        g.sLo = s0;
+        g.sHi = s0;
+        g.sCur = s0;
+        return g;
+    }
+
+    /** Pieza del marco del hexagono / octagono que se toco (cm); -1 si ninguna. */
+    public static int polygonEdgeAt(ProjectModel m, double x, double y, double tolCm) {
+        if (!regularPolygon(m)) return -1;
+        int best = -1;
+        double bestD = tolCm;
+        for (int i = 0; i < m.outerSegments.size(); i++) {
+            double[][] c = m.outerSegments.get(i).contour2D;
+            if (c == null || c.length < 3) continue;
+            double d = distToPoly(c, x, y);
+            if (d <= bestD) {
+                bestD = d;
+                best = i;
+                if (d <= 0.0) break;
+            }
+        }
+        return best;
+    }
+
+    private static double distToPoly(double[][] poly, double x, double y) {
+        boolean inside = false;
+        double best = Double.MAX_VALUE;
+        for (int i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+            double xi = poly[i][0], yi = poly[i][1], xj = poly[j][0], yj = poly[j][1];
+            if (((yi > y) != (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi)) inside = !inside;
+            double dx = xj - xi, dy = yj - yi;
+            double l2 = dx * dx + dy * dy;
+            double t = l2 < 1e-9 ? 0.0 : Math.max(0.0, Math.min(1.0, ((x - xi) * dx + (y - yi) * dy) / l2));
+            best = Math.min(best, Math.hypot(x - (xi + t * dx), y - (yi + t * dy)));
+        }
+        return inside ? 0.0 : best;
     }
 
     /**

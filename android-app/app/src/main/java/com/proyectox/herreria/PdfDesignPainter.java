@@ -138,6 +138,7 @@ final class PdfDesignPainter {
             c.drawPath(p, infillStroke);
         }
         if (!frameUnder) drawFrame(c, m, sc, cx, cy, frameFill, frameStroke);
+        drawHub(c, m, sc, cx, cy, frameStroke);
 
         drawPlates(c, m, sc, cx, cy);
         drawCubeDoorGap(c, m, sc, cx, cy);
@@ -177,6 +178,21 @@ final class PdfDesignPainter {
                 c.drawPath(p, frameStroke);
             }
         }
+    }
+
+    /** Pieza del centro del modo radial (tubo o aro de PTR rolado), vista de frente: un anillo. */
+    private static void drawHub(Canvas c, ProjectModel m, float sc, float cx, float cy, Paint stroke) {
+        ProjectModel.HubPiece h = m.hubPiece;
+        if (h == null || h.rOut <= h.rIn) return;
+        Path ring = new Path();
+        ring.setFillType(Path.FillType.EVEN_ODD);
+        ring.addCircle(cx, cy, (float) h.rOut * sc, Path.Direction.CW);
+        ring.addCircle(cx, cy, Math.max(0.3f, (float) h.rIn * sc), Path.Direction.CCW);
+        Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        fill.setStyle(Paint.Style.FILL);
+        fill.setColor(Color.parseColor("#94A3B8"));
+        c.drawPath(ring, fill);
+        c.drawPath(ring, stroke);
     }
 
     /** Placas de anclaje (1/4") bajo los postes de anclaje, vistas de frente. */
@@ -854,6 +870,12 @@ final class PdfDesignPainter {
             float py = cy - (float) my * sc - (float) (dyo / ml) * off;
             spots.add(new LabelSpot(px, py, seg.label, 6.4f, "#38BDF8"));
             fixed.add(new double[]{px, py});
+        }
+
+        // Pieza del centro del modo radial: su clave en medio.
+        if (m.hubPiece != null && m.hubPiece.label != null && !m.hubPiece.label.isEmpty()) {
+            spots.add(new LabelSpot(cx, cy, m.hubPiece.label, 6.4f, "#CBD5E1"));
+            fixed.add(new double[]{cx, cy});
         }
 
         List<ProjectModel.CutPiece> posts = new ArrayList<>();

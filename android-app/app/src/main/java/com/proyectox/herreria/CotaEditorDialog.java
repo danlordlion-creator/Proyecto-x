@@ -153,7 +153,9 @@ final class CotaEditorDialog {
                 String kind = view.mode == MODE_ADD_CLEAR ? "LUZ (entre caras)" : "CENTRO A CENTRO";
                 what = "Toca el espacio entre dos postes para su cota de " + kind + ". "
                         + "Toca un poste en diagonal (en cualquier punta) para su cota de ALTURA INICIAL y FINAL. "
-                        + "Toca el marco (arriba/abajo = ancho, lados = alto) para la cota EXTERIOR.";
+                        + (GapDimensions.regularPolygon(model)
+                        ? "Toca una pieza del marco para el largo de esa ARISTA (otra vez = cota EXTERIOR de ese lado)."
+                        : "Toca el marco (arriba/abajo = ancho, lados = alto) para la cota EXTERIOR.");
             }
             hint.setText(String.format(Locale.US, "Cotas: %d  ·  %s",
                     view.overviewPage() ? view.ov.size() : view.cur().size(), what));
@@ -659,6 +661,20 @@ final class CotaEditorDialog {
             }
             // Tocar el marco (y no el interior de un espacio) agrega la cota de medida exterior.
             if (bestC == null || bestDist > 1e-9) {
+                // Hexagono / octagono: tocar una pieza del marco agrega el largo de esa arista; si ya estaba, la
+                // medida exterior de ese lado.
+                int edge = GapDimensions.polygonEdgeAt(model, cmX, cmY, 10f * density / (sc * viewK));
+                GapDimensions.Gap eg = edge >= 0 ? GapDimensions.polygonEdgeGap(model, edge) : null;
+                if (eg != null) {
+                    boolean have = false;
+                    for (GapDimensions.Gap o : gl) {
+                        if (o.sameSpace(eg)) have = true;
+                    }
+                    if (!have) {
+                        addGap(gl, eg);
+                        return;
+                    }
+                }
                 int side = frameSideAt(cmX, cmY, 10f * density / (sc * viewK));
                 if (side >= 0) {
                     addGap(gl, GapDimensions.exteriorFor(model, side));

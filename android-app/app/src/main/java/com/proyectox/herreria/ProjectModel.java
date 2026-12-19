@@ -301,6 +301,16 @@ public class ProjectModel {
     public static final double PLATE_OVERHANG_CM = 2.54;
 
     /** Placa de anclaje bajo un poste de anclaje: (cx, cy) = centro de su cara de arriba (pie del poste), en cm. */
+    /** Pieza del centro del modo radial: anillo de radio exterior / interior (cm) y fondo (cm). */
+    public static class HubPiece {
+        /** 1 = tubo redondo, 2 = aro de PTR rolado. */
+        public int type;
+        public double rOut;
+        public double rIn;
+        public double depth;
+        public String label = "";
+    }
+
     public static class Plate {
         public double cx;
         public double cy;
@@ -362,6 +372,26 @@ public class ProjectModel {
     public int secondCount = 3;
     public boolean showCenterHubCircle = false;
     public double centerHubDiameterCm = 0.0;
+    /**
+     * Pieza del centro del modo radial: 0 = ninguna, 1 = tubo redondo del catalogo (un tramo corto, del fondo del
+     * marco), 2 = aro de PTR rolado del catalogo (con su diametro exterior). Si la pieza es mas grande que el nucleo,
+     * los postes se acortan para que entre justo.
+     */
+    public int hubPieceType = 0;
+    public String hubProfileName = "";
+    public String hubDesc = "";
+    public String hubGauge = "";
+    public double hubSideAIn = 1.0;
+    public double hubSideBIn = 1.0;
+    /** Espesor de la pared (mm) del tubo o del PTR. */
+    public double hubWallMm = 1.5;
+    /** PTR rectangular: true = la cara ancha queda al frente (la angosta es el ancho del aro). */
+    public boolean hubWide = false;
+    /** Aro de PTR rolado: diametro exterior (cm). */
+    public double hubRingDiamCm = 20.0;
+    public double hubPrice = 0.0;
+    /** Pieza del centro ya calculada (null = no hay). */
+    public HubPiece hubPiece = null;
     public String infillProfileName = "Tubular 1\" x 1\"";
     public String infillGauge = "Cal. 18 (1.21 mm)";
     public String infillMaterialDesc = "PTR Cuadrado 1\" x 1\"";

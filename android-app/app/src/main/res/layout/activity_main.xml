@@ -1733,6 +1733,92 @@
         </LinearLayout>
 
         <LinearLayout
+            android:id="@+id/llHubBlock"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:layout_marginTop="6dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/tvHubTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Pieza del centro (modo Radial): tubo o aro de PTR rolado del catálogo"
+                android:textColor="#E2E8F0"
+                android:textSize="12sp" />
+
+            <Spinner
+                android:id="@+id/spHubPiece"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:background="#1E293B"
+                android:layout_marginTop="4dp" />
+
+            <LinearLayout
+                android:id="@+id/llHubMat"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <Spinner
+                    android:id="@+id/spHubType"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:background="#1E293B"
+                    android:layout_marginTop="4dp" />
+
+                <Spinner
+                    android:id="@+id/spHubSize"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:background="#1E293B"
+                    android:layout_marginTop="4dp" />
+
+                <Spinner
+                    android:id="@+id/spHubGauge"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:background="#1E293B"
+                    android:layout_marginTop="4dp" />
+
+                <EditText
+                    android:id="@+id/etHubRingDiam"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="4dp"
+                    android:background="#1E293B"
+                    android:hint="Diámetro del aro"
+                    android:inputType="numberDecimal"
+                    android:padding="8dp"
+                    android:text="20"
+                    android:textColor="#FFFFFF" />
+
+                <EditText
+                    android:id="@+id/etHubPrice"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="4dp"
+                    android:background="#1E293B"
+                    android:hint="Precio del tramo"
+                    android:inputType="numberDecimal"
+                    android:padding="8dp"
+                    android:text="0"
+                    android:textColor="#FFFFFF" />
+
+                <TextView
+                    android:id="@+id/tvHubInfo"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text=""
+                    android:textColor="#38BDF8"
+                    android:textSize="11sp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
             android:id="@+id/llHardwareBlock"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

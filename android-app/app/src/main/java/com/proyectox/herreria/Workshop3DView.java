@@ -70,6 +70,8 @@ public class Workshop3DView extends View {
     private int hwDrag = 0;
     private float hwDragX;
     private float hwDragY;
+    private float hwDownX;
+    private float hwDownY;
     private final Paint brushPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint labelFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -129,6 +131,31 @@ public class Workshop3DView extends View {
     static final int P_STEP = 1, P_INFILL = 2, P_STRINGER = 3, P_TRI = 4, P_RPOST = 5, P_HAND = 6, P_BAR = 7,
             P_ANCHOR = 8, P_VPOST = 9, P_HPOST = 10, P_PLATE = 11, P_LANDING = 12, P_LPOST = 13, P_POLE = 14,
             P_LINK = 15;
+
+    // ---- Piezas que se pueden tocar en las demas plantillas (marcos y cubo) ----
+
+    /**
+     * Marco, relleno de la plantilla, grupo del pincel (dato = grupo), poste de anclaje (dato 0 = de la plantilla,
+     * grupo + 1 = del pincel), placa, bisagras, chapa, puerta del cubo, postes de las esquinas, patas, parrilla y
+     * pieza del centro (tubo o aro de PTR del modo radial).
+     */
+    static final int G_FRAME = 20, G_INFILL = 21, G_STROKE = 22, G_ANCHOR = 23, G_PLATE = 24, G_HINGE = 25,
+            G_LOCK = 26, G_DOOR = 27, G_POST = 28, G_LEG = 29, G_GRILL = 30, G_HUB = 31;
+
+    /** Cubo: pieza que se toca segun su tipo (las soleras de las patas son de su grupo del pincel). */
+    private static int cubePartPick(CubeBox.Part p) {
+        switch (p.kind) {
+            case CubeBox.K_POST: return pickId(G_POST, 0);
+            case CubeBox.K_LEG: return pickId(G_LEG, 0);
+            case CubeBox.K_SKIRT: return p.stroke >= 0 ? pickId(G_STROKE, p.stroke) : pickId(G_LEG, 0);
+            case CubeBox.K_DOOR: return pickId(G_DOOR, 0);
+            case CubeBox.K_GRILL_POST:
+            case CubeBox.K_GRILL_FRAME:
+            case CubeBox.K_GRILL_ROD:
+            case CubeBox.K_GRILL_GUIDE: return pickId(G_GRILL, 0);
+            default: return pickId(G_FRAME, 0);
+        }
+    }
 
     /** Numero de la pieza: tipo y un dato (peldaño, lado + 2 o grupo del pincel). */
     static int pickId(int kind, int aux) {
@@ -460,6 +487,8 @@ public class Workshop3DView extends View {
             hwDrag = hit;
             hwDragX = x;
             hwDragY = y;
+            hwDownX = x;
+            hwDownY = y;
             interacting = true;
             invalidate();
             return true;
@@ -476,7 +505,9 @@ public class Workshop3DView extends View {
             boolean lock = hwDrag == 2;
             hwDrag = 0;
             interacting = false;
-            if (act == MotionEvent.ACTION_UP && hardwareDrop != null) {
+            // Un toque sin arrastrar no la mueve (sirve para elegirla y abrir su menu con dos toques).
+            boolean moved = Math.hypot(x - hwDownX, y - hwDownY) > 14f;
+            if (act == MotionEvent.ACTION_UP && moved && hardwareDrop != null) {
                 double[] p = screenToFramePlane(x, y);
                 hardwareDrop.onDrop(lock, p[0], p[1]);
             }
@@ -730,8 +761,9 @@ public class Workshop3DView extends View {
         if (multiTouch) {
             if (am == MotionEvent.ACTION_MOVE && event.getPointerCount() >= 2) {
                 float fx = focusX(event), fy = focusY(event);
-                // Mover con dos dedos solo con zoom (sin zoom el dibujo se queda centrado).
-                if (!scaleDetector.isInProgress() && zoom > 1.01f) {
+                // Mover con dos dedos solo con zoom (sin zoom el dibujo se queda centrado). Tambien mientras se
+                // pellizca: el dibujo sigue a los dedos (antes, al estar pellizcando, ya no se movia).
+                if (zoom > 1.01f) {
                     panX += fx - multiLastX;
                     panY += fy - multiLastY;
                     clampPan();
@@ -750,8 +782,8 @@ public class Workshop3DView extends View {
             }
             return true;
         }
-        boolean picking = model != null && !brushMode && !deletePostMode
-                && (model.shape.isStraightStair() || model.shape.isHelical());
+        // Tocar una pieza la elige (escaleras y tambien las demas plantillas); dos toques = menu rapido.
+        boolean picking = model != null && !brushMode && !deletePostMode;
         if (picking) trackTap(event);
         boolean r = handleOneFinger(event);
         if (picking && am == MotionEvent.ACTION_UP) finishTap(event);
@@ -914,8 +946,7 @@ public class Workshop3DView extends View {
             lastTouchY = y;
             return true;
         } else if (event.getAction() == MotionEvent.ACTION_MOVE) {
-            if (!tapMoved && Math.hypot(x - tapX, y - tapY) <= 14f
-                    && (model.shape.isStraightStair() || model.shape.isHelical())) {
+            if (!tapMoved && Math.hypot(x - tapX, y - tapY) <= 14f) {
                 // Todavia puede ser un toque: no se gira hasta que el dedo se mueva de verdad.
                 lastTouchX = x;
                 lastTouchY = y;
@@ -923,6 +954,17 @@ public class Workshop3DView extends View {
             }
             float dx = x - lastTouchX;
             float dy = y - lastTouchY;
+            if (zoom > 1.01f) {
+                // Con zoom, un dedo desliza el dibujo (izquierda, derecha, arriba, abajo); para girar se regresa
+                // al tamaño normal pellizcando o con los botones de vista.
+                panX += dx;
+                panY += dy;
+                clampPan();
+                lastTouchX = x;
+                lastTouchY = y;
+                invalidate();
+                return true;
+            }
             rotY += dx * 0.6f;
             rotX += dy * 0.6f;
             rotX = Math.max(-85f, Math.min(85f, rotX));
@@ -1002,6 +1044,7 @@ public class Workshop3DView extends View {
         boolean circleRing = (model.shape == ProjectModel.ShapeType.CIRCLE)
                 && model.outerSegments != null && !model.outerSegments.isEmpty();
         if (circleRing) {
+            curPick = pickId(G_FRAME, 0);
             double[] rb = PdfDesignPainter.outerBounds(model);
             double rOutC = (rb[2] - rb[0]) / 2.0;
             double rInC = Math.max(0.5, rOutC - model.frameFaceCm);
@@ -1009,6 +1052,8 @@ public class Workshop3DView extends View {
         }
         for (ProjectModel.CutPiece seg : model.outerSegments) {
             if (circleRing) break;
+            // Pieza que se toca: el marco, o un poste de anclaje de los extremos (barandal / pasamanos).
+            curPick = seg.anchorPost ? pickId(G_ANCHOR, 0) : pickId(G_FRAME, 0);
             if (seg.slices != null && !seg.slices.isEmpty()) {
                 addArcPiece3D(outerQuads, seg, frameDepth, model.frameRound, frameFace, rx, ry, scale, cx, cy);
                 continue;
@@ -1049,6 +1094,13 @@ public class Workshop3DView extends View {
             boolean isAngled = (Math.abs(ux) > 0.08 && Math.abs(uy) > 0.08);
 
             boolean hasContour = seg.contour2D != null && seg.contour2D.length >= 3;
+            // Pieza que se toca: grupo del pincel, poste de anclaje o el relleno de la plantilla.
+            if (seg.sourceStrokeIndex >= 0) {
+                curPick = seg.anchorPost ? pickId(G_ANCHOR, seg.sourceStrokeIndex + 1)
+                        : pickId(G_STROKE, seg.sourceStrokeIndex);
+            } else {
+                curPick = seg.anchorPost ? pickId(G_ANCHOR, 0) : pickId(G_INFILL, 0);
+            }
             if (seg.solera) {
                 // Solera: plana, entera y DETRAS de los postes.
                 double sD = Math.max(model.depthOf(seg), 0.3);
@@ -1102,6 +1154,16 @@ public class Workshop3DView extends View {
 
         // Placas de anclaje (1/4") bajo los postes de anclaje.
         List<Quad3D> plateQuads = new ArrayList<>();
+        // Pieza del centro del modo radial (tubo o aro de PTR rolado).
+        ProjectModel.HubPiece hub = model.hubPiece;
+        if (hub != null && hub.rOut > hub.rIn) {
+            curPick = pickId(G_HUB, 0);
+            int[] keep = frameCol;
+            frameCol = paintTriple(model.paintInfillColor, "#94A3B8", "#475569", "#0F172A");
+            addCircleRing(plateQuads, hub.rOut, hub.rIn, Math.max(0.3, hub.depth), false, rx, ry, scale, cx, cy);
+            frameCol = keep;
+        }
+        curPick = pickId(G_PLATE, 0);
         if (model.plates != null) {
             for (ProjectModel.Plate pl : model.plates) {
                 double[][] pp = new double[][]{
@@ -1122,6 +1184,7 @@ public class Workshop3DView extends View {
         all.addAll(outerQuads);
         all.addAll(plateQuads);
         if (hwd != null && (hwd.hinge != null || hwd.lock != null)) addHardwareQuads(all, hwd, rx, ry, scale, cx, cy);
+        curPick = 0;
         drawZBuffered(canvas, all, w, h);
 
         if (model.shape.isBoxShape()
@@ -1167,14 +1230,14 @@ public class Workshop3DView extends View {
         String profDims = LocalizationHelper.formatProfileDims(
                 model.frameSideAIn, model.frameSideBIn, model.frameEdgeOn, model.unitSystem);
         String hud;
-        if (zoomMode) {
-            hud = String.format(Locale.US, "ZOOM x%.1f · 2 dedos = zoom · 1 dedo = mover", zoom);
+        if (zoomMode || (zoom > 1.01f && !brushMode && !deletePostMode)) {
+            hud = String.format(Locale.US, "ZOOM x%.1f · 1 dedo = mover · 2 dedos = zoom · toca una pieza", zoom);
         } else if (deletePostMode) {
             hud = "TOCA UN POSTE PARA BORRAR | " + profDims;
         } else if (brushMode) {
             hud = "PINCEL ACTIVO | " + profDims;
         } else {
-            hud = String.format(Locale.US, "3D (%.0f°, %.0f°) | %s", rotX, rotY, profDims);
+            hud = String.format(Locale.US, "3D (%.0f°, %.0f°) | %s · 2 toques = menú", rotX, rotY, profDims);
         }
         canvas.drawText(hud, 18f, 42f, textPaint);
 
@@ -1286,6 +1349,7 @@ public class Workshop3DView extends View {
         List<Quad3D> quads = new ArrayList<>();
         for (CubeBox.Part p : d.parts) {
             boolean postLike = p.kind == CubeBox.K_POST || p.kind == CubeBox.K_LEG;
+            curPick = cubePartPick(p);
             if (postLike && p.round) {
                 addCylW(quads, 'y', (p.x0 + p.x1) / 2.0, (p.z0 + p.z1) / 2.0, Math.abs(p.x1 - p.x0) / 2.0,
                         p.y0, p.y1, postBase, rx, ry, scale, cx, cy);
@@ -1309,12 +1373,15 @@ public class Workshop3DView extends View {
         }
         // Interior dibujado con el pincel (puerta y paredes).
         for (CubeBox.Bar b : d.bars) {
+            curPick = b.stroke >= 0 ? pickId(G_STROKE, b.stroke) : pickId(G_INFILL, 0);
             addBar3D(quads, b, b.alt ? altBase : bc[0], b.alt ? Color.parseColor("#065F46") : bc[2],
                     rx, ry, scale, cx, cy);
         }
+        curPick = pickId(G_GRILL, 0);
         if (d.grill != null) addGrillExtras(quads, d.grill, rx, ry, scale, cx, cy);
         Hardware.Data hwd = model.hwData;
         if (hwd != null) addHardwareQuads(quads, hwd, rx, ry, scale, cx, cy);
+        curPick = 0;
         drawZBuffered(canvas, quads, w, h);
 
         // Ingletes del marco de arriba (lineas de 45° en sus esquinas, vistas desde arriba).
@@ -1376,8 +1443,8 @@ public class Workshop3DView extends View {
             }
         }
 
-        String hud = zoomMode
-                ? String.format(Locale.US, "ZOOM x%.1f · 2 dedos = zoom · 1 dedo = mover", zoom)
+        String hud = (zoomMode || (zoom > 1.01f && !brushMode && !deletePostMode))
+                ? String.format(Locale.US, "ZOOM x%.1f · 1 dedo = mover · 2 dedos = zoom · toca una pieza", zoom)
                 : (d.grill != null && isLookingDown() && !brushMode && !deletePostMode)
                 ? "PARRILLA (vista desde arriba): varillas, altura y largo de los PTR con los botones de abajo"
                 : (brushMode && cubePanel >= 0)
@@ -1812,7 +1879,7 @@ public class Workshop3DView extends View {
         }
 
         String hud = brushMode ? "PINCEL: dibuja sobre un peldaño = relleno (a lo largo o a lo ancho)"
-                : zoom > 1.01f ? String.format(Locale.US, "Zoom x%.1f · toca una pieza · 2 toques = menú", zoom)
+                : zoom > 1.01f ? String.format(Locale.US, "Zoom x%.1f · 1 dedo = mover · toca una pieza · 2 toques = menú", zoom)
                 : String.format(Locale.US, "Escalera helicoidal | %d peldaños | giro %.1f° c/u · 2 toques = menú",
                 n, Math.toDegrees(theta));
         canvas.drawText(hud, 18f, 42f, textPaint);
@@ -2309,7 +2376,7 @@ public class Workshop3DView extends View {
         }
         String hud = brushMode ? "PINCEL: sobre un peldaño = relleno · a un lado: vertical = postes al piso, horizontal = a la pared"
                 : deletePostMode ? "BORRAR: toca el poste que quieras quitar"
-                : zoom > 1.01f ? String.format(Locale.US, "Zoom x%.1f · toca una pieza · 2 toques = menú", zoom)
+                : zoom > 1.01f ? String.format(Locale.US, "Zoom x%.1f · 1 dedo = mover · toca una pieza · 2 toques = menú", zoom)
                 : String.format(Locale.US, "Escalera recta | %d peldaños | %.0f° · toca una pieza · 2 toques = menú",
                 n, d.angleDeg);
         canvas.drawText(hud, 18f, 42f, textPaint);
@@ -2646,6 +2713,7 @@ public class Workshop3DView extends View {
         int steelEdge = Color.parseColor("#3F4650");
         double zf = d.zFront;
         if (d.hinge != null) {
+            curPick = pickId(G_HINGE, 0);
             Hardware.HingeType h = d.hinge;
             int side = d.hingeSide;
             char axis = side <= 1 ? 'y' : 'x';
@@ -2685,6 +2753,7 @@ public class Workshop3DView extends View {
             }
         }
         if (d.lock != null) {
+            curPick = pickId(G_LOCK, 0);
             Hardware.LockType t = d.lock;
             double sg = d.lockSide == 1 ? 1.0 : -1.0;
             double x = d.lockX;

@@ -337,6 +337,15 @@ public class MainActivity extends AppCompatActivity {
     private CheckBox cbGrill;
     private View llGrillBlock;
     private TextView tvGrillHeight, tvGrillBars, tvGrillPost, tvGrillInfo;
+    /** Modo radial: pieza del centro (tubo redondo o aro de PTR rolado del catalogo). */
+    private Spinner spHubPiece;
+    private MaterialPicker hubPicker;
+    private EditText etHubRingDiam, etHubPrice;
+    private View llHubBlock, llHubMat;
+    private TextView tvHubInfo;
+    /** Tipo de pieza del centro que tiene la lista ahora (1 = tubo, 2 = PTR) y lo ultimo elegido de cada uno. */
+    private int hubCatsKind = 0;
+    private int[] hubTubeSel = null, hubPtrSel = null;
 
     /** Plantillas del interior: todas, o solo vertical / horizontal / cruz en la escalera helicoidal. */
     private static final ProjectModel.InfillType[] INFILL_ALL = {
@@ -531,6 +540,12 @@ public class MainActivity extends AppCompatActivity {
         tvGrillBars = findViewById(R.id.tvGrillBars);
         tvGrillPost = findViewById(R.id.tvGrillPost);
         tvGrillInfo = findViewById(R.id.tvGrillInfo);
+        spHubPiece = findViewById(R.id.spHubPiece);
+        etHubRingDiam = findViewById(R.id.etHubRingDiam);
+        etHubPrice = findViewById(R.id.etHubPrice);
+        llHubBlock = findViewById(R.id.llHubBlock);
+        llHubMat = findViewById(R.id.llHubMat);
+        tvHubInfo = findViewById(R.id.tvHubInfo);
 
         setupLocaleAndUnitsSpinners();
         setupSpinners();
@@ -553,6 +568,18 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void syncStrokeControls() {
+        // Pieza elegida (no escalera) que ya no existe (se limpio o se borro el grupo): se suelta.
+        if (pickSel >= Workshop3DView.G_FRAME && !model.shape.isStepStair()) {
+            int n = model.customStrokes.size();
+            if ((pickSel == Workshop3DView.G_STROKE && pickSelAux >= n)
+                    || (pickSel == Workshop3DView.G_ANCHOR && pickSelAux > 0 && pickSelAux - 1 >= n)) {
+                clearPick();
+            } else if (pickSel == Workshop3DView.G_STROKE) {
+                model.activeStrokeIndex = pickSelAux;
+            } else if (pickSel == Workshop3DView.G_ANCHOR && pickSelAux > 0) {
+                model.activeStrokeIndex = pickSelAux - 1;
+            }
+        }
         ProjectModel.CustomStroke s = activeStroke();
         if (s == null) {
             tvBrushStrokeLabel.setText("Grupo:");
@@ -634,6 +661,15 @@ public class MainActivity extends AppCompatActivity {
             btnTiltMinus.setText("-");
             btnTiltPlus.setText("+");
             tvTiltAngle.setText(String.format(Locale.US, "%.0f", g != null ? g.height : model.cubeGrillHeightCm));
+        }
+        if (framePickTurn() && !grill) {
+            // Pieza elegida en la vista (no escalera): el renglon de cantidad es de ella.
+            String lb = frameLabel();
+            if (lb != null) {
+                tvBrushStrokeLabel.setText(lb);
+                String ct = frameCountText();
+                if (ct != null) tvStrokeCount.setText(ct);
+            }
         }
         btnToggleBrush.setText(workshop3DView.isBrushMode() ? "Pincel: ON" : "Pincel: OFF");
         syncZoomButton();
@@ -735,6 +771,13 @@ public class MainActivity extends AppCompatActivity {
             boolean stepSel = pickSel == Workshop3DView.P_STEP || pickSel == Workshop3DView.P_INFILL;
             countUse = pickHasCount() && !(stepSel && straightAngleTurn());
             tiltUse = stepSel || (pickSel == Workshop3DView.P_HAND && straightAngleTurn());
+        }
+        if (framePickTurn() && !grill && !frameStrokePick()) {
+            // Pieza elegida en las demas plantillas: cantidad solo si tiene; la inclinacion es la del marco del
+            // pasamanos o el tamaño de la puerta del cubo.
+            countUse = frameHasCount();
+            tiltUse = (pickSel == Workshop3DView.G_FRAME && stairFrameTiltTurn())
+                    || (pickSel == Workshop3DView.G_DOOR && doorTurn);
         }
         int cv = countUse ? View.VISIBLE : View.GONE;
         btnStrokeMinus.setVisibility(cv);
@@ -1020,6 +1063,8 @@ public class MainActivity extends AppCompatActivity {
         labelField(etAltShortLen, "Largo de cada tramo corto (desde el marco)", false);
         labelField(etInfillPrice, "Precio del tramo", true);
         labelField(etHubDiameter, "Núcleo Ø", false);
+        labelField(etHubRingDiam, "Diámetro exterior del aro de PTR rolado", false);
+        labelField(etHubPrice, "Precio del tramo (pieza del centro)", true);
         labelField(etKerfMm, "Disco (mm)", false);
         labelField(etMinScrapCm, "Sobrante útil", false);
         labelField(etLaborCost, "Mano de obra", true);
@@ -1117,6 +1162,8 @@ public class MainActivity extends AppCompatActivity {
         etAltPrice.addTextChangedListener(liveWatcher);
         etAltShortLen.addTextChangedListener(liveWatcher);
         etHubDiameter.addTextChangedListener(liveWatcher);
+        etHubRingDiam.addTextChangedListener(liveWatcher);
+        etHubPrice.addTextChangedListener(liveWatcher);
         etFrameGauge.addTextChangedListener(liveWatcher);
         etHelRise.addTextChangedListener(liveWatcher);
         etHelTreadWide.addTextChangedListener(liveWatcher);
@@ -1231,6 +1278,24 @@ public class MainActivity extends AppCompatActivity {
         skirtPicker = new MaterialPicker(findViewById(R.id.spSkirtType), findViewById(R.id.spSkirtSize),
                 findViewById(R.id.spSkirtGauge), null, sCat, sSize, 0);
 
+        // Modo radial: pieza del centro. Tubo: solo tubo redondo (mecanico o cedula); aro: solo PTR (cuadrado o
+        // rectangular) que se rola al diametro que se pida.
+        hubPicker = new MaterialPicker(findViewById(R.id.spHubType), findViewById(R.id.spHubSize),
+                findViewById(R.id.spHubGauge), null, 0, 0, 0);
+        useHubCats(1);
+        spHubPiece.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, new String[]{
+                "Sin pieza en el centro",
+                "Tubo redondo del catálogo",
+                "Aro de PTR rolado del catálogo"}));
+        spHubPiece.setOnItemSelectedListener(new SimpleSelect() {
+            @Override
+            void picked(int pos) {
+                if (syncingInputs) return;
+                if (pos > 0 && pos != hubCatsKind) useHubCats(pos);
+                recalculateAll();
+            }
+        });
+
         // Escalera helicoidal: poste de union (angulo 1" x 1/8"), postes del pasamanos (PTR 3/4", igual que la baranda
         // para que la baranda salga entera en espiral), barandas
         // inclinadas (PTR 3/4") y pasamanos (tubo redondo 1 1/2"). Todo con el catalogo completo.
@@ -1253,6 +1318,7 @@ public class MainActivity extends AppCompatActivity {
         helPostPicker.addWideBox(false);
         helBarPicker.addWideBox(true);
         helHandPicker.addWideBox(false);
+        hubPicker.addWideBox(false);
 
         spPlateThick.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
                 new String[]{"1/4\" (6.35 mm)", "1/2\" (12.70 mm)"}));
@@ -1621,7 +1687,8 @@ public class MainActivity extends AppCompatActivity {
         });
         // Escaleras: tocar una pieza la elige (se resalta y los botones de cantidad son de ella); dos toques rapidos
         // abren el menu rapido con sus casillas. El pincel sobre un peldaño pone su relleno.
-        workshop3DView.setOnPick(this::onStairPick);
+        // En las demas plantillas tambien: tocar = elegir (resaltar y cantidades), dos toques = sus casillas.
+        workshop3DView.setOnPick(this::onViewPick);
         workshop3DView.setOnStepInfill(this::applyStepInfill);
 
         findViewById(R.id.btnStrokeMinus).setOnClickListener(v -> {
@@ -1630,6 +1697,7 @@ public class MainActivity extends AppCompatActivity {
                 return;
             }
             if (pickCount(-1)) return;
+            if (framePickCount(-1)) return;
             if (railTurn()) {
                 changeStairRailCount(-1);
                 return;
@@ -1659,6 +1727,7 @@ public class MainActivity extends AppCompatActivity {
                 return;
             }
             if (pickCount(1)) return;
+            if (framePickCount(1)) return;
             if (railTurn()) {
                 changeStairRailCount(1);
                 return;
@@ -2248,6 +2317,378 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    // ------------------------------------------------------------------
+    // Modo radial: pieza del centro (tubo o aro de PTR rolado)
+    // ------------------------------------------------------------------
+
+    /** Pone en la lista solo tubo redondo (1) o solo PTR (2), con lo ultimo que se habia elegido de ese tipo. */
+    private void useHubCats(int kind) {
+        if (hubPicker == null) return;
+        if (hubCatsKind == 1) hubTubeSel = new int[]{hubPicker.typeIdx, hubPicker.sizeIdx, hubPicker.gaugeIdx};
+        if (hubCatsKind == 2) hubPtrSel = new int[]{hubPicker.typeIdx, hubPicker.sizeIdx, hubPicker.gaugeIdx};
+        List<MaterialCatalog.Category> cats = new ArrayList<>();
+        for (MaterialCatalog.Category ct : MaterialCatalog.CATEGORIES) {
+            if (ct.legacy || ct.sizes.isEmpty()) continue;
+            MaterialCatalog.Size z = ct.sizes.get(0);
+            boolean ptr = !z.round && !z.solera && !z.angle && !z.channel;
+            if (kind == 1 ? z.round : ptr) cats.add(ct);
+        }
+        if (cats.isEmpty()) return;
+        int[] sel = kind == 1 ? hubTubeSel : hubPtrSel;
+        if (sel == null) {
+            // Por defecto: tubo mecanico de 2" cal. 14, o PTR cuadrado de 1" cal. 14.
+            MaterialCatalog.Category c0 = cats.get(0);
+            int si = Math.max(0, MaterialCatalog.sizeIndex(c0, kind == 1 ? "2\"" : "1\" x 1\""));
+            int gi = Math.max(0, MaterialCatalog.gaugeIndexStartingWith(c0.sizes.get(si), "Cal. 14"));
+            sel = new int[]{0, si, gi};
+        }
+        boolean prev = syncingInputs;
+        syncingInputs = true;
+        hubPicker.useCats(cats, Math.min(sel[0], cats.size() - 1), sel[1], sel[2]);
+        hubPicker.refreshWide();
+        syncingInputs = prev;
+        hubCatsKind = kind;
+    }
+
+    /** Lee la pieza del centro y muestra solo lo que sirve (con barrotes en modo radial). */
+    private void readHubPiece() {
+        int kind = Math.max(0, spHubPiece.getSelectedItemPosition());
+        if (kind > 0 && kind != hubCatsKind) useHubCats(kind);
+        model.hubPieceType = kind;
+        MaterialCatalog.Size hz = hubPicker.size();
+        model.hubProfileName = kind == 2 ? "PTR rolado " + hz.profileName : hz.profileName;
+        model.hubDesc = hz.pdfDesc;
+        model.hubSideAIn = hz.sideAIn;
+        model.hubSideBIn = hz.sideBIn;
+        model.hubGauge = hubPicker.gaugeText();
+        model.hubWallMm = hubPicker.gauge().mm;
+        model.hubWide = hubPicker.wide();
+        model.hubRingDiamCm = Math.max(1.0, LocalizationHelper.toCmFromInput(parseDouble(etHubRingDiam, 20.0),
+                model.unitSystem));
+        model.hubPrice = Math.max(0.0, parseDouble(etHubPrice, 0.0));
+        boolean radial = model.infillType == ProjectModel.InfillType.PIZZA_RADIAL
+                && !model.shape.isStepStair() && !model.shape.isCube();
+        llHubBlock.setVisibility(radial ? View.VISIBLE : View.GONE);
+        llHubMat.setVisibility(kind > 0 ? View.VISIBLE : View.GONE);
+        etHubRingDiam.setVisibility(kind == 2 ? View.VISIBLE : View.GONE);
+        hubPicker.refreshWide();
+    }
+
+    // ------------------------------------------------------------------
+    // Demas plantillas (marcos, barandales y cubo): tocar una pieza la elige (se resalta y los botones de cantidad
+    // son de ella) y dos toques abren el menu rapido con sus casillas. Las escaleras siguen igual (onStairPick).
+    // ------------------------------------------------------------------
+
+    /** Toque en la vista: escaleras como siempre; las demas plantillas, con sus propias piezas. */
+    private void onViewPick(int kind, int aux, boolean dbl) {
+        if (model.shape.isStepStair()) {
+            onStairPick(kind, aux, dbl);
+            return;
+        }
+        onFramePick(kind, aux, dbl);
+    }
+
+    /** Hay una pieza elegida en una plantilla que no es escalera. */
+    private boolean framePickTurn() {
+        return pickSel >= Workshop3DView.G_FRAME && !model.shape.isStepStair() && !workshop3DView.isBrushMode()
+                && !workshop3DView.isDeletePostMode();
+    }
+
+    /** La pieza elegida es un grupo del pincel (sus botones son los del grupo, como siempre). */
+    private boolean frameStrokePick() {
+        return pickSel == Workshop3DView.G_STROKE || (pickSel == Workshop3DView.G_ANCHOR && pickSelAux > 0);
+    }
+
+    private void onFramePick(int kind, int aux, boolean dbl) {
+        if (kind < Workshop3DView.G_FRAME) {
+            clearPick();
+            syncStrokeControls();
+            return;
+        }
+        pickSel = kind;
+        pickSelAux = aux;
+        int n = model.customStrokes.size();
+        if (kind == Workshop3DView.G_STROKE && aux < n) model.activeStrokeIndex = aux;
+        if (kind == Workshop3DView.G_ANCHOR && aux > 0 && aux - 1 < n) model.activeStrokeIndex = aux - 1;
+        workshop3DView.setHighlight(frameHighlight(kind, aux));
+        syncStrokeControls();
+        if (dbl) openFrameMenu(kind, aux);
+    }
+
+    /** Lo que se resalta: la pieza y todas las que cambian junto con ella. */
+    private int[][] frameHighlight(int kind, int aux) {
+        switch (kind) {
+            case Workshop3DView.G_STROKE:
+                return new int[][]{{kind, aux}};
+            case Workshop3DView.G_ANCHOR:
+            case Workshop3DView.G_PLATE:
+                if (kind == Workshop3DView.G_ANCHOR && aux > 0) return new int[][]{{kind, aux}};
+                return new int[][]{{Workshop3DView.G_ANCHOR, 0}, {Workshop3DView.G_PLATE, -1}};
+            case Workshop3DView.G_FRAME:
+            case Workshop3DView.G_DOOR:
+                // Cubo: el marco de arriba / abajo y el de la puerta son un solo grupo (el mismo material).
+                if (model.shape.isCube()) return new int[][]{{Workshop3DView.G_FRAME, -1}, {Workshop3DView.G_DOOR, -1}};
+                return new int[][]{{kind, -1}};
+            case Workshop3DView.G_POST:
+            case Workshop3DView.G_LEG:
+                // Postes de las esquinas y patas: el mismo material.
+                return new int[][]{{Workshop3DView.G_POST, -1}, {Workshop3DView.G_LEG, -1}};
+            default:
+                return new int[][]{{kind, -1}};
+        }
+    }
+
+    /** La pieza elegida tiene cantidad (botones - / +). */
+    private boolean frameHasCount() {
+        switch (pickSel) {
+            case Workshop3DView.G_INFILL:
+                return !model.shape.isCube() && model.infillType != ProjectModel.InfillType.NONE
+                        && model.infillType != ProjectModel.InfillType.CUSTOM_BRUSH;
+            case Workshop3DView.G_ANCHOR:
+            case Workshop3DView.G_PLATE:
+                return model.shape.isStair();
+            case Workshop3DView.G_HINGE:
+            case Workshop3DView.G_GRILL:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /** Botones de cantidad con una pieza elegida (no escalera); false = que sigan lo de siempre. */
+    private boolean framePickCount(int dir) {
+        if (!framePickTurn()) return false;
+        int n = model.customStrokes.size();
+        switch (pickSel) {
+            case Workshop3DView.G_STROKE:
+                if (pickSelAux < n) model.activeStrokeIndex = pickSelAux;
+                return false;
+            case Workshop3DView.G_ANCHOR:
+                if (pickSelAux > 0) {
+                    if (pickSelAux - 1 < n) model.activeStrokeIndex = pickSelAux - 1;
+                    return false;
+                }
+                if (model.shape.isStair()) changePostCount(dir);
+                return true;
+            case Workshop3DView.G_PLATE:
+                if (model.shape.isStair()) changePostCount(dir);
+                return true;
+            case Workshop3DView.G_INFILL:
+                if (frameHasCount()) findViewById(dir > 0 ? R.id.btnPlusBar : R.id.btnMinusBar).performClick();
+                return true;
+            case Workshop3DView.G_HINGE:
+                findViewById(dir > 0 ? R.id.btnHingePlus : R.id.btnHingeMinus).performClick();
+                return true;
+            case Workshop3DView.G_GRILL:
+                changeGrillBars(dir);
+                return true;
+            default:
+                return true;
+        }
+    }
+
+    /** Nombre de la pieza elegida para el renglon de cantidad (null = el de siempre). */
+    private String frameLabel() {
+        switch (pickSel) {
+            case Workshop3DView.G_FRAME: return "Marco (2 toques = menú):";
+            case Workshop3DView.G_INFILL:
+                return frameHasCount() ? "Relleno de la plantilla (Sentido 1):" : "Relleno (2 toques = menú):";
+            case Workshop3DView.G_ANCHOR:
+            case Workshop3DView.G_PLATE:
+                return pickSelAux > 0 && pickSel == Workshop3DView.G_ANCHOR ? null
+                        : model.shape.isStair() ? "Postes de anclaje (con los 2 de los extremos):"
+                        : "Postes y placas (2 toques = menú):";
+            case Workshop3DView.G_HINGE: return "Bisagras (en espejo):";
+            case Workshop3DView.G_LOCK: return "Chapa (2 toques = menú):";
+            case Workshop3DView.G_DOOR: return doorTurnNow() ? null : "Puerta (2 toques = menú):";
+            case Workshop3DView.G_POST: return "Postes de las esquinas (2 toques = menú):";
+            case Workshop3DView.G_LEG: return "Patas (2 toques = menú):";
+            case Workshop3DView.G_GRILL: return "Varillas de la parrilla:";
+            case Workshop3DView.G_HUB: return "Pieza del centro (2 toques = menú):";
+            default: return null;
+        }
+    }
+
+    private String frameCountText() {
+        switch (pickSel) {
+            case Workshop3DView.G_INFILL: return String.valueOf(model.infillCount);
+            case Workshop3DView.G_ANCHOR:
+            case Workshop3DView.G_PLATE: return String.valueOf(model.anchorPostsN);
+            case Workshop3DView.G_HINGE: {
+                Hardware.Data hd = model.hwData;
+                return String.valueOf(hd != null && hd.hinge != null ? hd.hingeCount : model.hwHingeCount);
+            }
+            case Workshop3DView.G_GRILL: {
+                CubeBox.Grill g = model.cubeData != null ? model.cubeData.grill : null;
+                return String.valueOf(g != null ? g.bars : model.cubeGrillBars);
+            }
+            default: return null;
+        }
+    }
+
+    /** Vista de un campo de la pantalla por su id (null si no existe). */
+    private View vw(int id) {
+        return findViewById(id);
+    }
+
+    /** Renglon (padre) de un boton o texto de la pantalla. */
+    private View rowOf(int id) {
+        View v = findViewById(id);
+        return v != null && v.getParent() instanceof View ? (View) v.getParent() : null;
+    }
+
+    /** Dos toques sobre una pieza (no escalera): abre abajo su menu con las casillas que le tocan. */
+    private void openFrameMenu(int kind, int aux) {
+        if (quickDialog != null) return;
+        List<View> v = new ArrayList<>();
+        String title;
+        Runnable onClose = null;
+        switch (kind) {
+            case Workshop3DView.G_FRAME:
+            case Workshop3DView.G_DOOR:
+                title = kind == Workshop3DView.G_DOOR ? "Puerta y su marco" : "Marco";
+                v.add(llSizeRow);
+                v.add(llMeasureRow);
+                v.add(spFrameMaterial);
+                v.add(spFrameProfile);
+                v.add(spFrameGauge);
+                v.add(etFrameGauge);
+                v.add(etFrameStockLen);
+                v.add(etFrameStockPrice);
+                v.add(vw(R.id.llPaintFrame));
+                if (kind == Workshop3DView.G_DOOR) {
+                    addHingeViews(v);
+                    v.add(llLockBlock);
+                }
+                break;
+            case Workshop3DView.G_INFILL:
+                title = "Relleno (todos los postes, de todos los grupos)";
+                addInfillViews(v);
+                beginInfillEdit();
+                onClose = this::endInfillEdit;
+                // Se resaltan todos los postes del relleno (los cambios son para todos).
+                workshop3DView.setHighlight(new int[][]{{Workshop3DView.G_INFILL, -1}, {Workshop3DView.G_STROKE, -1}});
+                break;
+            case Workshop3DView.G_HUB:
+                title = "Pieza del centro (modo Radial)";
+                v.add(cbShowCenterHub);
+                v.add(etHubDiameter);
+                v.add(llHubBlock);
+                break;
+            case Workshop3DView.G_STROKE: {
+                ProjectModel.CustomStroke st = aux < model.customStrokes.size() ? model.customStrokes.get(aux) : null;
+                if (st == null) return;
+                if (st.cubeFace == CubeBox.STROKE_SKIRT) {
+                    title = "Solera de las patas";
+                    v.add(llSkirtBlock);
+                    break;
+                }
+                // Un poste de cualquier grupo: el material es de TODO el relleno (todos los grupos y la plantilla).
+                // La cantidad de ese grupo se cambia con un toque y los botones - / +.
+                title = "Relleno (todos los postes, de todos los grupos)";
+                addInfillViews(v);
+                beginInfillEdit();
+                onClose = this::endInfillEdit;
+                workshop3DView.setHighlight(new int[][]{{Workshop3DView.G_INFILL, -1}, {Workshop3DView.G_STROKE, -1}});
+                break;
+            }
+            case Workshop3DView.G_ANCHOR:
+            case Workshop3DView.G_PLATE:
+                title = "Postes de anclaje y placas";
+                v.add(llPostBlock);
+                v.add(llPlateBlock);
+                break;
+            case Workshop3DView.G_HINGE:
+                title = "Bisagras";
+                addHingeViews(v);
+                break;
+            case Workshop3DView.G_LOCK:
+                title = "Chapa / cerradura";
+                v.add(llLockBlock);
+                break;
+            case Workshop3DView.G_POST:
+                title = "Postes de las esquinas";
+                v.add(llPostBlock);
+                break;
+            case Workshop3DView.G_LEG:
+                title = "Patas y su solera";
+                v.add(llPostBlock);
+                v.add(llSkirtBlock);
+                break;
+            case Workshop3DView.G_GRILL:
+                title = "Parrilla elevadiza";
+                v.add(cbGrill);
+                v.add(llGrillBlock);
+                break;
+            default:
+                return;
+        }
+        List<View> ok = new ArrayList<>();
+        for (View x : v) if (x != null) ok.add(x);
+        openQuickViews(title, ok, onClose);
+        // Si el menu no se pudo abrir, el grupo deja de estar en edicion.
+        if (quickDialog == null && onClose != null) onClose.run();
+    }
+
+    /** Casillas del relleno: su seccion completa (y la pieza del centro en modo radial). */
+    private void addInfillViews(List<View> v) {
+        v.add(llInfillSection);
+        if (model.infillType == ProjectModel.InfillType.PIZZA_RADIAL) {
+            v.add(etHubDiameter);
+            v.add(llHubBlock);
+        }
+    }
+
+    /** Casillas de las bisagras: tipo (con su titulo), cantidad, distancia de las esquinas y precio. */
+    private void addHingeViews(List<View> v) {
+        v.add(vw(R.id.spHingeType));
+        v.add(rowOf(R.id.btnHingeMinus));
+        v.add(rowOf(R.id.btnHingeMarMinus));
+        v.add(etHingePrice);
+    }
+
+    // ---- Relleno desde el menu rapido: el material que se elija es de TODOS los postes del relleno ----
+
+    /** Material del relleno (y alterno) cuando se abrio el menu; null = no hay menu del relleno abierto. */
+    private String quickInfillKey = null, quickAltKey = null;
+
+    private static String specSig(ProjectModel.MatSpec sp) {
+        return sp.key() + "|" + sp.edgeOn + "|" + sp.stockPrice;
+    }
+
+    private void beginInfillEdit() {
+        quickInfillKey = specSig(model.infillSpec());
+        quickAltKey = specSig(model.altSpec());
+    }
+
+    private void endInfillEdit() {
+        quickInfillKey = null;
+        quickAltKey = null;
+        // Al cerrar, el resaltado regresa a la pieza que se habia tocado (sus botones - / + son de ella).
+        if (framePickTurn()) workshop3DView.setHighlight(frameHighlight(pickSel, pickSelAux));
+    }
+
+    /**
+     * Con el menu del relleno abierto, al cambiar el material (medida, calibre, cara ancha, precio) lo toman todos los
+     * grupos del pincel, sin importar en que grupo se toco, ademas de la plantilla. Las soleras, los postes de
+     * anclaje y las soleras de las patas del cubo llevan su propio material y no cambian.
+     */
+    private void applyInfillToAll() {
+        if (quickInfillKey == null) return;
+        String k = specSig(model.infillSpec());
+        String ka = specSig(model.altSpec());
+        boolean inf = !k.equals(quickInfillKey);
+        boolean alt = !ka.equals(quickAltKey);
+        if (!inf && !alt) return;
+        for (ProjectModel.CustomStroke st : model.customStrokes) {
+            if (st.solera || st.postMode == 3 || st.cubeFace == CubeBox.STROKE_SKIRT) continue;
+            if (inf) st.spec = model.infillSpec();
+            if (alt && st.altMaterial) st.altSpec = model.altSpec();
+        }
+        quickInfillKey = k;
+        quickAltKey = ka;
+    }
+
     // ---- Si la app se llega a cerrar por un error, se guarda que paso y se muestra al abrirla otra vez ----
 
     private static final String CRASH_PREFS = "proyectox_crash";
@@ -2459,15 +2900,37 @@ public class MainActivity extends AppCompatActivity {
     private void openQuickMenu(int kind) {
         int[] ids = quickIds(kind);
         if (ids.length == 0 || quickDialog != null) return;
-        // Que se mueve: la casilla (con su titulo, si es campo con titulo) o el bloque; tambien el titulo suelto de
-        // arriba de una lista (texto sin id).
-        final List<View> moved = new ArrayList<>();
+        List<View> views = new ArrayList<>();
         for (int id : ids) {
             View v = findViewById(id);
-            if (v == null) continue;
+            if (v != null) views.add(v);
+        }
+        openQuickViews(quickTitle(kind), views, null);
+    }
+
+    /** Casilla "cara ancha al frente" que va junto a esa lista de calibre (null si no tiene). */
+    private CheckBox wideBoxOf(View gauge) {
+        MaterialPicker[] all = {framePicker, infillPicker, altPicker, anglePicker, stringerPicker, postPicker,
+                skirtPicker, helLinkPicker, helPostPicker, helBarPicker, helHandPicker, hubPicker};
+        for (MaterialPicker p : all) {
+            if (p != null && p.spGauge == gauge) return p.cbWide;
+        }
+        return null;
+    }
+
+    /**
+     * Abre abajo el menu rapido con esas casillas (las mismas de la pantalla; regresan a su lugar al cerrarlo).
+     * Se mueve la casilla con su titulo (si es campo con titulo), el titulo suelto de arriba de una lista (texto sin
+     * id) y la casilla de cara ancha que va con su calibre. onClose (opcional) corre al cerrar, antes de recalcular.
+     */
+    private void openQuickViews(String title, List<View> views, Runnable onClose) {
+        if (views.isEmpty() || quickDialog != null) return;
+        final List<View> moved = new ArrayList<>();
+        for (View v0 : views) {
+            View v = v0;
             for (View[] pr : labeledFields) if (pr[0] == v) v = pr[1];
+            if (!(v.getParent() instanceof android.view.ViewGroup)) continue;
             android.view.ViewGroup par = (android.view.ViewGroup) v.getParent();
-            if (par == null) continue;
             int at = par.indexOfChild(v);
             if (v instanceof Spinner && at > 0) {
                 View prev = par.getChildAt(at - 1);
@@ -2475,10 +2938,12 @@ public class MainActivity extends AppCompatActivity {
                         && prev.getId() == View.NO_ID && !moved.contains(prev)) moved.add(prev);
             }
             if (!moved.contains(v)) moved.add(v);
+            CheckBox wide = wideBoxOf(v0);
+            if (wide != null && wide.getParent() != null && !moved.contains(wide)) moved.add(wide);
         }
         if (moved.isEmpty()) return;
         try {
-            showQuickMenu(kind, moved);
+            showQuickMenu(title, moved, onClose);
         } catch (RuntimeException ex) {
             // Si algo falla, todo regresa a su lugar y se avisa (sin cerrar la app).
             if (quickDialog != null) {
@@ -2493,7 +2958,7 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    private void showQuickMenu(int kind, final List<View> moved) {
+    private void showQuickMenu(String titleText, final List<View> moved, final Runnable onClose) {
         final List<Object[]> home = new ArrayList<>(); // {padre, posicion, vista}
         for (View v : moved) {
             android.view.ViewGroup par = (android.view.ViewGroup) v.getParent();
@@ -2504,7 +2969,7 @@ public class MainActivity extends AppCompatActivity {
         int pad = (int) (12 * getResources().getDisplayMetrics().density);
         box.setPadding(pad, pad, pad, pad);
         TextView title = new TextView(this);
-        title.setText(quickTitle(kind) + " (cambia y se ve al momento)");
+        title.setText(titleText + " (cambia y se ve al momento)");
         title.setTextColor(android.graphics.Color.parseColor("#FACC15"));
         title.setTextSize(16f);
         title.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -2538,6 +3003,7 @@ public class MainActivity extends AppCompatActivity {
             }
             quickDialog = null;
             quickBox = null;
+            if (onClose != null) onClose.run();
             recalculateAll();
         });
         android.view.Window win = dlg.getWindow();
@@ -2958,8 +3424,10 @@ public class MainActivity extends AppCompatActivity {
         model.frameStockPrice = Math.max(0.0, parseDouble(etFrameStockPrice, 380.0));
         model.infillStockLenM = model.frameStockLenM;
         model.infillStockPrice = Math.max(0.0, parseDouble(etInfillPrice, 240.0));
+        applyInfillToAll();
 
         model.centerHubDiameterCm = Math.max(0.0, LocalizationHelper.toCmFromInput(parseDouble(etHubDiameter, 0.0), model.unitSystem));
+        readHubPiece();
         model.kerfMm = Math.max(0.0, parseDouble(etKerfMm, 2.5));
         model.minUsableScrapCm = Math.max(0.0, LocalizationHelper.toCmFromInput(parseDouble(etMinScrapCm, 25.0), model.unitSystem));
         model.laborCost = Math.max(0.0, parseDouble(etLaborCost, 0.0));
@@ -3136,6 +3604,14 @@ public class MainActivity extends AppCompatActivity {
         if (model.shape.isCube()) {
             llSkirtBlock.setVisibility(model.cubeLegCm > 0.0 ? View.VISIBLE : View.GONE);
         }
+        ProjectModel.HubPiece hp = model.hubPiece;
+        tvHubInfo.setText(hp == null ? (model.hubPieceType > 0 ? "Pon barrotes en modo Radial para usar la pieza del centro." : "")
+                : String.format(Locale.US, "%s Ø ext. %s | Los postes llegan a %s del centro%s",
+                hp.type == 1 ? "Tubo del centro" : "Aro de PTR rolado",
+                LocalizationHelper.formatShortLength(2.0 * hp.rOut, model.unitSystem),
+                LocalizationHelper.formatShortLength(GeometryEngine.hubRadius(model, model.infillFaceCm), model.unitSystem),
+                GeometryEngine.hubRadius(model, model.infillFaceCm) > hp.rOut + 0.05
+                        ? " (el núcleo es más grande que la pieza)" : " (a tope contra la pieza)"));
         if (model.shape.isStraightStair()) {
             StraightStair.Data sd = model.straightData;
             tvHelSteps.setText(sd == null ? "" : String.format(Locale.US,
