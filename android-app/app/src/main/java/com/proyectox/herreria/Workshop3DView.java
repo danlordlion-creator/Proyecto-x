@@ -273,6 +273,12 @@ public class Workshop3DView extends View {
                 panX = d.getFocusX() - c0x - k * (d.getFocusX() - c0x - panX);
                 panY = d.getFocusY() - c0y - k * (d.getFocusY() - c0y - panY);
                 zoom = next;
+                // De regreso al tamaño normal: la vista se vuelve a centrar.
+                if (zoom <= 1.01f) {
+                    zoom = 1f;
+                    panX = 0f;
+                    panY = 0f;
+                }
                 clampPan();
                 invalidate();
                 return true;
@@ -300,7 +306,8 @@ public class Workshop3DView extends View {
 
     /** No deja que el dibujo se pierda por completo fuera de la pantalla. */
     private void clampPan() {
-        float lim = Math.max(getWidth(), getHeight()) * zoom * 0.6f;
+        // Lo mas que se puede recorrer: lo que crecio el dibujo con el zoom (sin zoom, nada).
+        float lim = Math.max(getWidth(), getHeight()) * (zoom - 1f) * 0.6f;
         panX = Math.max(-lim, Math.min(lim, panX));
         panY = Math.max(-lim, Math.min(lim, panY));
     }
@@ -723,7 +730,8 @@ public class Workshop3DView extends View {
         if (multiTouch) {
             if (am == MotionEvent.ACTION_MOVE && event.getPointerCount() >= 2) {
                 float fx = focusX(event), fy = focusY(event);
-                if (!scaleDetector.isInProgress()) {
+                // Mover con dos dedos solo con zoom (sin zoom el dibujo se queda centrado).
+                if (!scaleDetector.isInProgress() && zoom > 1.01f) {
                     panX += fx - multiLastX;
                     panY += fy - multiLastY;
                     clampPan();
@@ -1104,23 +1112,17 @@ public class Workshop3DView extends View {
             }
         }
         Hardware.Data hwd = model.hwData;
-        if (hwd != null && (hwd.hinge != null || hwd.lock != null)) {
-            // Con bisagras o chapa: todo con profundidad por pixel, para que se vean bien por cualquier lado.
-            List<Quad3D> all = new ArrayList<>();
-            all.addAll(soleraQuads);
-            all.addAll(angledQuads);
-            all.addAll(primaryPostQuads);
-            all.addAll(outerQuads);
-            all.addAll(plateQuads);
-            addHardwareQuads(all, hwd, rx, ry, scale, cx, cy);
-            drawZBuffered(canvas, all, w, h);
-        } else {
-            drawSortedQuads(canvas, soleraQuads);
-            drawSortedQuads(canvas, angledQuads);
-            drawSortedQuads(canvas, primaryPostQuads);
-            drawSortedQuads(canvas, outerQuads);
-            drawSortedQuads(canvas, plateQuads);
-        }
+        // Siempre con profundidad por pixel (como el cubo y las escaleras): los postes se ven pegados a la cara
+        // interna del marco desde cualquier lado. Antes el marco se pintaba encima de todo y, girado, parecia que los
+        // postes quedaban detras o recorridos.
+        List<Quad3D> all = new ArrayList<>();
+        all.addAll(soleraQuads);
+        all.addAll(angledQuads);
+        all.addAll(primaryPostQuads);
+        all.addAll(outerQuads);
+        all.addAll(plateQuads);
+        if (hwd != null && (hwd.hinge != null || hwd.lock != null)) addHardwareQuads(all, hwd, rx, ry, scale, cx, cy);
+        drawZBuffered(canvas, all, w, h);
 
         if (model.shape.isBoxShape()
                 && model.frameMitreCut && !model.frameRound) {
