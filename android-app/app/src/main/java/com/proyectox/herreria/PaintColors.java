@@ -49,7 +49,7 @@ final class PaintColors {
             boolean rail = sd != null && !sd.railSides.isEmpty();
             if (s == 4) return rail && sd.railStyle != 1;
             if (s == 5) return rail && m.helRailBars > 0;
-            if (s == 6) return rail;
+            if (s == 6) return rail && sd.railStyle != 3; // sin pasamanos: no se pinta pasamanos
             return false;
         }
         if (!m.shape.isHelical()) return false;
@@ -59,6 +59,7 @@ final class PaintColors {
         if (s == 5) return d != null && d.railOn && d.barRows > 0;
         // Esquina rolada: los postes son del mismo material y color que el pasamanos.
         if (s == 4) return d != null && d.railOn && d.style != 1;
+        if (s == 6) return d != null && d.railOn && !d.noHand; // sin pasamanos: no se pinta pasamanos
         return d != null && d.railOn;
     }
 

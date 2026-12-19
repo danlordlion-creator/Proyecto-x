@@ -653,6 +653,26 @@
             </LinearLayout>
 
             <LinearLayout
+            android:id="@+id/llLegBlock"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <EditText
+                android:id="@+id/etCubeLeg"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="4dp"
+                android:background="#1E293B"
+                android:hint="0 = sin patas"
+                android:inputType="numberDecimal"
+                android:padding="8dp"
+                android:text="0"
+                android:textColor="#FFFFFF" />
+        </LinearLayout>
+
+        <LinearLayout
                 android:id="@+id/llSkirtBlock"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -1459,6 +1479,89 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical" />
+
+        <LinearLayout
+            android:id="@+id/llDoorBlock"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:layout_marginTop="8dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/tvDoorTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Puertas dentro del marco (con 1/8&quot; de luz con el marco y entre puertas)"
+                android:textColor="#F59E0B"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <Spinner
+                android:id="@+id/spDoorCount"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:background="#1E293B"
+                android:layout_marginTop="4dp" />
+
+            <LinearLayout
+                android:id="@+id/llDoorMat"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="Material del marco de la puerta (marco secundario)"
+                    android:textColor="#E2E8F0"
+                    android:textSize="12sp" />
+
+                <Spinner
+                    android:id="@+id/spDoorType"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:background="#1E293B"
+                    android:layout_marginTop="4dp" />
+
+                <Spinner
+                    android:id="@+id/spDoorSize"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:background="#1E293B"
+                    android:layout_marginTop="4dp" />
+
+                <Spinner
+                    android:id="@+id/spDoorGauge"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:background="#1E293B"
+                    android:layout_marginTop="4dp" />
+
+                <EditText
+                    android:id="@+id/etDoorPrice"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="4dp"
+                    android:background="#1E293B"
+                    android:hint="Precio del tramo"
+                    android:inputType="numberDecimal"
+                    android:padding="8dp"
+                    android:text="0"
+                    android:textColor="#FFFFFF" />
+
+                <TextView
+                    android:id="@+id/tvDoorInfo"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text=""
+                    android:textColor="#38BDF8"
+                    android:textSize="11sp" />
+            </LinearLayout>
+        </LinearLayout>
 
         <LinearLayout
             android:id="@+id/llInfillSection"

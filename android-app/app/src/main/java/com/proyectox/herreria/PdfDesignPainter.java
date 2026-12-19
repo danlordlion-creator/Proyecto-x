@@ -258,7 +258,12 @@ final class PdfDesignPainter {
      * Sale en el PDF de taller, en el de cliente y en el editor de cotas.
      */
     private static void drawHardware(Canvas c, ProjectModel m, float sc, float cx, float cy) {
-        Hardware.Data d = m.hwData;
+        drawHardwareOf(c, m, m.hwData, sc, cx, cy);
+        // Puerta doble: la segunda hoja.
+        drawHardwareOf(c, m, m.hwData2, sc, cx, cy);
+    }
+
+    private static void drawHardwareOf(Canvas c, ProjectModel m, Hardware.Data d, float sc, float cx, float cy) {
         if (d == null || m.shape.isStepStair()) return;
         if (m.shape.isCube() && m.cubeViewFace != 0) return; // la puerta solo se ve en la cara delantera
         Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -276,7 +281,7 @@ final class PdfDesignPainter {
                 double[] a;
                 double[] b;
                 if (h.barrel) {
-                    double off = d.cube ? CubeBox.GAP_CM / 2.0 : h.width / 2.0;
+                    double off = (d.cube || d.leaf) ? CubeBox.GAP_CM / 2.0 : h.width / 2.0;
                     a = d.toWorld(d.hingeSide, s0, off - h.width / 2.0);
                     b = d.toWorld(d.hingeSide, s1, off + h.width / 2.0);
                 } else {
@@ -896,7 +901,7 @@ final class PdfDesignPainter {
         }
 
         // Aditamentos (no se cuentan en el cubo visto desde atras): chapa y bisagras con el numero de la lista.
-        Hardware.Data hw = m.hwData;
+        for (Hardware.Data hw : new Hardware.Data[]{m.hwData, m.hwData2})
         if (hw != null && !m.shape.isStepStair() && !(m.shape.isCube() && m.cubeViewFace != 0)) {
             if (hw.lock != null) {
                 float lx = cx + (float) hw.lockX * sc;

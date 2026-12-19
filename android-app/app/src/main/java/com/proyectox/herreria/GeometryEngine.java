@@ -104,6 +104,13 @@ public class GeometryEngine {
             PieceNumbering.assign(m);
             if (m.shape.isHelical()) finishHelical(m);
             else finishStraight(m);
+        } else if (DoorLeaves.on(m)) {
+            // Marco con puertas: las hojas (su marco, bisagras, chapa y el relleno dentro de cada hoja).
+            if (m.autoDeleted != null && !m.autoDeleted.isEmpty() && !autoSig(m).equals(m.autoDeletedSig)) {
+                m.autoDeleted = "";
+                m.autoDeletedSig = "";
+            }
+            DoorLeaves.build(m);
         } else if (!m.shape.isCube()) {
             // Postes de la plantilla automatica que se borraron uno por uno con "Borrar".
             applyAutoDeleted(m);
@@ -118,10 +125,12 @@ public class GeometryEngine {
 
         List<Double> frameCuts = new ArrayList<>();
         List<Double> postCuts = new ArrayList<>();
+        List<Double> doorCuts = new ArrayList<>();
         for (ProjectModel.CutPiece cp : m.cutList) {
             if ("Marco".equals(cp.group)) {
                 for (int i = 0; i < cp.quantity; i++) {
-                    if (cp.anchorPost && m.postOther) postCuts.add(cp.lengthCm);
+                    if (cp.doorLeaf > 0) doorCuts.add(cp.lengthCm); // marco de las hojas (su propio material)
+                    else if (cp.anchorPost && m.postOther) postCuts.add(cp.lengthCm);
                     else frameCuts.add(cp.lengthCm);
                 }
             } else if ("Interior".equals(cp.group) && cp.anchorPost) {
@@ -222,6 +231,18 @@ public class GeometryEngine {
                     postCuts,
                     m.frameStockLenM * 100.0,
                     m.postStockPrice,
+                    m.kerfMm / 10.0,
+                    m.minUsableScrapCm
+            ));
+        }
+        if (!doorCuts.isEmpty()) {
+            m.extraStockResults.add(optimizeStock(
+                    m,
+                    DoorLeaves.count(m) == 2 ? "Marco de las puertas" : "Marco de la puerta",
+                    m.doorProfileName + " (" + m.doorGauge + ")",
+                    doorCuts,
+                    m.frameStockLenM * 100.0,
+                    m.doorPrice,
                     m.kerfMm / 10.0,
                     m.minUsableScrapCm
             ));
@@ -556,7 +577,9 @@ public class GeometryEngine {
                 m.frameDepthCm, m.cornerRadiusCm, m.stairTiltDeg, m.frameMitreCut, m.centerHubDiameterCm,
                 m.anchorPostCount)
                 // Con pieza en el centro los postes del modo radial cambian de largo (sin pieza, la firma de siempre).
-                + (hubPieceOuterR(m) > 0.0 ? String.format(Locale.US, "|hub%.2f", hubPieceOuterR(m)) : "");
+                + (hubPieceOuterR(m) > 0.0 ? String.format(Locale.US, "|hub%.2f", hubPieceOuterR(m)) : "")
+                // Con puertas la plantilla va dentro de cada hoja.
+                + (DoorLeaves.on(m) ? String.format(Locale.US, "|door%d|%.3f", m.doorCount, DoorLeaves.faceCm(m)) : "");
     }
 
     /** Clave de un poste de la plantilla: su centro (cm) y su angulo (grados, 0 a 180). */
@@ -575,6 +598,12 @@ public class GeometryEngine {
             m.autoDeletedSig = "";
             return;
         }
+        removeAutoDeleted(m);
+    }
+
+    /** Quita de m.innerSegments (y de la lista) los postes de la plantilla cuyas claves estan en m.autoDeleted. */
+    static void removeAutoDeleted(ProjectModel m) {
+        if (m.autoDeleted == null || m.autoDeleted.isEmpty()) return;
         List<double[]> keys = new ArrayList<>();
         for (String t : m.autoDeleted.split(";")) {
             String[] v = t.trim().split(",");
@@ -2317,7 +2346,8 @@ public class GeometryEngine {
 
     /** Radio exterior (cm) de la pieza del centro elegida (0 = sin pieza o sin modo radial). */
     static double hubPieceOuterR(ProjectModel m) {
-        if (m.infillType != ProjectModel.InfillType.PIZZA_RADIAL || m.shape.isStepStair() || m.shape.isCube()) {
+        if (m.infillType != ProjectModel.InfillType.PIZZA_RADIAL || m.shape.isStepStair() || m.shape.isCube()
+                || DoorLeaves.on(m)) {
             return 0.0;
         }
         if (m.hubPieceType == 1) return Math.max(0.3, m.hubSideAIn * INCH_TO_CM / 2.0);
@@ -3303,6 +3333,16 @@ public class GeometryEngine {
         m.centerToCenterSpacingCm = 0;
         m.spacingAdvisory = "Nota: 'tubo' = ángulo respecto al eje del perfil; 'tronz.' = escala de tronzadora.";
 
+        // Con puertas el relleno va dentro de cada hoja (lo arma DoorLeaves), no en el hueco del marco principal.
+        if (!door && DoorLeaves.on(m)) return;
+        buildRectInfill(m);
+    }
+
+    /**
+     * Relleno de la plantilla de un hueco rectangular de m.innerWidthCm x m.innerHeightCm centrado en (0, 0): el del
+     * marco rectangular, o el de cada hoja de la puerta (DoorLeaves pone el tamaño de la hoja antes de llamarlo).
+     */
+    static void buildRectInfill(ProjectModel m) {
         if (m.infillType == ProjectModel.InfillType.CUSTOM_BRUSH || m.infillType == ProjectModel.InfillType.NONE) {
             return;
         }

@@ -129,6 +129,13 @@ final class Hardware {
         double zFront;
         /** true = puerta del cubo (solo bisagras). */
         boolean cube;
+        /**
+         * true = hoja de la puerta del marco rectangular (como la puerta del cubo: bisagras en la orilla de la hoja,
+         * chapa con su contra en el marco principal o en la otra hoja).
+         */
+        boolean leaf;
+        /** De donde se mide la altura de la chapa (el piso): floorY, o abajo del marco principal en las hojas. */
+        double floorRef;
 
         HingeType hinge;
         int hingeSide;
@@ -192,6 +199,7 @@ final class Hardware {
     static boolean sideAllowed(ProjectModel m, int side, boolean lock) {
         if (side < 0 || side > 3) return false;
         if (m.shape.isCube()) return !lock || side <= 1; // puerta del cubo: bisagras en cualquier lado, chapa a los lados
+        if (DoorLeaves.on(m)) return side <= 1; // hojas de la puerta: bisagras y chapa en los lados
         if (lock) return side <= 1;
         return side != 3 || m.shape == ProjectModel.ShapeType.RECTANGLE;
     }
@@ -245,8 +253,13 @@ final class Hardware {
     /** Calcula el acomodo; se llama con el marco ya armado (medidas interiores y del perfil listas). */
     static void compute(ProjectModel m) {
         m.hardwareCost = 0.0;
+        m.hwData2 = null;
         if (!enabled(m) || (m.hwHingeType <= 0 && m.hwLockType <= 0)) {
             m.hwData = null;
+            return;
+        }
+        if (DoorLeaves.on(m)) {
+            computeLeaves(m);
             return;
         }
         Data d = new Data();
@@ -277,14 +290,28 @@ final class Hardware {
             d.floorY = d.door ? -d.hhIn : -d.hhOut;
             d.zFront = d.depth / 2.0;
         }
+        d.floorRef = d.floorY;
         String fromBottom = d.cube ? " de la orilla de abajo de la puerta" : " del piso";
         StringBuilder info = new StringBuilder();
 
         // ---- Bisagras: repartidas parejo, a la misma distancia de las dos esquinas del lado ----
         if (m.hwHingeType > 0 && m.hwHingeType <= HINGES.length) {
+            placeHinges(m, d, sideAllowed(m, m.hwHingeSide, false) ? m.hwHingeSide : 0, info, fromBottom);
+        }
+
+        // ---- Chapa: en un lado vertical, a la altura que se pida (al centro), con su base ----
+        if (m.hwLockType > 0 && m.hwLockType <= LOCKS.length) {
+            placeLock(m, d, sideAllowed(m, m.hwLockSide, true) ? m.hwLockSide : 1, info, fromBottom);
+        }
+        d.info = info.toString();
+        m.hwData = d;
+    }
+
+    /** Bisagras repartidas parejo en el lado 'side', a la misma distancia de las dos esquinas. */
+    private static void placeHinges(ProjectModel m, Data d, int side, StringBuilder info, String fromBottom) {
+        {
             HingeType h = HINGES[m.hwHingeType - 1];
             d.hinge = h;
-            int side = sideAllowed(m, m.hwHingeSide, false) ? m.hwHingeSide : 0;
             d.hingeSide = side;
             double s0 = d.sideStart(side);
             double s1 = d.sideEnd(side);
@@ -316,12 +343,13 @@ final class Hardware {
             }
             info.append(side <= 1 ? fromBottom : " de la esquina izquierda");
         }
+    }
 
-        // ---- Chapa: en un lado vertical, a la altura que se pida (al centro), con su base ----
-        if (m.hwLockType > 0 && m.hwLockType <= LOCKS.length) {
+    /** Chapa en el lado vertical 'side', a la altura que se pida (al centro), con su base y (si va) su contra. */
+    private static void placeLock(ProjectModel m, Data d, int side, StringBuilder info, String fromBottom) {
+        {
             LockType t = LOCKS[m.hwLockType - 1];
             d.lock = t;
-            int side = sideAllowed(m, m.hwLockSide, true) ? m.hwLockSide : 1;
             d.lockSide = side;
             double sg = side == 1 ? 1.0 : -1.0;
             double lo = d.floorY + t.baseH / 2.0 + 0.5;
@@ -329,7 +357,7 @@ final class Hardware {
             double want = Math.max(0.0, m.hwLockHeightCm);
             // Puerta del cubo: si la altura pedida no cabe en la puerta, la chapa va al centro de la puerta.
             if (d.cube && want > 2.0 * d.hhOut) want = d.hhOut;
-            double y = d.floorY + want;
+            double y = d.floorRef + want;
             if (hi > lo) y = Math.max(lo, Math.min(hi, y));
             else y = d.oy;
             d.lockY = y;
@@ -341,15 +369,16 @@ final class Hardware {
             double pw = t.baseW - d.face;
             d.plateW = Math.max(0.0, pw);
             d.plateOn = pw > 0.3;
-            d.plateThick = Math.max(0.1, gaugeMm(m.frameGauge, 3.0) / 10.0);
+            d.plateThick = Math.max(0.1, gaugeMm(d.leaf ? m.doorGauge : m.frameGauge, 3.0) / 10.0);
             if (d.plateOn) {
                 d.plateX0 = d.ox + sg * (d.hwIn - pw);
                 d.plateX1 = d.ox + sg * d.hwIn;
                 d.plateY0 = y - t.baseH / 2.0;
                 d.plateY1 = y + t.baseH / 2.0;
             }
-            // Contra: solo en la puerta del cubo, sobre el marco del cubo a ras de su cara interna (orilla del hueco).
-            d.contraOn = d.cube;
+            // Contra: solo en la puerta del cubo, sobre el marco del cubo a ras de su cara interna (orilla del hueco);
+            // en las hojas de la puerta, sobre el marco principal o sobre la otra hoja.
+            d.contraOn = d.cube || d.leaf;
             if (d.contraOn) {
                 double cw;
                 double ch;
@@ -372,7 +401,7 @@ final class Hardware {
             m.hardwareCost += Math.max(0.0, m.hwLockPrice);
             if (info.length() > 0) info.append("\n");
             info.append(String.format(Locale.US, "Chapa: %s en el lado %s, centro a %s%s, al ras de la cara externa del marco",
-                    t.name, SIDE_NAMES[side], len(m, y - d.floorY), fromBottom));
+                    t.name, SIDE_NAMES[side], len(m, y - d.floorRef), fromBottom));
             if (d.plateOn) {
                 info.append(String.format(Locale.US, " | %s: %s x %s, espesor %.1f mm, desde la cara interna del marco "
                                 + "(%s de base + %s de cara del marco = %s)", t.baseName,
@@ -380,49 +409,107 @@ final class Hardware {
             } else {
                 info.append(" | No necesita base: la cara del marco alcanza");
             }
-            if (d.contraOn) info.append(" | Contra en el marco del cubo, a ras de su cara interna");
+            if (d.contraOn) {
+                info.append(d.leaf ? (DoorLeaves.count(m) == 2 ? " | Contra en la otra hoja, a ras de su orilla"
+                        : " | Contra en el marco principal, a ras de su cara interna")
+                        : " | Contra en el marco del cubo, a ras de su cara interna");
+            }
         }
-        d.info = info.toString();
-        m.hwData = d;
+    }
+
+    /**
+     * Marco rectangular con puertas: cada hoja lleva sus bisagras (una puerta: del lado que se elija; dos puertas: la
+     * de la izquierda abre a la izquierda y la de la derecha a la derecha). La chapa va en la orilla que abre: con una
+     * puerta, del lado contrario a las bisagras; con dos, en la orilla de en medio de la hoja que se elija.
+     */
+    private static void computeLeaves(ProjectModel m) {
+        int n = DoorLeaves.count(m);
+        StringBuilder info = new StringBuilder();
+        Data[] out = new Data[n];
+        int lockLeaf = n == 2 ? (m.hwLockSide == 0 ? 0 : 1) : 0;
+        for (int j = 0; j < n; j++) {
+            double[] r = DoorLeaves.leafRect(m, j);
+            Data d = new Data();
+            d.leaf = true;
+            d.face = DoorLeaves.faceCm(m);
+            d.depth = DoorLeaves.depthCm(m);
+            d.hwOut = r[2] / 2.0;
+            d.hhOut = r[3] / 2.0;
+            d.hwIn = d.hwOut - d.face;
+            d.hhIn = d.hhOut - d.face;
+            d.ox = r[0];
+            d.oy = r[1];
+            d.floorY = r[1] - d.hhOut;
+            // La altura de la chapa se mide del piso (abajo del marco principal).
+            d.floorRef = -(m.innerHeightCm / 2.0 + m.frameFaceCm);
+            d.zFront = d.depth / 2.0;
+            String tag = n == 2 ? (j == 0 ? "Hoja izquierda: " : "Hoja derecha: ") : "Puerta: ";
+            StringBuilder li = new StringBuilder();
+            if (m.hwHingeType > 0 && m.hwHingeType <= HINGES.length) {
+                int hs = n == 2 ? j : (m.hwHingeSide == 1 ? 1 : 0);
+                placeHinges(m, d, hs, li, " de la orilla de abajo de la hoja");
+            }
+            if (m.hwLockType > 0 && m.hwLockType <= LOCKS.length && j == lockLeaf) {
+                int ls = n == 2 ? (j == 0 ? 1 : 0) : (m.hwHingeSide == 1 ? 0 : 1);
+                placeLock(m, d, ls, li, " del piso");
+            }
+            d.info = li.toString();
+            if (li.length() > 0) {
+                if (info.length() > 0) info.append("\n");
+                info.append(tag).append(li);
+            }
+            out[j] = d;
+        }
+        if (n > 0) out[0].info = info.toString();
+        m.hwData = n > 0 ? out[0] : null;
+        m.hwData2 = n > 1 ? out[1] : null;
     }
 
     /** Renglones de la lista: bisagras, chapa y su base (se agregan al final, con la numeracion ya hecha). */
     static void addCutRows(ProjectModel m) {
         Data d = m.hwData;
         if (d == null) return;
+        Data d2 = m.hwData2;
         if (d.hinge != null) {
             StringBuilder pos = new StringBuilder();
             for (int i = 0; i < d.hingeCenters.length; i++) {
                 if (i > 0) pos.append(", ");
                 pos.append(len(m, d.hingeCenters[i] - d.sideStart(d.hingeSide)));
             }
-            String desc = String.format(Locale.US, "%s | Pieza comprada | Lado %s, %s | A %s de las esquinas | Centros a %s %s",
-                    d.hinge.name, SIDE_NAMES[d.hingeSide],
-                    d.cube ? "en la orilla de la puerta (holgura de 1/8\")" : "por fuera del marco",
+            String where = d.leaf ? (d2 != null ? "Lado izquierdo de la hoja izquierda y lado derecho de la hoja derecha"
+                    : "Lado " + SIDE_NAMES[d.hingeSide] + " de la puerta") : "Lado " + SIDE_NAMES[d.hingeSide];
+            String desc = String.format(Locale.US, "%s | Pieza comprada | %s, %s | A %s de las esquinas | Centros a %s %s",
+                    d.hinge.name, where,
+                    d.cube || d.leaf ? "en la orilla de la puerta (holgura de 1/8\")" : "por fuera del marco",
                     len(m, d.hingeMargin), pos,
-                    d.hingeSide <= 1 ? (d.cube ? "de la orilla de abajo de la puerta" : "del piso") : "de la esquina izquierda");
+                    d.hingeSide <= 1 ? (d.cube || d.leaf ? "de la orilla de abajo de la puerta" : "del piso") : "de la esquina izquierda");
+            int qty = d.hingeCount + (d2 != null && d2.hinge != null ? d2.hingeCount : 0);
             ProjectModel.CutPiece p = new ProjectModel.CutPiece("Aditam.", d.hinge.barrel ? "Bisagra tubular" : "Bisagra de libro",
-                    d.hingeCount, d.hinge.len, desc, 0, 0, 0, 0);
+                    qty, d.hinge.len, desc, 0, 0, 0, 0);
             p.label = "AB1";
             p.number = 1;
             m.cutList.add(p);
         }
-        if (d.lock != null) {
-            String ref = d.cube ? "de la orilla de abajo de la puerta" : "del piso";
-            String desc = String.format(Locale.US, "%s | Pieza comprada | Lado %s, centro a %s %s | Al ras de la cara externa del marco%s",
-                    d.lock.name, SIDE_NAMES[d.lockSide], len(m, d.lockY - d.floorY), ref,
-                    d.contraOn ? " | Con su contra en el marco del cubo" : "");
-            ProjectModel.CutPiece p = new ProjectModel.CutPiece("Aditam.", "Chapa", 1, d.lock.bodyW, desc, 0, 0, 0, 0);
+        Data dl = d.lock != null ? d : (d2 != null && d2.lock != null ? d2 : null);
+        if (dl != null) {
+            String ref = dl.cube ? "de la orilla de abajo de la puerta" : "del piso";
+            String contra = !dl.contraOn ? "" : dl.leaf
+                    ? (d2 != null ? " | Con su contra en la otra hoja" : " | Con su contra en el marco principal")
+                    : " | Con su contra en el marco del cubo";
+            String leafTxt = dl.leaf && d2 != null ? (dl == d ? " (hoja izquierda, orilla de en medio)" : " (hoja derecha, orilla de en medio)") : "";
+            String desc = String.format(Locale.US, "%s | Pieza comprada | Lado %s%s, centro a %s %s | Al ras de la cara externa del marco%s",
+                    dl.lock.name, SIDE_NAMES[dl.lockSide], leafTxt, len(m, dl.lockY - dl.floorRef), ref, contra);
+            ProjectModel.CutPiece p = new ProjectModel.CutPiece("Aditam.", "Chapa", 1, dl.lock.bodyW, desc, 0, 0, 0, 0);
             p.label = "AC1";
             p.number = 1;
             m.cutList.add(p);
-            if (d.plateOn) {
-                double pw = Math.abs(d.plateX1 - d.plateX0);
+            if (dl.plateOn) {
+                double pw = Math.abs(dl.plateX1 - dl.plateX0);
                 String pd = String.format(Locale.US,
                         "%s: %s x %s, espesor %.1f mm (el del material del marco) | Desde la cara interna del lado %s hacia adentro, centrada a %s %s | %s de base + %s de cara del marco = %s: la chapa queda a ras de la cara externa",
-                        d.lock.baseName, len(m, pw), len(m, d.lock.baseH), d.plateThick * 10.0, SIDE_NAMES[d.lockSide],
-                        len(m, d.lockY - d.floorY), ref, len(m, pw), len(m, d.face), len(m, d.lock.baseW));
-                ProjectModel.CutPiece b = new ProjectModel.CutPiece("Base", d.lock.baseName, 1, d.lock.baseH, pd, 0, 0, 0, 0);
+                        dl.lock.baseName, len(m, pw), len(m, dl.lock.baseH), dl.plateThick * 10.0, SIDE_NAMES[dl.lockSide],
+                        len(m, dl.lockY - dl.floorRef), ref, len(m, pw), len(m, dl.face), len(m, dl.lock.baseW));
+                ProjectModel.CutPiece b = new ProjectModel.CutPiece("Base", dl.lock.baseName, 1, dl.lock.baseH, pd, 0, 0, 0, 0);
                 b.label = "BC1";
                 b.number = 1;
                 m.cutList.add(b);
@@ -527,8 +614,12 @@ final class Hardware {
      */
     static void clipInfill(ProjectModel m) {
         Data d = m.hwData;
-        if (d == null || d.cube) return;
-        double[] r = plateRect(d);
+        if (d == null || d.cube || d.leaf) return;
+        clipInfillRect(m, plateRect(d));
+    }
+
+    /** Parte o acorta las piezas del interior (m.innerSegments) que pasarian por detras de la base r de la chapa. */
+    static void clipInfillRect(ProjectModel m, double[] r) {
         if (r == null) return;
         java.util.List<ProjectModel.CutPiece> segs = m.innerSegments;
         int lineSeed = 700000;

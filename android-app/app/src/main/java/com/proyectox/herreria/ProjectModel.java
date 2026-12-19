@@ -281,6 +281,8 @@ public class ProjectModel {
         public boolean noGap = false;
         /** Color de relleno propio en el PDF (0 = el de siempre). */
         public int drawColor = 0;
+        /** Marco cuadrado / rectangular con puertas: 1 o 2 = pieza de la hoja (su marco o su relleno); 0 = no. */
+        public int doorLeaf = 0;
 
         public CutPiece(String group, String profileName, int quantity, double lengthCm, String cutAngles,
                         double x1, double y1, double x2, double y2) {
@@ -378,6 +380,21 @@ public class ProjectModel {
      * los postes se acortan para que entre justo.
      */
     public int hubPieceType = 0;
+    /**
+     * Marco cuadrado / rectangular con puertas: 0 = sin puerta (el marco es la pieza, como siempre), 1 = una puerta,
+     * 2 = dos puertas (una abre a la izquierda y otra a la derecha). Las hojas van por dentro del marco principal con
+     * 1/8" de luz con el marco y entre ellas; el relleno va dentro de cada hoja (la segunda, en espejo).
+     */
+    public int doorCount = 0;
+    /** Material del marco de las hojas (marco secundario). */
+    public String doorProfileName = "PTR Cuad. 1\" x 1\"";
+    public String doorDesc = "";
+    public String doorGauge = "Cal. 14 (1.90 mm)";
+    public double doorSideAIn = 1.0;
+    public double doorSideBIn = 1.0;
+    public boolean doorEdgeOn = true;
+    public boolean doorRound = false;
+    public double doorPrice = 0.0;
     public String hubProfileName = "";
     public String hubDesc = "";
     public String hubGauge = "";
@@ -658,6 +675,8 @@ public class ProjectModel {
     /** Calculado: costo de bisagras y chapa, y su acomodo (no se guarda). */
     public double hardwareCost = 0.0;
     public Hardware.Data hwData = null;
+    /** Puerta doble del marco rectangular: bisagras / chapa de la segunda hoja (null si no hay). */
+    public Hardware.Data hwData2 = null;
 
     /** Cubo / cajon: fondo (cm, exterior o interior segun "Medida exterior") y tamaño de la puerta (% del hueco). */
     public double cubeDepthCm = 50.0;
@@ -761,6 +780,12 @@ public class ProjectModel {
     public boolean roundOf(CutPiece p) {
         if (p != null && p.spec != null) return p.spec.round;
         return (p != null && p.alt) ? altRound : infillRound;
+    }
+
+    /** Material del marco de las hojas de la puerta (marco secundario). */
+    public MatSpec doorSpec() {
+        return MatSpec.make(doorProfileName, doorGauge, doorDesc, doorSideAIn, doorSideBIn, doorEdgeOn, doorRound,
+                false, doorPrice, frameStockLenM);
     }
 
     /** Material de relleno vigente (el que se congela en cada grupo nuevo). */

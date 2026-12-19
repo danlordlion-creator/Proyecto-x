@@ -519,9 +519,17 @@ public class Workshop3DView extends View {
 
     /** 1 = toco una bisagra, 2 = toco la chapa, 0 = nada (radio de 70 px). */
     private int hardwareHit(float sx, float sy) {
-        Hardware.Data d = model.hwData;
-        if (d == null || lastScale <= 0f) return 0;
-        float best = 70f;
+        if (lastScale <= 0f) return 0;
+        float[] best = {70f};
+        int hit = hardwareHitOf(model.hwData, sx, sy, best);
+        int hit2 = hardwareHitOf(model.hwData2, sx, sy, best);
+        return hit2 != 0 ? hit2 : hit;
+    }
+
+    /** Toque sobre las bisagras (1) o la chapa (2) de una hoja; best = la distancia mas corta hasta ahora. */
+    private int hardwareHitOf(Hardware.Data d, float sx, float sy, float[] bestIo) {
+        if (d == null) return 0;
+        float best = bestIo[0];
         int hit = 0;
         double zf = d.zFront;
         if (d.lock != null) {
@@ -543,6 +551,7 @@ public class Workshop3DView extends View {
                 }
             }
         }
+        bestIo[0] = best;
         return hit;
     }
 
@@ -1053,7 +1062,17 @@ public class Workshop3DView extends View {
         for (ProjectModel.CutPiece seg : model.outerSegments) {
             if (circleRing) break;
             // Pieza que se toca: el marco, o un poste de anclaje de los extremos (barandal / pasamanos).
-            curPick = seg.anchorPost ? pickId(G_ANCHOR, 0) : pickId(G_FRAME, 0);
+            curPick = seg.doorLeaf > 0 ? pickId(G_DOOR, seg.doorLeaf) : seg.anchorPost ? pickId(G_ANCHOR, 0) : pickId(G_FRAME, 0);
+            if (seg.doorLeaf > 0) {
+                // Marco de la hoja de la puerta: con su propio material (fondo y redondo o no).
+                if (seg.spec != null && seg.spec.round) {
+                    addRoundBar(outerQuads, seg, Math.max(seg.spec.faceCm, 0.6) / 2.0, rx, ry, scale, cx, cy, frameCol[0]);
+                } else if (seg.contour2D != null && seg.contour2D.length >= 3) {
+                    addPrismFromPoly(outerQuads, seg.contour2D, Math.max(0.3, model.depthOf(seg)) / 2.0, rx, ry, scale,
+                            cx, cy, frameCol[0], frameCol[1], frameCol[2]);
+                }
+                continue;
+            }
             if (seg.slices != null && !seg.slices.isEmpty()) {
                 addArcPiece3D(outerQuads, seg, frameDepth, model.frameRound, frameFace, rx, ry, scale, cx, cy);
                 continue;
@@ -1184,6 +1203,9 @@ public class Workshop3DView extends View {
         all.addAll(outerQuads);
         all.addAll(plateQuads);
         if (hwd != null && (hwd.hinge != null || hwd.lock != null)) addHardwareQuads(all, hwd, rx, ry, scale, cx, cy);
+        // Puerta doble: bisagras (y chapa, si la lleva) de la segunda hoja.
+        Hardware.Data hwd2 = model.hwData2;
+        if (hwd2 != null && (hwd2.hinge != null || hwd2.lock != null)) addHardwareQuads(all, hwd2, rx, ry, scale, cx, cy);
         curPick = 0;
         drawZBuffered(canvas, all, w, h);
 
@@ -2725,8 +2747,9 @@ public class Workshop3DView extends View {
                     double r = h.width / 2.0;
                     double zc = Math.max(-zf + r, zf - r);
                     double[] cw = d.toWorld(side, 0.0, r);
-                    if (d.cube) {
-                        // Puerta del cubo: el barril va soldado sobre la junta (en la holgura), por delante del frente.
+                    if (d.cube || d.leaf) {
+                        // Puerta del cubo (y hojas de la puerta): el barril va soldado sobre la junta (en la holgura),
+                        // por delante del frente.
                         zc = zf + r;
                         cw = d.toWorld(side, 0.0, CubeBox.GAP_CM / 2.0);
                     }

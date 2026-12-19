@@ -186,7 +186,8 @@ final class StraightStair {
     static final String[] HAND_STYLES = {
             "Pasamanos recto inclinado (sigue la escalera)",
             "Pasamanos escalonado con esquina rolada (poste y pasamanos de una pieza)",
-            "Pasamanos escalonado con esquinas cuadradas (cortes a 45°)"};
+            "Pasamanos escalonado con esquinas cuadradas (cortes a 45°)",
+            "Sin pasamanos (solo postes y barandas)"};
     /** Placa al pie de los postes que llegan al piso: sobresale esto a cada lado del poste (cm). */
     static final double PLATE_OVER_CM = 5.08;
 
@@ -572,11 +573,14 @@ final class StraightStair {
         HelicalRail.Mat bm = HelicalRail.barMat(m);
         HelicalRail.Mat hm = HelicalRail.handMat(m);
         int style = d.railStyle;
+        // Sin pasamanos: postes y barandas, sin el pasamanos de arriba.
+        boolean noHand = style == 3;
+        if (noHand) style = 0;
         if (style == 1) pm = hm;
         double[] pd = railPostDims(pm);
         double[] hd = sweepDims(hm);
         double[] bd = sweepDims(bm);
-        double hv = hd[1];
+        double hv = noHand ? 0.0 : hd[1];
         double i = d.onTop() ? pd[0] / 2.0 : d.b / 2.0;
         double x0 = d.landRect[0], x1 = d.landRect[1], a0 = d.landRect[2], a1 = d.landRect[3];
         double xs = x0 + d.stepDepth / 2.0;
@@ -647,10 +651,12 @@ final class StraightStair {
         hw.round = hm.round;
         hw.bend = style == 1 ? Math.max(2.5, 1.5 * Math.max(hd[0], hd[1])) : 0.0;
         List<Double> handLens = new ArrayList<>();
-        for (double[] q : path) hw.pts.add(new double[]{q[1], q[0], z + railH - hv / 2.0});
-        d.sweeps.add(hw);
-        for (int k = 0; k + 1 < path.size(); k++) {
-            handLens.add(Math.hypot(path.get(k + 1)[0] - path.get(k)[0], path.get(k + 1)[1] - path.get(k)[1]));
+        if (!noHand) {
+            for (double[] q : path) hw.pts.add(new double[]{q[1], q[0], z + railH - hv / 2.0});
+            d.sweeps.add(hw);
+            for (int k = 0; k + 1 < path.size(); k++) {
+                handLens.add(Math.hypot(path.get(k + 1)[0] - path.get(k)[0], path.get(k + 1)[1] - path.get(k)[1]));
+            }
         }
         // Barandas horizontales de poste a poste (incluye el ultimo poste del primer tramo, al inicio del camino).
         List<double[]> chain = new ArrayList<>();
@@ -690,7 +696,7 @@ final class StraightStair {
             addRowsByLength(d, "Postes barandal", pm.profileName, postLens,
                     "Poste del barandal del descanso | Corte recto 90° en ambos extremos (sobre la orilla del descanso)", "PB");
         }
-        addRowsByLength(d, "Pasamanos", hm.profileName, handLens, style == 1
+        if (!handLens.isEmpty()) addRowsByLength(d, "Pasamanos", hm.profileName, handLens, style == 1
                 ? "Pasamanos del descanso (horizontal), tramo por orilla; en las esquinas se rola (o inglete a 45°) | Corte recto 90° en las puntas"
                 : "Pasamanos del descanso (horizontal), tramo por orilla | Inglete a 45° en las esquinas y corte recto 90° en las puntas", "PM");
         if (!barLens.isEmpty()) {
@@ -1449,14 +1455,18 @@ final class StraightStair {
         HelicalRail.Mat pm = HelicalRail.postMat(m);
         HelicalRail.Mat bm = HelicalRail.barMat(m);
         HelicalRail.Mat hm = HelicalRail.handMat(m);
-        int style0 = Math.max(0, Math.min(2, m.helHandStyle));
+        int sel = Math.max(0, Math.min(3, m.helHandStyle));
+        // Sin pasamanos: los postes y las barandas siguen la escalera como con el pasamanos recto, pero arriba no
+        // lleva pasamanos (los postes llegan a la altura del barandal).
+        boolean noHand = sel == 3;
+        int style0 = noHand ? 0 : sel;
         // Pasamanos escalonado con esquina rolada: los postes son del mismo material que el pasamanos.
         if (style0 == 1) pm = hm;
         double[] pd = railPostDims(pm);
         double[] hd = sweepDims(hm);
         double[] bd = sweepDims(bm);
-        int style = Math.max(0, Math.min(2, m.helHandStyle));
-        d.railStyle = style;
+        int style = style0;
+        d.railStyle = sel;
         double railH = Math.max(30.0, Math.min(150.0, m.helRailHeightCm));
         d.railH = railH;
         // Peldaños encima de la zanca: los postes asientan en la orilla del peldaño (entre peldaños no hay donde).
@@ -1466,7 +1476,7 @@ final class StraightStair {
         double cosA = Math.cos(Math.toRadians(d.angleDeg));
         int n = d.n;
         int S = sides.length;
-        double hv = hd[1];
+        double hv = noHand ? 0.0 : hd[1];
         double bend = style == 1 ? Math.max(2.5, 1.5 * Math.max(hd[0], hd[1])) : 0.0;
         // Posiciones de los postes: uno al centro de cada peldaño y los intermedios repartidos entre ellos.
         List<double[]> posts = new ArrayList<>(); // {avance, 1 = de esquina (del peldaño), peldaño}
@@ -1539,7 +1549,7 @@ final class StraightStair {
                     withW.add(new double[]{X, hv});
                 }
             }
-            if (style == 0) {
+            if (style == 0 && !noHand) {
                 double xs = posts.get(0)[0] - pd[1] / 2.0;
                 double xe = posts.get(posts.size() - 1)[0] + pd[1] / 2.0;
                 Sweep w = new Sweep();
@@ -1582,7 +1592,9 @@ final class StraightStair {
         if (!postLens.isEmpty()) {
             addRowsByLength(d, "Postes barandal", pm.profileName, postLens, style == 0
                     ? (d.onTop() ? where + " | " + foot + " | Arriba: corte a la inclinación de la escalera (" + incl + ")"
-                    : where + " | Abajo y arriba: corte a la inclinación de la escalera (" + incl + ")")
+                    + (noHand ? ", sin pasamanos" : "")
+                    : where + " | Abajo y arriba: corte a la inclinación de la escalera (" + incl + ")"
+                    + (noHand ? ", sin pasamanos" : ""))
                     : where + " | " + foot + " | Arriba: corte recto 90° contra el pasamanos", "PB");
         }
         if (!midLens.isEmpty()) {
@@ -1640,7 +1652,7 @@ final class StraightStair {
         if (!sh.pieces.isEmpty()) mergeStock(d, sh);
         String sideTxt = S == 2 ? "los dos lados" : "lado " + sideName(sides[0]);
         d.railInfo = String.format(Locale.US, "Barandal en %s | Pasamanos a %s sobre la cara del peldaño, %s | %s%s",
-                sideTxt, len(m, railH), HAND_STYLES[style].toLowerCase(Locale.US),
+                sideTxt, len(m, railH), HAND_STYLES[sel].toLowerCase(Locale.US),
                 style == 0 ? posts.size() + " postes por lado"
                         : n + " piezas de pasamanos por lado" + (posts.size() > n ? " y " + (posts.size() - n) + " postes intermedios" : ""),
                 rowsN > 0 && !barLens.isEmpty() ? String.format(Locale.US, " | %d hilera(s) de barandas", rowsN) : "");

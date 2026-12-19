@@ -337,6 +337,15 @@ public class MainActivity extends AppCompatActivity {
     private CheckBox cbGrill;
     private View llGrillBlock;
     private TextView tvGrillHeight, tvGrillBars, tvGrillPost, tvGrillInfo;
+    /** Marco rectangular con puertas: cuantas y el material del marco de las hojas. */
+    private Spinner spDoorCount;
+    /** Cubo: altura de las patas (se escribe; los botones de 5 en 5 siguen igual). */
+    private EditText etCubeLeg;
+    private View llLegBlock;
+    private MaterialPicker doorPicker;
+    private EditText etDoorPrice;
+    private View llDoorBlock, llDoorMat;
+    private TextView tvDoorInfo;
     /** Modo radial: pieza del centro (tubo redondo o aro de PTR rolado del catalogo). */
     private Spinner spHubPiece;
     private MaterialPicker hubPicker;
@@ -480,6 +489,8 @@ public class MainActivity extends AppCompatActivity {
         btnTiltMinus = findViewById(R.id.btnTiltMinus);
         btnTiltPlus = findViewById(R.id.btnTiltPlus);
         llSkirtBlock = findViewById(R.id.llSkirtBlock);
+        etCubeLeg = findViewById(R.id.etCubeLeg);
+        llLegBlock = findViewById(R.id.llLegBlock);
         tvSense1Label = findViewById(R.id.tvSense1Label);
         llSecondRow = findViewById(R.id.llSecondRow);
         etSkirtPrice = findViewById(R.id.etSkirtPrice);
@@ -540,6 +551,11 @@ public class MainActivity extends AppCompatActivity {
         tvGrillBars = findViewById(R.id.tvGrillBars);
         tvGrillPost = findViewById(R.id.tvGrillPost);
         tvGrillInfo = findViewById(R.id.tvGrillInfo);
+        spDoorCount = findViewById(R.id.spDoorCount);
+        etDoorPrice = findViewById(R.id.etDoorPrice);
+        llDoorBlock = findViewById(R.id.llDoorBlock);
+        llDoorMat = findViewById(R.id.llDoorMat);
+        tvDoorInfo = findViewById(R.id.tvDoorInfo);
         spHubPiece = findViewById(R.id.spHubPiece);
         etHubRingDiam = findViewById(R.id.etHubRingDiam);
         etHubPrice = findViewById(R.id.etHubPrice);
@@ -1064,6 +1080,8 @@ public class MainActivity extends AppCompatActivity {
         labelField(etInfillPrice, "Precio del tramo", true);
         labelField(etHubDiameter, "Núcleo Ø", false);
         labelField(etHubRingDiam, "Diámetro exterior del aro de PTR rolado", false);
+        labelField(etDoorPrice, "Precio del tramo (marco de la puerta)", true);
+        labelField(etCubeLeg, "Altura de las patas (0 = sin patas)", false);
         labelField(etHubPrice, "Precio del tramo (pieza del centro)", true);
         labelField(etKerfMm, "Disco (mm)", false);
         labelField(etMinScrapCm, "Sobrante útil", false);
@@ -1163,6 +1181,24 @@ public class MainActivity extends AppCompatActivity {
         etAltShortLen.addTextChangedListener(liveWatcher);
         etHubDiameter.addTextChangedListener(liveWatcher);
         etHubRingDiam.addTextChangedListener(liveWatcher);
+        etDoorPrice.addTextChangedListener(liveWatcher);
+        etCubeLeg.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                if (syncingInputs) return;
+                double v = LocalizationHelper.toCmFromInput(parseDouble(etCubeLeg, 0.0), model.unitSystem);
+                model.cubeLegCm = Math.max(0.0, Math.min(CubeBox.LEG_MAX_CM, v));
+                recalculateAll();
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+            }
+        });
         etHubPrice.addTextChangedListener(liveWatcher);
         etFrameGauge.addTextChangedListener(liveWatcher);
         etHelRise.addTextChangedListener(liveWatcher);
@@ -1278,6 +1314,25 @@ public class MainActivity extends AppCompatActivity {
         skirtPicker = new MaterialPicker(findViewById(R.id.spSkirtType), findViewById(R.id.spSkirtSize),
                 findViewById(R.id.spSkirtGauge), null, sCat, sSize, 0);
 
+        // Marco rectangular con puertas: el marco de las hojas, de inicio PTR cuadrado de 1" cal. 14.
+        int dCat = MaterialCatalog.categoryIndex("PTR Cuadrado");
+        int dSize = Math.max(0, MaterialCatalog.sizeIndex(MaterialCatalog.CATEGORIES.get(dCat), "1\" x 1\""));
+        int dGauge = Math.max(0, MaterialCatalog.gaugeIndexStartingWith(
+                MaterialCatalog.CATEGORIES.get(dCat).sizes.get(dSize), "Cal. 14"));
+        doorPicker = new MaterialPicker(findViewById(R.id.spDoorType), findViewById(R.id.spDoorSize),
+                findViewById(R.id.spDoorGauge), null, dCat, dSize, dGauge);
+        spDoorCount.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, new String[]{
+                "Sin puerta (el marco es la pieza, como siempre)",
+                "1 puerta",
+                "2 puertas (una abre a la izquierda y otra a la derecha)"}));
+        spDoorCount.setOnItemSelectedListener(new SimpleSelect() {
+            @Override
+            void picked(int pos) {
+                if (syncingInputs) return;
+                recalculateAll();
+            }
+        });
+
         // Modo radial: pieza del centro. Tubo: solo tubo redondo (mecanico o cedula); aro: solo PTR (cuadrado o
         // rectangular) que se rola al diametro que se pida.
         hubPicker = new MaterialPicker(findViewById(R.id.spHubType), findViewById(R.id.spHubSize),
@@ -1319,6 +1374,7 @@ public class MainActivity extends AppCompatActivity {
         helBarPicker.addWideBox(true);
         helHandPicker.addWideBox(false);
         hubPicker.addWideBox(false);
+        doorPicker.addWideBox(false);
 
         spPlateThick.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
                 new String[]{"1/4\" (6.35 mm)", "1/2\" (12.70 mm)"}));
@@ -2026,10 +2082,30 @@ public class MainActivity extends AppCompatActivity {
         // Al soltar en la vista 3D: se pega al lado mas cercano (la chapa ademas toma la altura donde se solto).
         workshop3DView.setOnHardwareDrop((lock, x, y) -> {
             int side = Hardware.nearestSide(model, x, y, lock);
+            if (DoorLeaves.on(model)) {
+                // Puertas: con una, las bisagras van del lado donde se suelten (la chapa, del otro); con dos, la chapa
+                // va en la hoja donde se suelte (las bisagras quedan una a cada lado).
+                int lr = x < 0.0 ? 0 : 1;
+                Hardware.Data hd = model.hwData;
+                if (lock) {
+                    model.hwLockSide = lr;
+                    if (hd != null) model.hwLockHeightCm = Math.max(0.0, Math.round(y - hd.floorRef));
+                } else if (DoorLeaves.count(model) == 1) {
+                    model.hwHingeSide = lr;
+                }
+                recalculateAll();
+                boolean two = DoorLeaves.count(model) == 2;
+                Toast.makeText(this, lock ? (two ? "Chapa en la hoja " + (lr == 0 ? "izquierda" : "derecha") : "Chapa a "
+                                + Math.round(model.hwLockHeightCm) + " cm del piso")
+                                : (two ? "Con 2 puertas las bisagras van una de cada lado"
+                                : "Bisagras del lado " + Hardware.SIDE_NAMES[lr]),
+                        Toast.LENGTH_SHORT).show();
+                return;
+            }
             if (lock) {
                 model.hwLockSide = side;
                 Hardware.Data hd = model.hwData;
-                if (hd != null) model.hwLockHeightCm = Math.max(0.0, Math.round(y - hd.floorY));
+                if (hd != null) model.hwLockHeightCm = Math.max(0.0, Math.round(y - hd.floorRef));
             } else {
                 model.hwHingeSide = side;
             }
@@ -2350,6 +2426,25 @@ public class MainActivity extends AppCompatActivity {
         hubCatsKind = kind;
     }
 
+    /** Puertas del marco rectangular: cuantas y el material de su marco (solo se ve en el cuadrado / rectangular). */
+    private void readDoors() {
+        boolean rect = model.shape == ProjectModel.ShapeType.RECTANGLE;
+        int n = rect ? Math.max(0, Math.min(2, spDoorCount.getSelectedItemPosition())) : 0;
+        model.doorCount = n;
+        MaterialCatalog.Size dz = doorPicker.size();
+        model.doorProfileName = dz.profileName;
+        model.doorDesc = dz.pdfDesc;
+        model.doorSideAIn = dz.sideAIn;
+        model.doorSideBIn = dz.sideBIn;
+        model.doorRound = dz.round;
+        model.doorGauge = doorPicker.gaugeText();
+        model.doorEdgeOn = !doorPicker.wide();
+        model.doorPrice = Math.max(0.0, parseDouble(etDoorPrice, 0.0));
+        llDoorBlock.setVisibility(rect ? View.VISIBLE : View.GONE);
+        llDoorMat.setVisibility(n > 0 ? View.VISIBLE : View.GONE);
+        doorPicker.refreshWide();
+    }
+
     /** Lee la pieza del centro y muestra solo lo que sirve (con barrotes en modo radial). */
     private void readHubPiece() {
         int kind = Math.max(0, spHubPiece.getSelectedItemPosition());
@@ -2431,8 +2526,8 @@ public class MainActivity extends AppCompatActivity {
                 return new int[][]{{kind, -1}};
             case Workshop3DView.G_POST:
             case Workshop3DView.G_LEG:
-                // Postes de las esquinas y patas: el mismo material.
-                return new int[][]{{Workshop3DView.G_POST, -1}, {Workshop3DView.G_LEG, -1}};
+                // Postes de las esquinas y patas: piezas distintas, cada una se resalta sola.
+                return new int[][]{{kind, -1}};
             default:
                 return new int[][]{{kind, -1}};
         }
@@ -2450,6 +2545,9 @@ public class MainActivity extends AppCompatActivity {
             case Workshop3DView.G_HINGE:
             case Workshop3DView.G_GRILL:
                 return true;
+            case Workshop3DView.G_DOOR:
+                // Marco rectangular: cuantas puertas (1 o 2).
+                return !model.shape.isCube();
             default:
                 return false;
         }
@@ -2482,6 +2580,17 @@ public class MainActivity extends AppCompatActivity {
             case Workshop3DView.G_GRILL:
                 changeGrillBars(dir);
                 return true;
+            case Workshop3DView.G_DOOR:
+                if (!model.shape.isCube()) {
+                    int next = Math.max(1, Math.min(2, model.doorCount + dir));
+                    if (next == model.doorCount) {
+                        Toast.makeText(this, dir > 0 ? "Máximo 2 puertas (una abre a cada lado)"
+                                : "Para quitar la puerta elige \"Sin puerta\" en el menú del marco", Toast.LENGTH_SHORT).show();
+                    } else {
+                        spDoorCount.setSelection(next);
+                    }
+                }
+                return true;
             default:
                 return true;
         }
@@ -2500,7 +2609,9 @@ public class MainActivity extends AppCompatActivity {
                         : "Postes y placas (2 toques = menú):";
             case Workshop3DView.G_HINGE: return "Bisagras (en espejo):";
             case Workshop3DView.G_LOCK: return "Chapa (2 toques = menú):";
-            case Workshop3DView.G_DOOR: return doorTurnNow() ? null : "Puerta (2 toques = menú):";
+            case Workshop3DView.G_DOOR:
+                if (!model.shape.isCube()) return "Puertas (2 toques = menú):";
+                return doorTurnNow() ? null : "Puerta (2 toques = menú):";
             case Workshop3DView.G_POST: return "Postes de las esquinas (2 toques = menú):";
             case Workshop3DView.G_LEG: return "Patas (2 toques = menú):";
             case Workshop3DView.G_GRILL: return "Varillas de la parrilla:";
@@ -2522,6 +2633,8 @@ public class MainActivity extends AppCompatActivity {
                 CubeBox.Grill g = model.cubeData != null ? model.cubeData.grill : null;
                 return String.valueOf(g != null ? g.bars : model.cubeGrillBars);
             }
+            case Workshop3DView.G_DOOR:
+                return model.shape.isCube() ? null : String.valueOf(model.doorCount);
             default: return null;
         }
     }
@@ -2544,8 +2657,20 @@ public class MainActivity extends AppCompatActivity {
         String title;
         Runnable onClose = null;
         switch (kind) {
-            case Workshop3DView.G_FRAME:
             case Workshop3DView.G_DOOR:
+                if (!model.shape.isCube()) {
+                    // Hoja de la puerta del marco rectangular: una o dos puertas, su marco, bisagras, chapa y relleno.
+                    title = DoorLeaves.count(model) == 2 ? "Puertas (2 hojas)" : "Puerta";
+                    v.add(llDoorBlock);
+                    addHingeViews(v);
+                    v.add(llLockBlock);
+                    addInfillViews(v);
+                    beginInfillEdit();
+                    onClose = this::endInfillEdit;
+                    break;
+                }
+                // (cubo: sigue abajo, como el marco)
+            case Workshop3DView.G_FRAME:
                 title = kind == Workshop3DView.G_DOOR ? "Puerta y su marco" : "Marco";
                 v.add(llSizeRow);
                 v.add(llMeasureRow);
@@ -2560,6 +2685,8 @@ public class MainActivity extends AppCompatActivity {
                     addHingeViews(v);
                     v.add(llLockBlock);
                 }
+                // Marco cuadrado / rectangular: aqui se agregan las puertas (1 o 2) y el material de su marco.
+                if (model.shape == ProjectModel.ShapeType.RECTANGLE) v.add(llDoorBlock);
                 break;
             case Workshop3DView.G_INFILL:
                 title = "Relleno (todos los postes, de todos los grupos)";
@@ -2607,12 +2734,12 @@ public class MainActivity extends AppCompatActivity {
                 v.add(llLockBlock);
                 break;
             case Workshop3DView.G_POST:
-                title = "Postes de las esquinas";
-                v.add(llPostBlock);
-                break;
             case Workshop3DView.G_LEG:
-                title = "Patas y su solera";
+                // Postes de las esquinas o patas: el material (las patas son del mismo material que los postes), la
+                // altura de las patas y la solera que rodea las patas.
+                title = kind == Workshop3DView.G_POST ? "Postes de las esquinas y patas" : "Patas y su solera";
                 v.add(llPostBlock);
+                v.add(llLegBlock);
                 v.add(llSkirtBlock);
                 break;
             case Workshop3DView.G_GRILL:
@@ -2911,7 +3038,7 @@ public class MainActivity extends AppCompatActivity {
     /** Casilla "cara ancha al frente" que va junto a esa lista de calibre (null si no tiene). */
     private CheckBox wideBoxOf(View gauge) {
         MaterialPicker[] all = {framePicker, infillPicker, altPicker, anglePicker, stringerPicker, postPicker,
-                skirtPicker, helLinkPicker, helPostPicker, helBarPicker, helHandPicker, hubPicker};
+                skirtPicker, helLinkPicker, helPostPicker, helBarPicker, helHandPicker, hubPicker, doorPicker};
         for (MaterialPicker p : all) {
             if (p != null && p.spGauge == gauge) return p.cbWide;
         }
@@ -3428,6 +3555,7 @@ public class MainActivity extends AppCompatActivity {
 
         model.centerHubDiameterCm = Math.max(0.0, LocalizationHelper.toCmFromInput(parseDouble(etHubDiameter, 0.0), model.unitSystem));
         readHubPiece();
+        readDoors();
         model.kerfMm = Math.max(0.0, parseDouble(etKerfMm, 2.5));
         model.minUsableScrapCm = Math.max(0.0, LocalizationHelper.toCmFromInput(parseDouble(etMinScrapCm, 25.0), model.unitSystem));
         model.laborCost = Math.max(0.0, parseDouble(etLaborCost, 0.0));
@@ -3538,6 +3666,18 @@ public class MainActivity extends AppCompatActivity {
         // Esquina rolada: postes y pasamanos son una sola pieza del material del pasamanos.
         boolean oneMat = model.helHandStyle == 1;
         llHelPostMat.setVisibility(oneMat ? View.GONE : View.VISIBLE);
+        // Sin pasamanos: se esconde el material del pasamanos (no lleva).
+        int handMat = model.helHandStyle == 3 ? View.GONE : View.VISIBLE;
+        tvHelHandMatLabel.setVisibility(handMat);
+        findViewById(R.id.spHelHandType).setVisibility(handMat);
+        findViewById(R.id.spHelHandSize).setVisibility(handMat);
+        findViewById(R.id.spHelHandGauge).setVisibility(handMat);
+        if (helHandPicker.cbWide != null) {
+            if (handMat == View.GONE) helHandPicker.cbWide.setVisibility(View.GONE);
+            else helHandPicker.refreshWide();
+        }
+        View hpWrap = (View) etHelHandPrice.getParent();
+        if (hpWrap != null && hpWrap.getId() == View.NO_ID) hpWrap.setVisibility(handMat);
         tvHelHandMatLabel.setText(oneMat
                 ? "Material del pasamanos y de los postes (una sola pieza con la esquina rolada)"
                 : "Material del pasamanos");
@@ -3603,6 +3743,28 @@ public class MainActivity extends AppCompatActivity {
         }
         if (model.shape.isCube()) {
             llSkirtBlock.setVisibility(model.cubeLegCm > 0.0 ? View.VISIBLE : View.GONE);
+        }
+        llLegBlock.setVisibility(model.shape.isCube() ? View.VISIBLE : View.GONE);
+        // Altura de las patas escrita: se pone al dia si cambio con los botones (sin pisar lo que se esta escribiendo).
+        double legIn = LocalizationHelper.toCmFromInput(parseDouble(etCubeLeg, 0.0), model.unitSystem);
+        if (Math.abs(Math.min(CubeBox.LEG_MAX_CM, Math.max(0.0, legIn)) - model.cubeLegCm) > 0.01) {
+            boolean prevSync = syncingInputs;
+            syncingInputs = true;
+            double shown = LocalizationHelper.fromCmToInput(model.cubeLegCm, model.unitSystem);
+            etCubeLeg.setText(String.format(Locale.US, "%.1f", shown).replaceAll("\\.0$", ""));
+            syncingInputs = prevSync;
+        }
+        if (DoorLeaves.on(model)) {
+            double[] lr = DoorLeaves.leafRect(model, 0);
+            int dn = DoorLeaves.count(model);
+            tvDoorInfo.setText(String.format(Locale.US, "%s %s x %s%s | 1/8\" de luz con el marco%s | Toca la puerta en la vista "
+                            + "(2 toques) para sus bisagras, chapa y relleno",
+                    dn == 2 ? "2 hojas de" : "Puerta de",
+                    LocalizationHelper.formatShortLength(lr[2], model.unitSystem),
+                    LocalizationHelper.formatShortLength(lr[3], model.unitSystem),
+                    dn == 2 ? " cada una" : "", dn == 2 ? " y entre las hojas" : ""));
+        } else {
+            tvDoorInfo.setText("");
         }
         ProjectModel.HubPiece hp = model.hubPiece;
         tvHubInfo.setText(hp == null ? (model.hubPieceType > 0 ? "Pon barrotes en modo Radial para usar la pieza del centro." : "")

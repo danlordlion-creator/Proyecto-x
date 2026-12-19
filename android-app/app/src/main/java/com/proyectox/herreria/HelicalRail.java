@@ -33,7 +33,8 @@ final class HelicalRail {
     static final String[] HAND_STYLES = {
             "Pasamanos rolado en espiral",
             "Pasamanos escalonado con esquina rolada (poste y pasamanos de una pieza)",
-            "Pasamanos escalonado con esquinas cuadradas (cortes a 45°)"};
+            "Pasamanos escalonado con esquinas cuadradas (cortes a 45°)",
+            "Sin pasamanos (solo postes y barandas)"};
 
     /** Material de una pieza con sus medidas en cm. */
     static final class Mat {
@@ -146,6 +147,8 @@ final class HelicalRail {
         boolean railOn;
         /** 0 = rolado, 1 = escalonado redondeado, 2 = escalonado a 45°. */
         int style;
+        /** Sin pasamanos: postes y barandas como con el rolado, pero sin el pasamanos de arriba. */
+        boolean noHand;
         Mat post;
         Mat bar;
         Mat hand;
@@ -474,7 +477,9 @@ final class HelicalRail {
         // ---- Pasamanos ----
         d.railOn = m.helRailOn && n >= 2;
         if (d.railOn) {
-            d.style = Math.max(0, Math.min(2, m.helHandStyle));
+            int sel = Math.max(0, Math.min(3, m.helHandStyle));
+            d.noHand = sel == 3;
+            d.style = d.noHand ? 0 : sel;
             d.hand = handMat(m);
             // Esquina rolada: postes y pasamanos son el mismo material (el del pasamanos).
             d.post = (d.style == 1) ? d.hand : postMat(m);
@@ -520,11 +525,14 @@ final class HelicalRail {
                 hw = Math.max(h.sideA, h.sideB);
                 hv = Math.min(h.sideA, h.sideB);
             }
+            if (d.noHand) hv = 0.0; // sin pasamanos: los postes llegan a la altura del barandal
             d.handW = hw;
             d.handV = hv;
             d.handRound = h.round;
             double sweep = (n - 1) * d.turnRad + 2.0 * d.extRad;
-            if (!stepped) {
+            if (d.noHand) {
+                d.handrail = null;
+            } else if (!stepped) {
                 d.handrail = helix(d, d.postR, H - hv / 2.0, hw, hv, h.round, sweep);
             } else if (d.style == 1) {
                 d.chordLen = 2.0 * d.postR * Math.sin(d.turnRad / 2.0);
@@ -921,7 +929,9 @@ final class HelicalRail {
             }
             Stock sh = new Stock();
             sh.profileDesc = d.hand.full();
-            if (d.style == 1) {
+            if (d.noHand) {
+                sh = null; // sin pasamanos
+            } else if (d.style == 1) {
                 sh = null; // ya va junto con los postes (mismo material)
             } else if (d.style == 0) {
                 sh.title = "Pasamanos (rolado en espiral)";
@@ -942,12 +952,14 @@ final class HelicalRail {
             int nPosts = d.posts.size() + (d.style == 1 ? n : 0);
             if (info.length() > 0) info.append("\n");
             info.append(String.format(Locale.US, "%s a %s sobre cada escalón | %d postes (%d por escalón entre esquinas)%s | %d %s",
-                    HAND_STYLES[d.style], len(m, d.heightCm), nPosts, d.midPosts,
+                    HAND_STYLES[d.noHand ? 3 : d.style], len(m, d.heightCm), nPosts, d.midPosts,
                     (!d.posts.isEmpty() && d.posts.get(0).segs.size() > 1) ? " en tramos" : " enteros",
                     d.barRows, d.bar.solera ? "soleras inclinadas por fuera de los postes"
                             : (d.shortBars ? "hileras de barandas en tramos cortos rectos de poste a poste"
                             : (d.wholePosts ? "barandas inclinadas por fuera de los postes" : "barandas inclinadas"))));
-            if (d.style == 0) {
+            if (d.noHand) {
+                // sin pasamanos: no hay renglon del pasamanos
+            } else if (d.style == 0) {
                 info.append("\n").append(rollText(m, d, d.handrail, "Pasamanos"));
             } else if (d.style == 1) {
                 info.append("\n").append(String.format(Locale.US,
@@ -977,6 +989,7 @@ final class HelicalRail {
 
     /** Texto corto del pasamanos para resumenes (banner y hoja de vista general). */
     static String handShort(ProjectModel m, Data d) {
+        if (d.noHand) return "sin pasamanos";
         if (d.style == 0) {
             return String.format(Locale.US, "rolado a radio %s, %.1f°, largo %s",
                     len(m, d.handrail.rollRadius), d.handrail.slopeDeg, len(m, d.handrail.length));
@@ -1058,7 +1071,9 @@ final class HelicalRail {
             p.number = 1;
             m.cutList.add(p);
         }
-        if (d.style == 0) {
+        if (d.noHand) {
+            // Sin pasamanos: no hay cortes del pasamanos.
+        } else if (d.style == 0) {
             Helix h = d.handrail;
             String desc = String.format(Locale.US,
                     "Extremos a escuadra 90° | Rolar a radio %s (en planta %s, inclinación %.1f°, sube %s por vuelta) | Descansa sobre los postes; agregar lo que pida la roladora para sujetar",

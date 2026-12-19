@@ -97,6 +97,37 @@ public final class GapDimensions {
             return g;
         }
 
+        /** La misma cota movida (dx, dy) cm; los numeros de pieza se recorren 'idOff' (otra hoja de la puerta). */
+        void shift(double dx, double dy, int idOff) {
+            p1x += dx;
+            p1y += dy;
+            p2x += dx;
+            p2y += dy;
+            double su = dx * ux + dy * uy;
+            sLo += su;
+            sHi += su;
+            sCur += su;
+            double sn = dx * nx + dy * ny;
+            oLo += sn;
+            oHi += sn;
+            diagKx += dx;
+            diagKy += dy;
+            if (diagParts != null) {
+                for (double[] dp : diagParts) {
+                    if (dp.length >= 7) {
+                        dp[3] += dx;
+                        dp[4] += dy;
+                        dp[5] += dx;
+                        dp[6] += dy;
+                    }
+                }
+            }
+            if (idOff != 0) {
+                aId += idOff;
+                bId += idOff;
+            }
+        }
+
         /** true = se dibuja afuera del marco, a un lado (medidas exteriores y cotas de diagonales). */
         public boolean outside() {
             return exterior || diag > 0 || special == 2;
@@ -312,6 +343,7 @@ public final class GapDimensions {
      * sin agrupar. Sirve para que el editor de cotas deje agregar una cota en cualquier espacio.
      */
     public static List<Gap> computeCandidates(ProjectModel m) {
+        if (DoorLeaves.on(m)) return doorGaps(m, true);
         if (isCirclePizza(m)) return radialGaps(m);
         Collected c = collect(m);
         List<Gap> out = new ArrayList<>();
@@ -555,12 +587,45 @@ public final class GapDimensions {
             if (eg != null) poly.add(eg);
             return poly;
         }
+        if (DoorLeaves.on(m)) {
+            // Marco con puertas: las luces del relleno de la primera hoja (la otra es igual, en espejo) y las
+            // medidas exteriores del marco principal.
+            List<Gap> door = doorGaps(m, false);
+            addExteriorGaps(m, door);
+            return door;
+        }
         List<Gap> result = computeInterior(m);
         Gap dg = cubeDoorGap(m);
         if (dg != null) result.add(dg);
         addDiagonalGaps(m, result);
         addExteriorGaps(m, result);
         return result;
+    }
+
+    /**
+     * Luces del relleno dentro de las hojas de la puerta: cada hoja se mide como si fuera el marco (su hueco) y las
+     * cotas se llevan a su lugar. cand = todas las posibles (editor) de las dos hojas; si no, las de la primera hoja.
+     */
+    private static List<Gap> doorGaps(ProjectModel m, boolean cand) {
+        List<Gap> out = new ArrayList<>();
+        int n = cand ? DoorLeaves.count(m) : Math.min(1, DoorLeaves.count(m));
+        for (int j = 0; j < n; j++) {
+            ProjectModel v = DoorLeaves.leafView(m, j);
+            if (v == null) continue;
+            List<Gap> g;
+            if (cand) {
+                g = computeCandidates(v);
+            } else {
+                g = computeInterior(v);
+                addDiagonalGaps(v, g);
+            }
+            double[] r = DoorLeaves.leafRect(m, j);
+            for (Gap x : g) {
+                x.shift(r[0], r[1], j * 100000);
+                out.add(x);
+            }
+        }
+        return out;
     }
 
     // ------------------------------------------------------------------
