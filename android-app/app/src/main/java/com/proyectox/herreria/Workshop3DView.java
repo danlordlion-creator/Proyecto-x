@@ -278,6 +278,8 @@ public class Workshop3DView extends View {
                 return true;
             }
         });
+        // Dos toques rapidos son para el menu rapido (no para hacer zoom).
+        scaleDetector.setQuickScaleEnabled(false);
     }
 
     /** Enciende o apaga el modo zoom. Al apagarlo regresa a la vista general (sin zoom ni desplazamiento). */

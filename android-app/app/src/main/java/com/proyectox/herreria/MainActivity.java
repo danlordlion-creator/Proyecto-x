@@ -368,6 +368,7 @@ public class MainActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
+        installCrashLog();
 
         logoPicker = registerForActivityResult(new ActivityResultContracts.GetContent(), uri -> {
             if (uri == null) return;
@@ -2247,6 +2248,50 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    // ---- Si la app se llega a cerrar por un error, se guarda que paso y se muestra al abrirla otra vez ----
+
+    private static final String CRASH_PREFS = "proyectox_crash";
+
+    private void installCrashLog() {
+        final android.content.SharedPreferences sp = getSharedPreferences(CRASH_PREFS, MODE_PRIVATE);
+        final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
+            try {
+                java.io.StringWriter sw = new java.io.StringWriter();
+                e.printStackTrace(new java.io.PrintWriter(sw));
+                String txt = sw.toString();
+                if (txt.length() > 6000) txt = txt.substring(0, 6000);
+                sp.edit().putString("last", txt).commit();
+            } catch (Throwable ignored) {
+            }
+            if (prev != null) prev.uncaughtException(t, e);
+        });
+        final String last = sp.getString("last", "");
+        if (last != null && !last.isEmpty()) {
+            sp.edit().remove("last").apply();
+            TextView tv = new TextView(this);
+            tv.setText(last);
+            tv.setTextIsSelectable(true);
+            tv.setTextSize(11f);
+            int pad = dp(12);
+            tv.setPadding(pad, pad, pad, pad);
+            ScrollView sc = new ScrollView(this);
+            sc.addView(tv);
+            new AlertDialog.Builder(this)
+                    .setTitle("La app se cerró la vez pasada")
+                    .setMessage("Copia este texto y mándalo para corregirlo:")
+                    .setView(sc)
+                    .setPositiveButton("Copiar", (d, w) -> {
+                        android.content.ClipboardManager cm =
+                                (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                        if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("error", last));
+                        Toast.makeText(this, "Copiado", Toast.LENGTH_SHORT).show();
+                    })
+                    .setNegativeButton("Cerrar", null)
+                    .show();
+        }
+    }
+
     /** Titulo del renglon de cantidad con la pieza elegida (null = el de siempre). */
     private String pickLabel() {
         switch (pickSel) {
@@ -2396,6 +2441,19 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private android.app.Dialog quickDialog;
+    /** Contenido del menu rapido mientras esta abierto (sus casillas siguen siendo las de la pantalla). */
+    private android.view.ViewGroup quickBox;
+
+    /**
+     * Las casillas que estan en el menu rapido ya no estan en la pantalla: tambien se buscan ahi (si no, al recalcular
+     * no se encontraban y la app se cerraba).
+     */
+    @Override
+    public <T extends View> T findViewById(int id) {
+        T v = super.findViewById(id);
+        if (v == null && quickBox != null) v = quickBox.findViewById(id);
+        return v;
+    }
 
     /** Abre abajo un menu con las casillas de la pieza; la escalera queda arriba con la pieza resaltada. */
     private void openQuickMenu(int kind) {
@@ -2419,6 +2477,23 @@ public class MainActivity extends AppCompatActivity {
             if (!moved.contains(v)) moved.add(v);
         }
         if (moved.isEmpty()) return;
+        try {
+            showQuickMenu(kind, moved);
+        } catch (RuntimeException ex) {
+            // Si algo falla, todo regresa a su lugar y se avisa (sin cerrar la app).
+            if (quickDialog != null) {
+                try {
+                    quickDialog.dismiss();
+                } catch (RuntimeException ignored) {
+                }
+            }
+            quickDialog = null;
+            quickBox = null;
+            Toast.makeText(this, "No se pudo abrir el menú rápido: " + ex, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void showQuickMenu(int kind, final List<View> moved) {
         final List<Object[]> home = new ArrayList<>(); // {padre, posicion, vista}
         for (View v : moved) {
             android.view.ViewGroup par = (android.view.ViewGroup) v.getParent();
@@ -2462,6 +2537,7 @@ public class MainActivity extends AppCompatActivity {
                 par.addView((View) h[2], at);
             }
             quickDialog = null;
+            quickBox = null;
             recalculateAll();
         });
         android.view.Window win = dlg.getWindow();
@@ -2472,6 +2548,7 @@ public class MainActivity extends AppCompatActivity {
             win.setDimAmount(0.15f);
         }
         quickDialog = dlg;
+        quickBox = box;
         dlg.show();
         recalculateAll();
     }
