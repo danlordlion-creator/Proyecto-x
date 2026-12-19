@@ -48,6 +48,8 @@ public final class MaterialCatalog {
         public boolean solera = false;
         /** true = angulo (sideAIn y sideBIn = los dos lados; el lado mas ancho es el que va hacia arriba al pisar). */
         public boolean angle = false;
+        /** true = canal en C (sideAIn = peralte, sideBIn = ancho de ala). */
+        public boolean channel = false;
         public final List<Gauge> gauges = new ArrayList<>();
 
         Size(String label, String profileName, double a, double b) {
@@ -230,6 +232,31 @@ public final class MaterialCatalog {
 
     private static final String LEGACY_GAUGES = "20:0.91,18:1.21,16:1.50,14:1.90,12:2.67,11:3.05";
 
+    /** Canal en C (polin / canal monten rolado en frio): "peralte|ala|calibres". */
+    private static final String[] CANAL_C = {
+            "3|1 1/2|14:1.90,12:2.66,10:3.42",
+            "3|2|14:1.90,12:2.66,10:3.42",
+            "4|1 1/2|14:1.90,12:2.66,10:3.42",
+            "4|2|14:1.90,12:2.66,10:3.42",
+            "5|2|14:1.90,12:2.66,10:3.42",
+            "6|2|14:1.90,12:2.66,10:3.42",
+            "6|2 1/2|14:1.90,12:2.66,10:3.42",
+            "8|2|14:1.90,12:2.66,10:3.42",
+            "8|2 1/2|14:1.90,12:2.66,10:3.42",
+            "8|3|14:1.90,12:2.66,10:3.42",
+            "10|2 1/2|14:1.90,12:2.66,10:3.42",
+            "10|3|14:1.90,12:2.66,10:3.42",
+            "12|2 1/2|14:1.90,12:2.66,10:3.42",
+            "12|3|14:1.90,12:2.66,10:3.42",
+            "14|3|12:2.66,10:3.42"
+    };
+
+    /**
+     * Materiales exclusivos de las zancas (y triangulos) de las escaleras rectas: canal en C y PTR de 6" o mas
+     * (cuadrado y rectangular). No aparecen en las demas listas.
+     */
+    public static final List<Category> STRINGER_CATEGORIES = new ArrayList<>();
+
     static {
         Category c1 = new Category("PTR Cuadrado", false);
         for (String row : PTR_CUADRADO) {
@@ -352,6 +379,29 @@ public final class MaterialCatalog {
             c5.sizes.add(sz);
         }
         CATEGORIES.add(c5);
+
+        Category cc = new Category("Canal en C (polín / canal montén)", false);
+        for (String row : CANAL_C) {
+            String[] p = row.split("\\|");
+            Size sz = new Size(inchLabel(p[0]) + " x " + inchLabel(p[1]) + " (peralte x ala)",
+                    "Canal C " + inchLabel(p[0]) + " x " + inchLabel(p[1]),
+                    parseInches(p[0]), parseInches(p[1]));
+            sz.channel = true;
+            sz.pdfDesc = "Canal en C (polín / canal montén) " + inchLabel(p[0]) + " x " + inchLabel(p[1]);
+            addGauges(sz, p[2]);
+            cc.sizes.add(sz);
+        }
+        STRINGER_CATEGORIES.add(cc);
+        Category sq = new Category("PTR Cuadrado (6\" o más)", false);
+        for (Size z : c1.sizes) {
+            if (Math.max(z.sideAIn, z.sideBIn) >= 6.0 - 1e-9) sq.sizes.add(z);
+        }
+        if (!sq.sizes.isEmpty()) STRINGER_CATEGORIES.add(sq);
+        Category rc = new Category("Perfil Rectangular PTR (6\" o más)", false);
+        for (Size z : c2.sizes) {
+            if (Math.max(z.sideAIn, z.sideBIn) >= 6.0 - 1e-9) rc.sizes.add(z);
+        }
+        if (!rc.sizes.isEmpty()) STRINGER_CATEGORIES.add(rc);
     }
 
     private static void addGauges(Size sz, String spec) {
@@ -449,5 +499,3 @@ public final class MaterialCatalog {
         return 0;
     }
 }
-
-

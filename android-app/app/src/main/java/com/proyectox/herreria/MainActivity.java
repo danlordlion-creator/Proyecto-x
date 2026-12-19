@@ -270,6 +270,12 @@ public class MainActivity extends AppCompatActivity {
     private View llBrushRow, llPostRow, llShortRow, llSizeRow, llMeasureRow, llPlateBlock, llHelicalBlock, tvAltLabel;
     private Spinner spPlateThick, spStairAngleType, spStairAngleSize, spStairAngleGauge;
     private EditText etHelRise, etHelTreadWide, etHelDiam, etHelPoleLen, etHelPolePrice, etHelPoleTop;
+    /** Escaleras: altura de la escalera; escalera recta: inclinacion, ancho, zancas. */
+    private EditText etStairHeight, etStairAngle, etStairWidth, etStringerPrice;
+    private View llStraightBlock;
+    private Spinner spStringerWeb;
+    private MaterialPicker stringerPicker;
+    private boolean prevStraight = false;
     /** Gestor de proyectos: proyecto activo. */
     private TextView tvActiveProject;
     /** true cuando ya se acepto el aviso de uso al abrir la app. */
@@ -328,6 +334,11 @@ public class MainActivity extends AppCompatActivity {
             ProjectModel.InfillType.CUSTOM_BRUSH, ProjectModel.InfillType.NONE};
     private static final ProjectModel.InfillType[] INFILL_HEL = {
             ProjectModel.InfillType.VERTICAL, ProjectModel.InfillType.HORIZONTAL, ProjectModel.InfillType.CROSS_HV};
+    /** Escalera recta: se empieza sin relleno (el boton de inclinacion es el de la escalera) y luego se elige. */
+    private static final ProjectModel.InfillType[] INFILL_STRAIGHT = {ProjectModel.InfillType.NONE,
+            ProjectModel.InfillType.VERTICAL, ProjectModel.InfillType.HORIZONTAL, ProjectModel.InfillType.CROSS_HV};
+    /** Al entrar a la escalera recta se pone "sin relleno". */
+    private boolean straightStartNone = false;
     private ProjectModel.InfillType[] infillOpts = INFILL_ALL;
 
     /** Pintura de una seccion: color, litros y precio por litro. */
@@ -462,6 +473,12 @@ public class MainActivity extends AppCompatActivity {
         etHelPoleLen = findViewById(R.id.etHelPoleLen);
         etHelPolePrice = findViewById(R.id.etHelPolePrice);
         etHelPoleTop = findViewById(R.id.etHelPoleTop);
+        etStairHeight = findViewById(R.id.etStairHeight);
+        etStairAngle = findViewById(R.id.etStairAngle);
+        etStairWidth = findViewById(R.id.etStairWidth);
+        etStringerPrice = findViewById(R.id.etStringerPrice);
+        llStraightBlock = findViewById(R.id.llStraightBlock);
+        spStringerWeb = findViewById(R.id.spStringerWeb);
         tvHelSteps = findViewById(R.id.tvHelSteps);
         cbHelInverted = findViewById(R.id.cbHelInverted);
         spHelFront = findViewById(R.id.spHelFront);
@@ -556,13 +573,20 @@ public class MainActivity extends AppCompatActivity {
             tvTiltAngle.setText(String.format(Locale.US, "%d%%", Math.max(CubeBox.PCT_MIN,
                     Math.min(CubeBox.PCT_MAX, model.cubeDoorPct))));
         }
-        if (model.shape.isHelical()) {
-            // Escalera helicoidal: cantidad e inclinacion actuan sobre los barrotes de los peldaños.
+        if (model.shape.isStepStair()) {
+            // Escaleras de peldaños: cantidad e inclinacion actuan sobre los barrotes de los peldaños.
             String tn = model.infillType == ProjectModel.InfillType.HORIZONTAL ? "horizontales"
                     : (model.infillType == ProjectModel.InfillType.CROSS_HV ? "cruz" : "verticales");
             tvBrushStrokeLabel.setText("Barrotes del peldaño (" + tn + "):");
             tvStrokeCount.setText(String.valueOf(model.infillCount));
             tvTiltAngle.setText(String.format(Locale.US, "%+.0f°", model.helBarTiltDeg));
+            if (straightAngleTurn()) {
+                // Escalera recta sin relleno todavia: el boton de inclinacion es el de la escalera (17° a 45°).
+                tvBrushStrokeLabel.setText("Inclinación de la escalera:");
+                btnTiltMinus.setText("-1°");
+                btnTiltPlus.setText("+1°");
+                tvTiltAngle.setText(String.format(Locale.US, "%.0f°", model.stairAngleDeg));
+            }
         }
         // Parrilla vista desde arriba: el renglon de grupos maneja las varillas y la inclinacion la altura.
         boolean grill = grillTurn();
@@ -601,7 +625,7 @@ public class MainActivity extends AppCompatActivity {
             if (st.solera) hasSolera = true;
         }
         boolean stairAnchor = model.shape.isStair();
-        llSoleraRow.setVisibility(model.shape.isHelical() ? View.GONE
+        llSoleraRow.setVisibility(model.shape.isStepStair() ? View.GONE
                 : ((hasSolera || stairAnchor) ? View.VISIBLE : View.GONE));
         ((TextView) findViewById(R.id.tvSoleraLabel)).setText(
                 stairAnchor ? "Distancia al marco (poste de anclaje):" : "Distancia al marco:");
@@ -628,7 +652,7 @@ public class MainActivity extends AppCompatActivity {
      * vista desde arriba...); los que no hacen nada se ocultan y regresan cuando se necesitan.
      */
     private void refreshToolRows(boolean tpl, boolean legTurn, boolean shortActive, boolean grill) {
-        boolean hel = model.shape.isHelical();
+        boolean hel = model.shape.isStepStair();
         boolean cube = model.shape.isCube();
         boolean strokes = !model.customStrokes.isEmpty();
         boolean deleting = workshop3DView.isDeletePostMode();
@@ -654,7 +678,7 @@ public class MainActivity extends AppCompatActivity {
         ProjectModel.CustomStroke s = activeStroke();
         boolean doorTurn = doorTurnNow();
         boolean skirt = skirtTurn();
-        boolean countUse = hel || tpl || grill || (strokes && !(s != null && s.solera));
+        boolean countUse = (hel && !straightAngleTurn()) || tpl || grill || (strokes && !(s != null && s.solera));
         // Solera de las patas: no se inclina (su boton de distancia al piso va en el renglon de distancia).
         boolean tiltUse = hel || grill || doorTurn || stairFrameTiltTurn()
                 || (strokes && !skirt && !(s != null && s.postMode == 3 && model.shape.isStair()));
@@ -903,7 +927,11 @@ public class MainActivity extends AppCompatActivity {
         labelField(etHelTreadWide, "Parte más ancha del peldaño (mínimo 35 cm)", false);
         labelField(etHelDiam, "Diámetro visto desde arriba (150 a 170 cm)", false);
         labelField(etHelPoleLen, "Largo del poste central, tubo 4 pulg. cédula 40 (cm)", false);
-        labelField(etHelPoleTop, "Cuánto sobresale el tubo arriba del último escalón (cm; vacío = lo que sobre)", false);
+        labelField(etStairHeight, "Altura de la escalera: del piso a la cara del último escalón (cm)", false);
+        labelField(etStairAngle, "Inclinación de la escalera (17° a 45°)", false);
+        labelField(etStairWidth, "Ancho de la escalera: de la cara de afuera de una zanca a la de la otra (cm)", false);
+        labelField(etStringerPrice, "Precio del tramo (zancas)", true);
+        labelField(etHelPoleTop, "Cuánto sobresale el tubo arriba del último escalón (cm; vacío = a ras del último escalón)", false);
         labelField(etHelPolePrice, "Precio de un tramo del tubo del poste", true);
         labelField(etHelLinkPrice, "Precio del tramo (postes de unión)", true);
         labelField(etHelRailHeight, "Altura del pasamanos: de la cara del escalón a la parte de arriba del pasamanos (cm)", false);
@@ -1025,6 +1053,10 @@ public class MainActivity extends AppCompatActivity {
         etHelPoleLen.addTextChangedListener(liveWatcher);
         etHelPolePrice.addTextChangedListener(liveWatcher);
         etHelPoleTop.addTextChangedListener(liveWatcher);
+        etStairHeight.addTextChangedListener(liveWatcher);
+        etStairAngle.addTextChangedListener(liveWatcher);
+        etStairWidth.addTextChangedListener(liveWatcher);
+        etStringerPrice.addTextChangedListener(liveWatcher);
         etHelRailHeight.addTextChangedListener(liveWatcher);
         etHelLinkPrice.addTextChangedListener(liveWatcher);
         etHelPostPrice.addTextChangedListener(liveWatcher);
@@ -1046,6 +1078,7 @@ public class MainActivity extends AppCompatActivity {
                 ProjectModel.ShapeType.STAIR_GUARD.label,
                 ProjectModel.ShapeType.STAIR_RAIL.label,
                 ProjectModel.ShapeType.STAIR_HELICAL.label,
+                ProjectModel.ShapeType.STAIR_STRAIGHT.label,
                 ProjectModel.ShapeType.CUBE.label
         };
         spShape.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, shapes));
@@ -1094,6 +1127,16 @@ public class MainActivity extends AppCompatActivity {
         int aSize = MaterialCatalog.sizeIndex(angleCats.get(0), "2\" x 2\"");
         int aGauge = MaterialCatalog.gaugeIndexStartingWith(angleCats.get(0).sizes.get(aSize), "1/4\"");
         anglePicker.useCats(angleCats, 0, aSize, Math.max(0, aGauge));
+
+        // Escalera recta: zancas de canal en C (por defecto 8" x 2" cal. 12) o PTR de 6" o mas.
+        stringerPicker = new MaterialPicker(findViewById(R.id.spStringerType), findViewById(R.id.spStringerSize),
+                findViewById(R.id.spStringerGauge), null, 0, 0, 0);
+        MaterialCatalog.Category scc = MaterialCatalog.STRINGER_CATEGORIES.get(0);
+        int zSize = Math.max(0, MaterialCatalog.sizeIndex(scc, "8\" x 2\" (peralte x ala)"));
+        int zGauge = Math.max(0, MaterialCatalog.gaugeIndexStartingWith(scc.sizes.get(zSize), "Cal. 12"));
+        stringerPicker.useCats(MaterialCatalog.STRINGER_CATEGORIES, 0, zSize, zGauge);
+        spStringerWeb.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
+                new String[]{"Cara larga (alma) por fuera", "Cara larga (alma) por dentro (hacia los escalones)"}));
 
         // Material de los postes de anclaje (por defecto igual al del marco; solo se usa si se marca "otro material").
         postPicker = new MaterialPicker(spPostType, spPostSize, spPostGauge, null, fCat, fSize, fGauge);
@@ -1213,6 +1256,7 @@ public class MainActivity extends AppCompatActivity {
         spInfillType.setOnItemSelectedListener(recalcListener);
         spPlateThick.setOnItemSelectedListener(recalcListener);
         spHelFront.setOnItemSelectedListener(recalcListener);
+        spStringerWeb.setOnItemSelectedListener(recalcListener);
         spHelHandStyle.setOnItemSelectedListener(recalcListener);
         spHingeType.setOnItemSelectedListener(recalcListener);
         spLockType.setOnItemSelectedListener(recalcListener);
@@ -1257,8 +1301,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /** Cambia la lista de plantillas del interior (completa o la de la escalera) conservando la elegida si existe. */
-    private void setInfillOptions(boolean helical) {
-        ProjectModel.InfillType[] want = helical ? INFILL_HEL : INFILL_ALL;
+    private void setInfillOptions(ProjectModel.InfillType[] want) {
         if (want == infillOpts) return;
         ProjectModel.InfillType cur = infillAt(spInfillType.getSelectedItemPosition());
         infillOpts = want;
@@ -1496,7 +1539,7 @@ public class MainActivity extends AppCompatActivity {
                 changeGrillBars(-1);
                 return;
             }
-            if (model.shape.isHelical()) {
+            if (model.shape.isStepStair()) {
                 changeStepBars(-1);
                 return;
             }
@@ -1520,7 +1563,7 @@ public class MainActivity extends AppCompatActivity {
                 changeGrillBars(1);
                 return;
             }
-            if (model.shape.isHelical()) {
+            if (model.shape.isStepStair()) {
                 changeStepBars(1);
                 return;
             }
@@ -1553,7 +1596,11 @@ public class MainActivity extends AppCompatActivity {
                 changeGrillHeight(-1);
                 return;
             }
-            if (model.shape.isHelical()) {
+            if (straightAngleTurn()) {
+                changeStraightAngle(-1.0);
+                return;
+            }
+            if (model.shape.isStepStair()) {
                 changeHelTilt(-5.0);
                 return;
             }
@@ -1580,7 +1627,11 @@ public class MainActivity extends AppCompatActivity {
                 changeGrillHeight(1);
                 return;
             }
-            if (model.shape.isHelical()) {
+            if (straightAngleTurn()) {
+                changeStraightAngle(1.0);
+                return;
+            }
+            if (model.shape.isStepStair()) {
                 changeHelTilt(5.0);
                 return;
             }
@@ -1627,12 +1678,12 @@ public class MainActivity extends AppCompatActivity {
                         || model.infillType == ProjectModel.InfillType.DIAGONAL
                         || model.infillType == ProjectModel.InfillType.CROSS_HV;
                 // En el peldaño de la escalera helicoidal la luz libre minima es 2 cm.
-                double minGap = model.shape.isHelical() ? 2.0 : 1.0;
+                double minGap = model.shape.isStepStair() ? 2.0 : 1.0;
                 if (spacedType && model.infillCount > 1 && model.clearSpacingCm < minGap) {
                     model.infillCount = Math.max(1, model.infillCount - step);
                     tvBarCount.setText(String.valueOf(model.infillCount));
                     recalculateAll();
-                    Toast.makeText(this, model.shape.isHelical()
+                    Toast.makeText(this, model.shape.isStepStair()
                                     ? "Ya no caben más barrotes: la luz libre mínima en el peldaño es 2 cm"
                                     : "Ya no caben más barrotes: la luz libre mínima es 1 cm",
                             Toast.LENGTH_SHORT).show();
@@ -1663,13 +1714,13 @@ public class MainActivity extends AppCompatActivity {
                 boolean gridType = model.infillType == ProjectModel.InfillType.VERTICAL
                         || model.infillType == ProjectModel.InfillType.HORIZONTAL
                         || model.infillType == ProjectModel.InfillType.CROSS_HV;
-                double minGap2 = model.shape.isHelical() ? 2.0 : 1.0;
+                double minGap2 = model.shape.isStepStair() ? 2.0 : 1.0;
                 if (gridType && model.secondCount > 1 && model.clearSpacingSecondCm > 0.0
                         && model.clearSpacingSecondCm < minGap2) {
                     model.secondCount = Math.max(1, model.secondCount - step);
                     tvSecondCount.setText(String.valueOf(model.secondCount));
                     recalculateAll();
-                    Toast.makeText(this, model.shape.isHelical()
+                    Toast.makeText(this, model.shape.isStepStair()
                                     ? "Ya no caben más barrotes en Sentido 2: la luz libre mínima en el peldaño es 2 cm"
                                     : "Ya no caben más barrotes en Sentido 2: la luz libre mínima es 1 cm",
                             Toast.LENGTH_SHORT).show();
@@ -1887,6 +1938,38 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /** Escalera helicoidal: inclina los barrotes de los peldaños (de 5 en 5, hasta 75°). */
+    /**
+     * Escalera recta: mientras el peldaño no tenga relleno, el boton de inclinacion es el de la escalera (17° a 45°);
+     * en cuanto se elige el relleno de los peldaños, pasa a inclinar los barrotes (el material en turno).
+     */
+    private boolean straightAngleTurn() {
+        return model.shape.isStraightStair() && model.infillType == ProjectModel.InfillType.NONE;
+    }
+
+    /** Escalera recta: sube o baja la inclinacion de grado en grado (tambien cambia la casilla de inclinacion). */
+    private void changeStraightAngle(double delta) {
+        double next = Math.max(StraightStair.ANGLE_MIN, Math.min(StraightStair.ANGLE_MAX,
+                Math.round(model.stairAngleDeg) + delta));
+        if (Math.abs(next - model.stairAngleDeg) < 1e-9) {
+            Toast.makeText(this, "La inclinación de la escalera va de 17° a 45°", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        model.stairAngleDeg = next;
+        syncingInputs = true;
+        etStairAngle.setText(String.format(Locale.US, "%.0f", next));
+        syncingInputs = false;
+        recalculateAll();
+    }
+
+    /** Cambia el nombre que se ve arriba de una casilla (el que se puso con labelField). */
+    private void setFieldLabel(EditText et, String label) {
+        for (View[] pr : labeledFields) {
+            if (pr[0] != et || !(pr[1] instanceof LinearLayout)) continue;
+            View first = ((LinearLayout) pr[1]).getChildAt(0);
+            if (first instanceof TextView && !(first instanceof EditText)) ((TextView) first).setText(label);
+        }
+    }
+
     private void changeHelTilt(double delta) {
         model.helBarTiltDeg = Math.max(-75.0, Math.min(75.0, model.helBarTiltDeg + delta));
         recalculateAll();
@@ -1894,7 +1977,9 @@ public class MainActivity extends AppCompatActivity {
 
     /** Muestra u oculta lo que la plantilla activa no usa (en la escalera helicoidal solo queda lo que se ocupa). */
     private void applyShapeVisibility() {
-        boolean hel = model.shape.isHelical();
+        boolean hel = model.shape.isStepStair();
+        boolean helOnly = model.shape.isHelical();
+        boolean straight = model.shape.isStraightStair();
         boolean cube = model.shape.isCube();
         int gone = hel ? View.GONE : View.VISIBLE;
         llBrushRow.setVisibility(gone);
@@ -1933,7 +2018,32 @@ public class MainActivity extends AppCompatActivity {
             framePicker.updateFree();
         }
         llHelicalBlock.setVisibility(hel ? View.VISIBLE : View.GONE);
-        llPlateBlock.setVisibility((hel || model.shape.isStair()) ? View.VISIBLE : View.GONE);
+        // Escalera recta: sin poste central, sin cara curva, sin postes de union ni pasamanos en espiral.
+        int onlyHel = helOnly ? View.VISIBLE : View.GONE;
+        llStraightBlock.setVisibility(straight ? View.VISIBLE : View.GONE);
+        etHelDiam.setVisibility(onlyHel);
+        etHelPoleLen.setVisibility(View.GONE);
+        etHelPoleTop.setVisibility(onlyHel);
+        etHelPolePrice.setVisibility(onlyHel);
+        findViewById(R.id.llPaintPole).setVisibility(onlyHel);
+        findViewById(R.id.tvHelFrontLabel).setVisibility(onlyHel);
+        spHelFront.setVisibility(onlyHel);
+        findViewById(R.id.tvHelLinkTitle).setVisibility(onlyHel);
+        cbHelLink.setVisibility(onlyHel);
+        findViewById(R.id.tvHelRailTitle).setVisibility(onlyHel);
+        cbHelRail.setVisibility(onlyHel);
+        if (!helOnly) {
+            llHelLinkMat.setVisibility(View.GONE);
+            llHelRailBlock.setVisibility(View.GONE);
+        }
+        ((TextView) findViewById(R.id.tvHelTitle)).setText(straight
+                ? "Escalera recta con zancas laterales: medidas (en cm)" : "Escalera helicoidal: medidas (en cm)");
+        setFieldLabel(etHelTreadWide, straight ? "Huella / ancho del escalón: fondo del peldaño (mínimo 20 cm)"
+                : "Parte más ancha del peldaño (mínimo 35 cm)");
+        setFieldLabel(etStairHeight, straight
+                ? "Altura de la escalera: del piso a la cara del último escalón (cm)"
+                : "Altura de la escalera: de la parte de abajo del tubo a la cara del último escalón (cm)");
+        llPlateBlock.setVisibility((helOnly || model.shape.isStair()) ? View.VISIBLE : View.GONE);
         llPostBlock.setVisibility((model.shape.isStair() || cube) ? View.VISIBLE : View.GONE);
         // Cubo: del bloque de postes solo queda el material (de los postes de las esquinas).
         llPostCountRow.setVisibility(cube ? View.GONE : View.VISIBLE);
@@ -1957,14 +2067,28 @@ public class MainActivity extends AppCompatActivity {
                 if (spHingeType.getSelectedItemPosition() <= 0) spHingeType.setSelection(5);
             }
         }
-        if (hel != prevHelical) {
-            prevHelical = hel;
-            if (hel) {
+        if (helOnly != prevHelical) {
+            prevHelical = helOnly;
+            if (helOnly) {
                 workshop3DView.setBrushMode(false, null);
                 workshop3DView.setDeletePostMode(false, null);
             }
             // Escalera helicoidal: placa de 1/2" por defecto; barandales: 1/4" como siempre (se puede cambiar).
-            spPlateThick.setSelection(hel ? 1 : 0);
+            spPlateThick.setSelection(helOnly ? 1 : 0);
+        }
+        if (straight != prevStraight) {
+            prevStraight = straight;
+            if (straight) {
+                workshop3DView.setBrushMode(false, null);
+                workshop3DView.setDeletePostMode(false, null);
+                straightStartNone = true;
+                // Huella de una escalera recta: 28 cm (si seguia la medida de la helicoidal).
+                if ("35".equals(etHelTreadWide.getText().toString().trim())) {
+                    syncingInputs = true;
+                    etHelTreadWide.setText("28");
+                    syncingInputs = false;
+                }
+            }
         }
     }
 
@@ -2030,7 +2154,7 @@ public class MainActivity extends AppCompatActivity {
      */
     private boolean templateTurn() {
         return model.altTemplate != 0 && model.customStrokes.isEmpty()
-                && !model.shape.isHelical() && !model.shape.isCube();
+                && !model.shape.isStepStair() && !model.shape.isCube();
     }
 
     /** Cubo: el grupo en turno es una solera de las patas (dibujada con el pincel en las patas). */
@@ -2096,6 +2220,7 @@ public class MainActivity extends AppCompatActivity {
         else if (sIdx == 7) model.shape = ProjectModel.ShapeType.STAIR_GUARD;
         else if (sIdx == 8) model.shape = ProjectModel.ShapeType.STAIR_RAIL;
         else if (sIdx == 9) model.shape = ProjectModel.ShapeType.STAIR_HELICAL;
+        else if (sIdx == 10) model.shape = ProjectModel.ShapeType.STAIR_STRAIGHT;
         else model.shape = ProjectModel.ShapeType.CUBE;
         // El poste de anclaje solo existe en las plantillas de barandal de escalera.
         if (model.brushPostMode == 3 && !model.shape.isStair()) model.brushPostMode = 0;
@@ -2103,10 +2228,18 @@ public class MainActivity extends AppCompatActivity {
         applyShapeVisibility();
 
         // En la escalera helicoidal la lista del interior solo trae vertical, horizontal y cruz (vistas desde arriba).
-        setInfillOptions(model.shape.isHelical());
+        setInfillOptions(model.shape.isStraightStair() ? INFILL_STRAIGHT
+                : (model.shape.isHelical() ? INFILL_HEL : INFILL_ALL));
+        if (straightStartNone) {
+            straightStartNone = false;
+            if (spInfillType.getSelectedItemPosition() != 0) {
+                silentInfillPos = 0;
+                spInfillType.setSelection(0);
+            }
+        }
         model.infillType = infillAt(spInfillType.getSelectedItemPosition());
 
-        MaterialPicker fpk = model.shape.isHelical() ? anglePicker : framePicker;
+        MaterialPicker fpk = model.shape.isStepStair() ? anglePicker : framePicker;
         MaterialCatalog.Size fp = fpk.size();
         model.frameProfileName = fp.profileName;
         model.frameSideAIn = fp.sideAIn;
@@ -2142,11 +2275,11 @@ public class MainActivity extends AppCompatActivity {
         model.altGauge = altPicker.gaugeText();
         model.altEdgeOn = !altPicker.wide();
         model.altStockPrice = Math.max(0.0, parseDouble(etAltPrice, 240.0));
-        model.altTemplate = (model.shape.isHelical() || model.shape.isCube()) ? 0 : spAltTemplate.getSelectedItemPosition();
+        model.altTemplate = (model.shape.isStepStair() || model.shape.isCube()) ? 0 : spAltTemplate.getSelectedItemPosition();
         model.altShortLenCm = Math.max(1.0, LocalizationHelper.toCmFromInput(parseDouble(etAltShortLen, 15.0), model.unitSystem));
-        etAltShortLen.setVisibility(model.shape.isHelical() || model.shape.isCube() || model.altTemplate == 0
+        etAltShortLen.setVisibility(model.shape.isStepStair() || model.shape.isCube() || model.altTemplate == 0
                 ? View.GONE : View.VISIBLE);
-        llAltBlock.setVisibility((altInUse() && !model.shape.isHelical()) ? View.VISIBLE : View.GONE);
+        llAltBlock.setVisibility((altInUse() && !model.shape.isStepStair()) ? View.VISIBLE : View.GONE);
 
         double rawW = parseDouble(etWidthCm, 100.0);
         double rawH = parseDouble(etHeightCm, 100.0);
@@ -2197,8 +2330,24 @@ public class MainActivity extends AppCompatActivity {
         model.helRiseCm = parseDouble(etHelRise, 19.0);
         model.helTreadWideCm = parseDouble(etHelTreadWide, 35.0);
         model.helDiamCm = parseDouble(etHelDiam, 160.0);
-        model.helPoleLenCm = parseDouble(etHelPoleLen, 300.0);
-        model.helPoleInCm = model.helPoleLenCm;
+        // Altura de la escalera (helicoidal y recta): del piso a la cara del ultimo escalon. El largo del tubo de la
+        // helicoidal sale de la altura y de lo que sobresale arriba del ultimo escalon.
+        model.stairHeightCm = Math.max(16.0, parseDouble(etStairHeight, 300.0));
+        model.helPoleInCm = model.stairHeightCm;
+        model.stairAngleDeg = Math.max(StraightStair.ANGLE_MIN, Math.min(StraightStair.ANGLE_MAX,
+                parseDouble(etStairAngle, 35.0)));
+        model.stairWidthCm = Math.max(StraightStair.WIDTH_MIN, parseDouble(etStairWidth, 90.0));
+        MaterialCatalog.Size zz = stringerPicker.size();
+        model.stringerProfileName = zz.profileName;
+        model.stringerDesc = zz.pdfDesc;
+        model.stringerSideAIn = Math.max(zz.sideAIn, zz.sideBIn);
+        model.stringerSideBIn = Math.min(zz.sideAIn, zz.sideBIn);
+        model.stringerChannel = zz.channel;
+        model.stringerThickMm = stringerPicker.gauge().mm;
+        model.stringerGauge = stringerPicker.gaugeText();
+        model.stringerWebOut = spStringerWeb.getSelectedItemPosition() == 0;
+        spStringerWeb.setVisibility(zz.channel ? View.VISIBLE : View.GONE);
+        model.stringerPrice = Math.max(0.0, parseDouble(etStringerPrice, 0.0));
         model.helPoleTopCm = Math.max(0.0, parseDouble(etHelPoleTop, 0.0));
         model.helPolePrice = Math.max(0.0, parseDouble(etHelPolePrice, 0.0));
         model.helAngleInverted = cbHelInverted.isChecked();
@@ -2316,6 +2465,15 @@ public class MainActivity extends AppCompatActivity {
         }
         if (model.shape.isCube()) {
             llSkirtBlock.setVisibility(model.cubeLegCm > 0.0 ? View.VISIBLE : View.GONE);
+        }
+        if (model.shape.isStraightStair()) {
+            StraightStair.Data sd = model.straightData;
+            tvHelSteps.setText(sd == null ? "" : String.format(Locale.US,
+                    "Peldaños calculados: %d | cada uno sube %.1f cm y avanza %.1f cm | inclinación %.0f° | "
+                            + "largo en planta %.1f cm | zancas de %.1f cm%s",
+                    sd.n, sd.rise, sd.going, sd.angleDeg, sd.run, sd.stringerLen,
+                    sd.needH > 0.0 ? String.format(Locale.US,
+                            " | AVISO: la zanca no cubre todo el peldaño (ocupa %.1f cm de peralte)", sd.needH) : ""));
         }
         if (model.shape.isHelical()) {
             tvHelSteps.setText(String.format(Locale.US,

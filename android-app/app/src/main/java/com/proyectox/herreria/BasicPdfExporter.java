@@ -128,6 +128,10 @@ public class BasicPdfExporter {
         if (m.shape.isHelical()) {
             c.drawText("Diámetro: " + lenText(m.helDiamCm) + "     Altura: " + lenText(m.helSteps * m.helRiseCm)
                     + "     Peldaños: " + m.helSteps, 44f, infoTop + 40f, blue);
+        } else if (m.shape.isStraightStair() && m.straightData != null) {
+            StraightStair.Data sd = m.straightData;
+            c.drawText("Altura: " + lenText(sd.H) + "     Largo: " + lenText(sd.run) + "     Ancho: " + lenText(sd.W)
+                    + "     Peldaños: " + sd.n, 44f, infoTop + 40f, blue);
         } else if (m.shape.isCube() && m.cubeData != null) {
             c.drawText("Ancho: " + lenText(m.cubeData.W) + "     Alto: " + lenText(m.cubeData.H)
                     + "     Fondo: " + lenText(m.cubeData.D), 44f, infoTop + 40f, blue);
@@ -213,6 +217,13 @@ public class BasicPdfExporter {
             // Escalera helicoidal: segunda hoja con la escalera completa (vista aerea, de lado y alturas).
             PdfDocument.Page page2 = doc.startPage(new PdfDocument.PageInfo.Builder(612, 792, next).create());
             HelicalOverview.drawPage(page2.getCanvas(), m, "ESCALERA COMPLETA — " + m.projectName);
+            doc.finishPage(page2);
+            next++;
+        }
+        if (m.shape.isStraightStair() && m.straightData != null) {
+            // Escalera recta: la escalera completa, solo con las medidas de afuera.
+            PdfDocument.Page page2 = doc.startPage(new PdfDocument.PageInfo.Builder(612, 792, next).create());
+            StraightStairOverview.drawPage(page2.getCanvas(), m, "ESCALERA COMPLETA — " + m.projectName, false);
             doc.finishPage(page2);
             next++;
         }

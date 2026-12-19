@@ -23,6 +23,8 @@ public class ProjectModel {
         STAIR_RAIL("Marco para barandal de escalera: Pasamanos (inclinado 25° a 45°)", 4),
         /** Escalera helicoidal: poste central, peldaños de ángulo con interior y placa de anclaje. */
         STAIR_HELICAL("Escalera helicoidal", 4),
+        /** Escalera recta: dos zancas (canal en C o PTR) a los lados y los peldaños de angulo por dentro. */
+        STAIR_STRAIGHT("Escalera recta con zancas laterales", 4),
         /** Cubo / cajon (asadores, gabinetes): 4 postes, marcos de arriba y abajo, y puerta al frente con bisagras. */
         CUBE("Cubo / cajón con puerta (asador, gabinete)", 4);
 
@@ -41,7 +43,8 @@ public class ProjectModel {
 
         /** Figuras con contorno propio (arco, esquinas redondeadas, pasamanos inclinado). */
         public boolean isCustomPoly() {
-            return this == ARCH || this == ROUNDED || this == STAIR_RAIL || this == STAIR_HELICAL;
+            return this == ARCH || this == ROUNDED || this == STAIR_RAIL || this == STAIR_HELICAL
+                    || this == STAIR_STRAIGHT;
         }
 
         /** Cubo / cajon con puerta. */
@@ -57,6 +60,19 @@ public class ProjectModel {
         /** Escalera helicoidal (se dibuja un peldaño y se repite alrededor del poste central). */
         public boolean isHelical() {
             return this == STAIR_HELICAL;
+        }
+
+        /** Escalera recta de zancas laterales (peldaños de angulo entre dos zancas). */
+        public boolean isStraightStair() {
+            return this == STAIR_STRAIGHT;
+        }
+
+        /**
+         * Escaleras de peldaños de angulo (helicoidal y recta): se dibuja y edita UN peldaño (su marco de angulo y su
+         * interior) y se repite en toda la escalera.
+         */
+        public boolean isStepStair() {
+            return this == STAIR_HELICAL || this == STAIR_STRAIGHT;
         }
     }
 
@@ -399,6 +415,31 @@ public class ProjectModel {
     public double postDepthCm = 2.54;
     /** Espesor (cm) de la placa de anclaje: 0.635 = 1/4", 1.27 = 1/2". */
     public double plateThickCm = PLATE_THICK_CM;
+    /**
+     * Escaleras (helicoidal y recta): altura de la escalera, del piso (parte de abajo del tubo, en la helicoidal) a la
+     * cara de arriba del ultimo escalon. 0 = dato viejo de la helicoidal (se usa el largo capturado del poste).
+     */
+    public double stairHeightCm = 0.0;
+    /** Escalera recta: ancho total de la escalera (de la cara de afuera de una zanca a la de la otra). */
+    public double stairWidthCm = 90.0;
+    /** Escalera recta: inclinacion (17° a 45°). */
+    public double stairAngleDeg = 35.0;
+    /** Escalera recta: material de las zancas (canal en C o PTR de 6" o mas). */
+    public String stringerProfileName = "";
+    public String stringerGauge = "";
+    public String stringerDesc = "";
+    /** Zanca: peralte (alto de la cara larga) y ancho de la cara corta (ala), en pulgadas. */
+    public double stringerSideAIn = 8.0;
+    public double stringerSideBIn = 2.0;
+    /** Zanca: espesor de la lamina (mm). */
+    public double stringerThickMm = 2.66;
+    /** true = canal en C (abierto de un lado); false = PTR (tubo cerrado). */
+    public boolean stringerChannel = true;
+    /** Canal en C: true = la cara larga (el alma) queda por fuera; false = por dentro (hacia los escalones). */
+    public boolean stringerWebOut = true;
+    public double stringerPrice = 0.0;
+    /** Escalera recta (calculado): zancas, peldaños y medidas de la escalera completa. */
+    public transient StraightStair.Data straightData = null;
     /** Escalera helicoidal: altura de cada escalon (16 a 22 cm). */
     public double helRiseCm = 19.0;
     /** Escalera helicoidal: parte mas ancha del peldaño (minimo 35 cm). */

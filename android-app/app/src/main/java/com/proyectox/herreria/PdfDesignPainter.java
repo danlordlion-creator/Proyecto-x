@@ -113,7 +113,7 @@ final class PdfDesignPainter {
 
         // Escalera helicoidal con angulo invertido: el interior va ENCIMA de la cara plana del angulo,
         // asi que visto desde arriba el marco se dibuja primero y el interior encima.
-        boolean frameUnder = m.shape.isHelical() && m.helAngleInverted;
+        boolean frameUnder = m.shape.isStepStair() && m.helAngleInverted;
         if (frameUnder) drawFrame(c, m, sc, cx, cy, frameFill, frameStroke);
 
         for (ProjectModel.CutPiece seg : m.innerSegments) {
@@ -243,7 +243,7 @@ final class PdfDesignPainter {
      */
     private static void drawHardware(Canvas c, ProjectModel m, float sc, float cx, float cy) {
         Hardware.Data d = m.hwData;
-        if (d == null || m.shape.isHelical()) return;
+        if (d == null || m.shape.isStepStair()) return;
         if (m.shape.isCube() && m.cubeViewFace != 0) return; // la puerta solo se ve en la cara delantera
         Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
         stroke.setStyle(Paint.Style.STROKE);
@@ -875,7 +875,7 @@ final class PdfDesignPainter {
 
         // Aditamentos (no se cuentan en el cubo visto desde atras): chapa y bisagras con el numero de la lista.
         Hardware.Data hw = m.hwData;
-        if (hw != null && !m.shape.isHelical() && !(m.shape.isCube() && m.cubeViewFace != 0)) {
+        if (hw != null && !m.shape.isStepStair() && !(m.shape.isCube() && m.cubeViewFace != 0)) {
             if (hw.lock != null) {
                 float lx = cx + (float) hw.lockX * sc;
                 float ly = cy - (float) (hw.lockY + hw.lock.bodyH / 2.0) * sc - baseR - 2f;

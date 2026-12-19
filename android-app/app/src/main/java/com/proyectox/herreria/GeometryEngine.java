@@ -30,6 +30,7 @@ public class GeometryEngine {
         m.helRailData = null;
         m.helTurnDeg = 0.0;
         m.cubeData = null;
+        m.straightData = null;
 
         m.frameFaceCm = (m.frameEdgeOn ? m.frameSideBIn : m.frameSideAIn) * INCH_TO_CM;
         m.frameDepthCm = (m.frameEdgeOn ? m.frameSideAIn : m.frameSideBIn) * INCH_TO_CM;
@@ -96,11 +97,12 @@ public class GeometryEngine {
                     + (m.cornerAngleSummary == null ? "" : m.cornerAngleSummary);
         }
 
-        if (m.shape.isHelical()) {
-            // Escalera helicoidal: un peldaño dibujado; se numera y luego se multiplica por la cantidad de peldaños.
+        if (m.shape.isStepStair()) {
+            // Escaleras de peldaños: un peldaño dibujado; se numera y luego se multiplica por la cantidad de peldaños.
             MiterGeometry.buildInnerContours(m);
             PieceNumbering.assign(m);
-            finishHelical(m);
+            if (m.shape.isHelical()) finishHelical(m);
+            else finishStraight(m);
         } else if (!m.shape.isCube()) {
             // Postes de la plantilla automatica que se borraron uno por uno con "Borrar".
             applyAutoDeleted(m);
@@ -233,6 +235,21 @@ public class GeometryEngine {
                     m.minUsableScrapCm
             ));
         }
+        if (m.shape.isStraightStair() && m.straightData != null && m.straightData.stringerLen > 0.0) {
+            List<Double> zc = new ArrayList<>();
+            zc.add(m.straightData.stringerLen);
+            zc.add(m.straightData.stringerLen);
+            m.extraStockResults.add(optimizeStock(
+                    m,
+                    "Zancas",
+                    StraightStair.stringerName(m),
+                    zc,
+                    m.frameStockLenM * 100.0,
+                    m.stringerPrice,
+                    m.kerfMm / 10.0,
+                    m.minUsableScrapCm
+            ));
+        }
         if (m.shape.isHelical()) {
             List<Double> poleCuts = new ArrayList<>();
             poleCuts.add(m.helPoleLenCm);
@@ -277,7 +294,7 @@ public class GeometryEngine {
         m.totalProjectQuote = m.totalPurchaseCost + m.totalExtrasCost;
 
         // Cortes reales (ingletes) de cada pieza y numeracion; no cambia largos ni costos.
-        if (!m.shape.isHelical() && !m.shape.isCube()) {
+        if (!m.shape.isStepStair() && !m.shape.isCube()) {
             MiterGeometry.buildInnerContours(m);
             PieceNumbering.assign(m);
             addPlateRows(m);
@@ -635,14 +652,27 @@ public class GeometryEngine {
         double c = Math.cos(half);
         double tn = Math.tan(half);
         m.helStepAngleDeg = Math.toDegrees(2.0 * half);
-        double poleIn = Math.max(rise, m.helPoleInCm > 0.0 ? m.helPoleInCm : m.helPoleLenCm);
-        if (m.helPoleInCm > 0.0) m.helPoleInCm = poleIn;
-        m.helSteps = Math.max(1, (int) Math.floor(poleIn / rise + 1e-9));
-        double poleLen = poleIn;
-        if (m.helPoleTopCm > 0.0) {
-            // Solo la parte de arriba: el tubo sobresale esa medida arriba de la cara del ultimo escalon
-            // (el tubo arranca arriba de su placa; las alturas se miden desde el piso).
-            poleLen = Math.max(rise, m.helSteps * rise - m.plateThickCm + m.helPoleTopCm);
+        double poleLen;
+        if (m.stairHeightCm > 0.0) {
+            // Altura de la escalera: del piso (parte de abajo del tubo) a la cara del ultimo escalon. Los escalones se
+            // reparten parejo (lo mas cerca de la altura de escalon capturada, de 16 a 22 cm) para que el ultimo
+            // quede justo a esa altura. El tubo llega a la cara del ultimo escalon y sobresale lo que se indique.
+            double hgt = Math.max(16.0, m.stairHeightCm);
+            m.helSteps = StraightStair.stepCount(hgt, rise);
+            rise = hgt / m.helSteps;
+            m.helRiseCm = rise;
+            poleLen = Math.max(rise, hgt - m.plateThickCm + Math.max(0.0, m.helPoleTopCm));
+        } else {
+            // Dato viejo (sin altura): la cantidad de escalones sale del largo capturado del poste.
+            double poleIn = Math.max(rise, m.helPoleInCm > 0.0 ? m.helPoleInCm : m.helPoleLenCm);
+            if (m.helPoleInCm > 0.0) m.helPoleInCm = poleIn;
+            m.helSteps = Math.max(1, (int) Math.floor(poleIn / rise + 1e-9));
+            poleLen = poleIn;
+            if (m.helPoleTopCm > 0.0) {
+                // Solo la parte de arriba: el tubo sobresale esa medida arriba de la cara del ultimo escalon
+                // (el tubo arranca arriba de su placa; las alturas se miden desde el piso).
+                poleLen = Math.max(rise, m.helSteps * rise - m.plateThickCm + m.helPoleTopCm);
+            }
         }
         m.helPoleLenCm = poleLen;
         double rho = HEL_POLE_OD_CM / 2.0;
@@ -864,6 +894,96 @@ public class GeometryEngine {
     }
 
     /**
+     * Escalera recta con zancas laterales: dibuja UN peldaño en planta (x = a lo largo del escalon, entre las zancas;
+     * y = fondo, el frente hacia +y). Marco de angulo en los 4 lados (inglete a 45° en las esquinas) con la cara ancha
+     * hacia arriba (o invertido), y el interior igual que en la helicoidal. Luego calcula la escalera completa.
+     */
+    private static void buildStraightStep(ProjectModel m) {
+        double hgt = Math.max(16.0, m.stairHeightCm > 0.0 ? m.stairHeightCm : 300.0);
+        m.stairHeightCm = hgt;
+        m.helSteps = StraightStair.stepCount(hgt, m.helRiseCm);
+        double rise = hgt / m.helSteps;
+        m.helRiseCm = rise;
+        m.stairAngleDeg = Math.max(StraightStair.ANGLE_MIN, Math.min(StraightStair.ANGLE_MAX, m.stairAngleDeg));
+        m.stairWidthCm = Math.max(StraightStair.WIDTH_MIN, m.stairWidthCm);
+        double b = Math.max(1.0, m.stringerSideBIn * INCH_TO_CM);
+        double stepLen = Math.max(20.0, m.stairWidthCm - 2.0 * b);
+        double depth = Math.max(StraightStair.TREAD_MIN, m.helTreadWideCm);
+        m.helTreadWideCm = depth;
+
+        double fl = Math.max(m.frameSideAIn, m.frameSideBIn) * INCH_TO_CM;
+        double leg = Math.min(m.frameSideAIn, m.frameSideBIn) * INCH_TO_CM;
+        double tl = gaugeMm(m.frameGauge, 3.0) / 10.0;
+        fl = Math.min(fl, Math.min(stepLen, depth) / 2.0 - 1.0);
+        m.helFlangeCm = fl;
+        m.helLegCm = leg;
+        m.helThickCm = tl;
+        m.frameFaceCm = fl;
+        m.frameDepthCm = leg;
+        m.helStepAngleDeg = 0.0;
+        m.helEndHalfCm = 0.0;
+
+        double a = stepLen / 2.0;
+        double e = depth / 2.0;
+        // Marco: 4 piezas a inglete (vistas desde arriba: trapecios).
+        double[][] cFront = {{-a, e}, {a, e}, {a - fl, e - fl}, {-a + fl, e - fl}};
+        double[][] cBack = {{-a, -e}, {-a + fl, -e + fl}, {a - fl, -e + fl}, {a, -e}};
+        double[][] cLeft = {{-a, -e}, {-a, e}, {-a + fl, e - fl}, {-a + fl, -e + fl}};
+        double[][] cRight = {{a, -e}, {a - fl, -e + fl}, {a - fl, e - fl}, {a, e}};
+        String dLong = "Ext. A/B (esquinas): 45.0° tubo (45.0° tronz.), inglete [Frente y parte de atrás del peldaño]";
+        String dShort = "Ext. A/B (esquinas): 45.0° tubo (45.0° tronz.), inglete [Lados del peldaño, contra las zancas]";
+        double ym = e - fl / 2.0;
+        double xm = a - fl / 2.0;
+        m.outerSegments.add(makeStraightPiece(m, stepLen, dLong, -a, ym, a, ym, cFront));
+        m.outerSegments.add(makeStraightPiece(m, depth, dShort, xm, -e, xm, e, cRight));
+        m.outerSegments.add(makeStraightPiece(m, stepLen, dLong, -a, -ym, a, -ym, cBack));
+        m.outerSegments.add(makeStraightPiece(m, depth, dShort, -xm, -e, -xm, e, cLeft));
+        addFrameRow(m, 2, stepLen, dLong);
+        addFrameRow(m, 2, depth, dShort);
+
+        // Hueco que deja libre la pestaña vista desde arriba.
+        double ai = a - fl;
+        double ei = e - fl;
+        m.helOpenPoly = new double[][]{{-ai, -ei}, {ai, -ei}, {ai, ei}, {-ai, ei}};
+
+        // Interior: como en la helicoidal (debajo de la pestaña hasta el ala que cuelga; solera a ras de la pestaña).
+        boolean solFlush = m.infillSolera && !m.helAngleInverted;
+        double dIn = solFlush ? fl : tl;
+        double xi = Math.max(1.0, a - dIn);
+        double yi = Math.max(1.0, e - dIn);
+        List<double[]> v = new ArrayList<>();
+        List<Boolean> cv = new ArrayList<>();
+        v.add(new double[]{-xi, -yi});
+        cv.add(false);
+        v.add(new double[]{xi, -yi});
+        cv.add(false);
+        v.add(new double[]{xi, yi});
+        cv.add(false);
+        v.add(new double[]{-xi, yi});
+        cv.add(false);
+        finishPoly(m, v, cv);
+        m.innerWidthCm = 2.0 * xi;
+        m.innerHeightCm = 2.0 * yi;
+
+        m.helRailData = null;
+        m.helTurnDeg = 0.0;
+        StraightStair.Data d = StraightStair.compute(m, stepLen, depth, leg);
+        m.straightData = d;
+        String angDesc = m.helAngleInverted
+                ? String.format(Locale.US, "Ángulo INVERTIDO: cara plana (%s) abajo y pestaña vertical hacia arriba", fmtLen(m, fl))
+                : String.format(Locale.US, "Ángulo con la cara ancha (%s) hacia arriba", fmtLen(m, fl));
+        m.cornerAngleSummary = StraightStair.summary(m, d) + " | " + angDesc
+                + " | Cortes del marco del peldaño: esquinas a 45° tubo (45° tronz.), inglete";
+    }
+
+    /** Escalera recta: multiplica las piezas de un peldaño por la cantidad de peldaños y agrega las zancas. */
+    private static void finishStraight(ProjectModel m) {
+        int n = Math.max(1, m.helSteps);
+        for (ProjectModel.CutPiece cp : m.cutList) cp.quantity *= n;
+        StraightStair.addCutRows(m, m.straightData);
+    }
+
+    /**
      * Escalera helicoidal (angulo de siempre, cara ancha arriba): quita los tramos del interior tapados a lo ancho en
      * mas de la mitad (su eje queda debajo de la pestaña) en todo su largo. (Los barrotes tapados en mas de la mitad ya no se generan: ver hiddenBars; asi
      * los tramos que llegan al marco nunca se quitan y nada queda despegado.)
@@ -1018,7 +1138,7 @@ public class GeometryEngine {
      */
     private static boolean[] shortPlan(ProjectModel m, int n) {
         boolean[] r = new boolean[Math.max(0, n)];
-        if (m.shape.isHelical()) return r; // en el peldaño helicoidal no hay plantillas intercaladas
+        if (m.shape.isStepStair()) return r; // en el peldaño de escalera no hay plantillas intercaladas
         for (int i = 0; i < r.length; i++) {
             if (m.altTemplate == 1) r[i] = (i % 2 == 1);
             else if (m.altTemplate == 2) r[i] = (i % 3 != 0);
@@ -1593,6 +1713,8 @@ public class GeometryEngine {
             buildRoundedFrame(m, f);
         } else if (m.shape.isHelical()) {
             buildHelicalStep(m);
+        } else if (m.shape.isStraightStair()) {
+            buildStraightStep(m);
         } else {
             buildInclinedFrame(m, f);
         }
@@ -1600,7 +1722,7 @@ public class GeometryEngine {
         m.centerToCenterSpacingCm = 0.0;
         m.spacingAdvisory = "Nota: 'tubo' = ángulo respecto al eje del perfil; 'tronz.' = escala de la tronzadora.";
         buildCustomInterior(m);
-        if (m.shape.isHelical() && !m.helAngleInverted) {
+        if (m.shape.isStepStair() && !m.helAngleInverted) {
             // Lo que queda completamente debajo de la pestaña del angulo no se ve: no se dibuja ni se lista.
             removeHiddenUnderFlange(m);
         }
@@ -1811,7 +1933,7 @@ public class GeometryEngine {
      * tramo, para que los tramos que llegan al marco no se quiten y no queden piezas despegadas.
      */
     private static boolean[] hiddenBars(ProjectModel m, double[][] poly, double rotDeg, int count, double barW) {
-        if (count <= 0 || !m.shape.isHelical() || m.helAngleInverted || m.infillSolera) return null;
+        if (count <= 0 || !m.shape.isStepStair() || m.helAngleInverted || m.infillSolera) return null;
         double[][] open = m.helOpenPoly;
         if (open == null || open.length < 3) return null;
         double rad = Math.toRadians(rotDeg);
@@ -2011,7 +2133,7 @@ public class GeometryEngine {
     }
 
     private static void buildCustomInterior(ProjectModel m) {
-        genSpan = (m.shape.isHelical() && !m.helAngleInverted && m.helOpenPoly != null && m.helOpenPoly.length >= 3)
+        genSpan = (m.shape.isStepStair() && !m.helAngleInverted && m.helOpenPoly != null && m.helOpenPoly.length >= 3)
                 ? m.helOpenPoly : null;
         genSkip = null;
         try {
@@ -2088,8 +2210,8 @@ public class GeometryEngine {
             rotDeg = 45.0;
             otherRot = -45.0;
         }
-        if (m.shape.isHelical()) {
-            // Escalera helicoidal: el boton de inclinacion gira los barrotes del peldaño.
+        if (m.shape.isStepStair()) {
+            // Escaleras de peldaños: el boton de inclinacion gira los barrotes del peldaño.
             rotDeg += m.helBarTiltDeg;
             otherRot += m.helBarTiltDeg;
         }

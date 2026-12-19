@@ -331,7 +331,7 @@ public class Workshop3DView extends View {
      * (lo decide la pantalla principal). true = el toque fue para el arrastre.
      */
     private boolean handleHardwareDrag(MotionEvent e) {
-        if (model == null || model.hwData == null || model.shape.isHelical()) return false;
+        if (model == null || model.hwData == null || model.shape.isStepStair()) return false;
         int act = e.getActionMasked();
         float x = e.getX();
         float y = e.getY();
@@ -727,6 +727,10 @@ public class Workshop3DView extends View {
 
         if (model.shape.isHelical()) {
             drawHelicalStair(canvas, w, h);
+            return;
+        }
+        if (model.shape.isStraightStair()) {
+            drawStraightStair(canvas, w, h);
             return;
         }
         if (model.shape.isCube()) {
@@ -1567,6 +1571,194 @@ public class Workshop3DView extends View {
                 + " | Ø " + LocalizationHelper.formatShortLength(model.helDiamCm, model.unitSystem)
                 + " | Sube " + LocalizationHelper.formatShortLength(rise, model.unitSystem) + " por peldaño";
         canvas.drawText(low, 18f, h - 22f, hp);
+    }
+
+    /**
+     * Escalera recta con zancas laterales: los peldaños (el mismo peldaño editado: marco de angulo e interior) uno tras
+     * otro subiendo hacia atras, entre las dos zancas (canal en C o PTR) cortadas a nivel y a plomo.
+     */
+    private void drawStraightStair(Canvas canvas, int w, int h) {
+        StraightStair.Data d = model.straightData;
+        if (d == null) return;
+        int n = Math.max(1, d.n);
+        double rise = d.rise;
+        double H = d.H;
+        double yMid = H / 2.0;
+        double zOff = d.run / 2.0;
+        double maxDim = Math.max(Math.max(d.run, H), d.W) + 20.0;
+        float scale = (float) (Math.min(w, h) * 0.75 / maxDim) * zoom;
+        float cx = w / 2f + panX;
+        float cy = h / 2f + 12f + panY;
+        double rx = Math.toRadians(rotX);
+        double ry = Math.toRadians(rotY);
+        this.lastScale = scale;
+        this.lastCx = cx;
+        this.lastCy = cy;
+        this.lastRx = rx;
+        this.lastRy = ry;
+
+        double tl = Math.max(model.helThickCm, 0.15);
+        double leg = Math.max(model.helLegCm, tl + 0.2);
+        int[] fc = paintTriple(model.paintFrameColor, "#CBD5E1", "#64748B", "#1E293B");
+        int[] bc = paintTriple(model.paintInfillColor, "#FBBF24", "#B45309", "#451A03");
+        int zBase = Color.parseColor("#94A3B8");
+        int zEdge = Color.parseColor("#0F172A");
+        List<Quad3D> quads = new ArrayList<>();
+        boolean inv = model.helAngleInverted;
+        double a = d.stepLen / 2.0;
+        double e = d.stepDepth / 2.0;
+
+        for (int i = 1; i <= n; i++) {
+            double zc = zOff - (d.stepX(i) + e);
+            double yTop = d.stepZ(i);
+            double fB = inv ? yTop - leg : yTop - tl;
+            double fT = inv ? yTop - leg + tl : yTop;
+            double yL = inv ? yTop - leg + tl : yTop - leg;
+            double yLt = inv ? yTop : yTop - tl;
+            for (ProjectModel.CutPiece seg : model.outerSegments) {
+                if (seg.contour2D == null || seg.contour2D.length < 3) continue;
+                addSolidXZ(quads, shiftPlan(seg.contour2D, zc), fB, fT, yMid, rx, ry, scale, cx, cy, fc[0], fc[1], fc[2]);
+            }
+            // Ala del angulo por las 4 orillas de afuera del peldaño.
+            double[][][] legs = {
+                    {{-a, e}, {a, e}, {a, e - tl}, {-a, e - tl}},
+                    {{-a, -e + tl}, {a, -e + tl}, {a, -e}, {-a, -e}},
+                    {{-a, -e}, {-a + tl, -e}, {-a + tl, e}, {-a, e}},
+                    {{a - tl, -e}, {a, -e}, {a, e}, {a - tl, e}}};
+            for (double[][] lg : legs) {
+                addSolidXZ(quads, shiftPlan(lg, zc), yL, yLt, yMid, rx, ry, scale, cx, cy, fc[0], fc[1], fc[2]);
+            }
+            // Interior (como en la helicoidal): por dentro de los angulos.
+            for (ProjectModel.CutPiece seg : model.innerSegments) {
+                double bd = Math.max(model.depthOf(seg), 0.3);
+                double[][] poly = seg.contour2D;
+                if (poly == null || poly.length < 3) {
+                    double dx = seg.x2 - seg.x1;
+                    double dy = seg.y2 - seg.y1;
+                    double len = Math.hypot(dx, dy);
+                    if (len < 0.1) continue;
+                    double hf = Math.max(model.faceOf(seg), 0.3) / 2.0;
+                    double nx = -dy / len * hf;
+                    double ny = dx / len * hf;
+                    poly = new double[][]{{seg.x1 + nx, seg.y1 + ny}, {seg.x2 + nx, seg.y2 + ny},
+                            {seg.x2 - nx, seg.y2 - ny}, {seg.x1 - nx, seg.y1 - ny}};
+                }
+                boolean flat = (seg.spec != null) ? seg.spec.solera : (seg.alt ? model.altSolera : model.infillSolera);
+                double z0;
+                double z1;
+                if (inv) {
+                    if (flat) {
+                        z1 = Math.max(yTop, fT + bd);
+                        z0 = z1 - bd;
+                    } else {
+                        z0 = fT;
+                        z1 = fT + bd;
+                    }
+                } else {
+                    z1 = flat ? yTop : yLt;
+                    z0 = z1 - bd;
+                }
+                addSolidXZ(quads, shiftPlan(poly, zc), z0, z1, yMid, rx, ry, scale, cx, cy, bc[0], bc[1], bc[2]);
+            }
+        }
+
+        // Zancas: una de cada lado (la cara corta arriba y abajo).
+        if (d.poly != null && d.poly.length >= 3) {
+            double cosA = Math.cos(Math.toRadians(d.angleDeg));
+            double sinA = Math.sin(Math.toRadians(d.angleDeg));
+            for (int sd = -1; sd <= 1; sd += 2) {
+                double xOut = sd * d.W / 2.0;
+                double xIn = sd * (d.W / 2.0 - d.b);
+                if (!d.channel) {
+                    addPrismRun(quads, d.poly, xIn, xOut, zOff, yMid, rx, ry, scale, cx, cy, zBase, zEdge);
+                    continue;
+                }
+                // Alma (cara larga) por fuera o por dentro, y las dos alas a lo largo de las orillas inclinadas.
+                double w0 = d.webOut ? xOut - sd * d.t : xIn;
+                double w1 = d.webOut ? xOut : xIn + sd * d.t;
+                addPrismRun(quads, d.poly, w0, w1, zOff, yMid, rx, ry, scale, cx, cy, zBase, zEdge);
+                int np = d.poly.length;
+                for (int k = 0; k < np; k++) {
+                    double[] pa = d.poly[k];
+                    double[] pb = d.poly[(k + 1) % np];
+                    double ex = pb[0] - pa[0];
+                    double ez = pb[1] - pa[1];
+                    double el = Math.hypot(ex, ez);
+                    if (el < 0.5 || Math.abs(ex) < 1e-6 || Math.abs(ez / ex - d.tanA) > 0.02) continue;
+                    double midX = (pa[0] + pb[0]) / 2.0;
+                    double midZ = (pa[1] + pb[1]) / 2.0;
+                    boolean top = midZ > d.zc0 + midX * d.tanA;
+                    double nx = top ? sinA : -sinA;
+                    double nz = top ? -cosA : cosA;
+                    double[][] fl = {pa, pb, {pb[0] + nx * d.t, pb[1] + nz * d.t}, {pa[0] + nx * d.t, pa[1] + nz * d.t}};
+                    addPrismRun(quads, fl, xIn, xOut, zOff, yMid, rx, ry, scale, cx, cy, zBase, zEdge);
+                }
+            }
+        }
+
+        drawZBuffered(canvas, quads, w, h);
+        String hud = zoomMode
+                ? String.format(Locale.US, "ZOOM x%.1f · 2 dedos = zoom · 1 dedo = mover", zoom)
+                : String.format(Locale.US, "Escalera recta | %d peldaños | %.0f° | 3D (%.0f°, %.0f°)",
+                n, d.angleDeg, rotX, rotY);
+        canvas.drawText(hud, 18f, 42f, textPaint);
+        Paint hp = new Paint(Paint.ANTI_ALIAS_FLAG);
+        hp.setColor(Color.parseColor("#38BDF8"));
+        hp.setTextSize(26f);
+        String low = "Altura " + LocalizationHelper.formatShortLength(H, model.unitSystem)
+                + " | Sube " + LocalizationHelper.formatShortLength(rise, model.unitSystem)
+                + " | Avanza " + LocalizationHelper.formatShortLength(d.going, model.unitSystem)
+                + " | Ancho " + LocalizationHelper.formatShortLength(d.W, model.unitSystem);
+        canvas.drawText(low, 18f, h - 22f, hp);
+    }
+
+    /** Pasa un contorno del peldaño (x, y) a planta (X, Z) con el centro del peldaño en Z = zc. */
+    private static double[][] shiftPlan(double[][] c, double zc) {
+        double[][] o = new double[c.length][];
+        for (int i = 0; i < c.length; i++) o[i] = new double[]{c[i][0], zc + c[i][1]};
+        return o;
+    }
+
+    /**
+     * Prisma de la zanca: contorno visto de lado {avance, altura} de x0 a x1 (a lo ancho de la escalera). El avance
+     * va hacia atras (z = zOff - avance).
+     */
+    private void addPrismRun(List<Quad3D> out, double[][] poly, double x0, double x1, double zOff, double yMid,
+                             double rx, double ry, float scale, float cx, float cy, int base, int edge) {
+        int n = poly.length;
+        if (n < 3) return;
+        double[][] p0 = new double[n][];
+        double[][] p1 = new double[n][];
+        double area = 0.0;
+        for (int i = 0; i < n; i++) {
+            p0[i] = project3DWithZ(x0, poly[i][1] - yMid, zOff - poly[i][0], rx, ry, scale, cx, cy);
+            p1[i] = project3DWithZ(x1, poly[i][1] - yMid, zOff - poly[i][0], rx, ry, scale, cx, cy);
+            int j = (i + 1) % n;
+            area += poly[i][0] * poly[j][1] - poly[j][0] * poly[i][1];
+        }
+        double sx = x1 >= x0 ? 1.0 : -1.0;
+        int c0 = lit(base, -sx, 0, 0);
+        int c1 = lit(base, sx, 0, 0);
+        if (n == 4) {
+            out.add(makeQuad(p0[0], p0[1], p0[2], p0[3], c0, edge));
+            out.add(makeQuad(p1[0], p1[1], p1[2], p1[3], c1, edge));
+        } else {
+            for (int i = 1; i + 1 < n; i++) {
+                out.add(makeQuad(p0[0], p0[i], p0[i + 1], p0[i + 1], c0, c0));
+                out.add(makeQuad(p1[0], p1[i], p1[i + 1], p1[i + 1], c1, c1));
+            }
+        }
+        double sg = area >= 0.0 ? 1.0 : -1.0;
+        for (int i = 0; i < n; i++) {
+            int j = (i + 1) % n;
+            double ex = poly[j][0] - poly[i][0];
+            double ez = poly[j][1] - poly[i][1];
+            if (Math.hypot(ex, ez) < 1e-6) continue;
+            // Normal hacia afuera en el plano de lado (avance, altura) -> mundo (avance va hacia -z).
+            double ox = ez * sg;
+            double oz = -ex * sg;
+            out.add(makeQuad(p0[i], p0[j], p1[j], p1[i], lit(base, 0, oz, -ox), edge));
+        }
     }
 
     /** Tramo recto de baranda entre dos postes: caras de lado y tapas (las tapas son los cortes contra los postes). */

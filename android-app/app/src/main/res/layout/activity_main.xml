@@ -679,6 +679,7 @@
             android:visibility="gone">
 
             <TextView
+                android:id="@+id/tvHelTitle"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:text="Escalera helicoidal: medidas (en cm)"
@@ -711,6 +712,102 @@
                 android:text="35"
                 android:textColor="#FFFFFF"
                 android:textColorHint="#64748B" />
+
+            <EditText
+                android:id="@+id/etStairHeight"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="4dp"
+                android:background="#1E293B"
+                android:hint="Altura de la escalera (cm)"
+                android:inputType="numberDecimal"
+                android:padding="8dp"
+                android:text="300"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#64748B" />
+
+            <LinearLayout
+                android:id="@+id/llStraightBlock"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <EditText
+                    android:id="@+id/etStairAngle"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="4dp"
+                    android:background="#1E293B"
+                    android:hint="Inclinación de la escalera (17° a 45°)"
+                    android:inputType="numberDecimal"
+                    android:padding="8dp"
+                    android:text="35"
+                    android:textColor="#FFFFFF"
+                    android:textColorHint="#64748B" />
+
+                <EditText
+                    android:id="@+id/etStairWidth"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="4dp"
+                    android:background="#1E293B"
+                    android:hint="Ancho de la escalera (cm)"
+                    android:inputType="numberDecimal"
+                    android:padding="8dp"
+                    android:text="90"
+                    android:textColor="#FFFFFF"
+                    android:textColorHint="#64748B" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Material de las zancas (canal en C o PTR de 6&quot; o más; siempre con la cara corta hacia arriba)"
+                    android:textColor="#E2E8F0"
+                    android:textSize="12sp"
+                    android:layout_marginTop="8dp" />
+
+                <Spinner
+                    android:id="@+id/spStringerType"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:background="#1E293B"
+                    android:layout_marginTop="4dp" />
+
+                <Spinner
+                    android:id="@+id/spStringerSize"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:background="#1E293B"
+                    android:layout_marginTop="4dp" />
+
+                <Spinner
+                    android:id="@+id/spStringerGauge"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:background="#1E293B"
+                    android:layout_marginTop="4dp" />
+
+                <Spinner
+                    android:id="@+id/spStringerWeb"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:background="#1E293B"
+                    android:layout_marginTop="4dp" />
+
+                <EditText
+                    android:id="@+id/etStringerPrice"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="4dp"
+                    android:background="#1E293B"
+                    android:hint="Precio del tramo (zancas)"
+                    android:inputType="numberDecimal"
+                    android:padding="8dp"
+                    android:text="0"
+                    android:textColor="#FFFFFF"
+                    android:textColorHint="#64748B" />
+            </LinearLayout>
 
             <EditText
                 android:id="@+id/etHelDiam"
@@ -808,6 +905,7 @@
                 android:textColor="#E2E8F0" />
 
             <TextView
+                android:id="@+id/tvHelFrontLabel"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:text="Cara lateral del escalón (extremo más ancho)"
@@ -832,6 +930,7 @@
                 android:layout_marginTop="6dp" />
 
             <TextView
+                android:id="@+id/tvHelLinkTitle"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:text="Unión entre escalones"
@@ -905,6 +1004,7 @@
             </LinearLayout>
 
             <TextView
+                android:id="@+id/tvHelRailTitle"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:text="Pasamanos de la escalera"
