@@ -467,6 +467,8 @@ public class ProjectModel {
     public String stairAnchorSkip = "";
     /** Escalera recta, barandal (postes sobre la zanca, barandas y pasamanos): 1 = izquierdo, 2 = derecho, 3 = los dos. */
     public int stairRailSide = 2;
+    /** Postes de anclaje del lado derecho (0 = los mismos que del izquierdo, stairAnchorCount). */
+    public int stairAnchorCountR = 0;
     /** Postes horizontales a la pared (pincel con linea horizontal): largo de la zanca a la pared (cm). */
     public double stairHPostLenCm = 20.0;
     /** Zanca central quebrada: lo que sigue en horizontal atras del ultimo peldaño (cm). */

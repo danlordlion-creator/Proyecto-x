@@ -281,6 +281,11 @@ public class MainActivity extends AppCompatActivity {
     private View llStairAnchorSide;
     /** Escalera recta: se toco el pasamanos (los botones de cantidad son del pasamanos). */
     private boolean stairRailPicked = false;
+    /**
+     * Escaleras: pieza que se toco en la vista (Workshop3DView.P_*) y su dato (peldaño, lado + 2 o grupo del pincel).
+     * Se resalta y los botones de cantidad son de ella. 0 = nada elegido (lo de siempre).
+     */
+    private int pickSel = 0, pickSelAux = 0;
     private ProjectModel.InfillType lastStairInfill = null;
     /** Gestor de proyectos: proyecto activo. */
     private TextView tvActiveProject;
@@ -591,6 +596,10 @@ public class MainActivity extends AppCompatActivity {
             tvBrushStrokeLabel.setText("Barrotes del peldaño (" + tn + "):");
             tvStrokeCount.setText(String.valueOf(model.infillCount));
             tvTiltAngle.setText(String.format(Locale.US, "%+.0f°", model.helBarTiltDeg));
+            if (pickTurn() && pickLabel() != null) {
+                tvBrushStrokeLabel.setText(pickLabel());
+                tvStrokeCount.setText(pickCountText());
+            }
             if (railTurn()) {
                 tvBrushStrokeLabel.setText(straightAngleTurn() ? "Pasamanos (máx. 2) | inclinación:"
                         : "Pasamanos (uno de cada lado = 2):");
@@ -686,7 +695,8 @@ public class MainActivity extends AppCompatActivity {
         // Pincel / Borrar / Limpiar: no en la escalera helicoidal ni mientras se maneja la parrilla (en la escalera
         // recta el pincel dibuja postes verticales y Borrar quita postes).
         boolean straight = model.shape.isStraightStair();
-        llBrushRow.setVisibility((hel && !straight) || grill ? View.GONE : View.VISIBLE);
+        // (Helicoidal: solo el pincel, para dibujar el relleno sobre los peldaños.)
+        llBrushRow.setVisibility(grill ? View.GONE : View.VISIBLE);
         // Borrar: solo si hay algo que borrar (postes del pincel o de la plantilla automatica); Limpiar: si hay grupos
         // dibujados o postes borrados que se pueden recuperar.
         boolean autoPieces = false;
@@ -704,8 +714,9 @@ public class MainActivity extends AppCompatActivity {
             autoPieces = straightHasFloorPosts();
             autoDeleted = model.stairAnchorSkip != null && !model.stairAnchorSkip.isEmpty();
         }
-        btnDeletePost.setVisibility(strokes || autoPieces || deleting ? View.VISIBLE : View.GONE);
-        findViewById(R.id.btnClearBrush).setVisibility(strokes || autoDeleted ? View.VISIBLE : View.GONE);
+        btnDeletePost.setVisibility((strokes || autoPieces || deleting) && !(hel && !straight) ? View.VISIBLE : View.GONE);
+        findViewById(R.id.btnClearBrush).setVisibility((strokes || autoDeleted) && !(hel && !straight)
+                ? View.VISIBLE : View.GONE);
         // Poste largo / corto e intercalado: solo para dibujar con el pincel.
         llPostRow.setVisibility(hel || grill ? View.GONE : View.VISIBLE);
         // Renglon de grupo e inclinacion.
@@ -717,6 +728,13 @@ public class MainActivity extends AppCompatActivity {
         // Solera de las patas: no se inclina (su boton de distancia al piso va en el renglon de distancia).
         boolean tiltUse = (hel && !stairPostTurn()) || grill || doorTurn || stairFrameTiltTurn()
                 || (strokes && !skirt && !(s != null && s.postMode == 3 && model.shape.isStair()));
+        if (pickTurn()) {
+            // Pieza elegida en la escalera: la cantidad es de ella (si tiene); la inclinacion solo para los barrotes
+            // de los peldaños (o la escalera recta sin relleno, con el pasamanos).
+            boolean stepSel = pickSel == Workshop3DView.P_STEP || pickSel == Workshop3DView.P_INFILL;
+            countUse = pickHasCount() && !(stepSel && straightAngleTurn());
+            tiltUse = stepSel || (pickSel == Workshop3DView.P_HAND && straightAngleTurn());
+        }
         int cv = countUse ? View.VISIBLE : View.GONE;
         btnStrokeMinus.setVisibility(cv);
         btnStrokePlus.setVisibility(cv);
@@ -849,6 +867,7 @@ public class MainActivity extends AppCompatActivity {
                 return;
             }
             model.stairAnchorCount = next;
+            model.stairAnchorCountR = 0;
             model.stairAnchorSkip = "";
             recalculateAll();
             return;
@@ -1533,9 +1552,8 @@ public class MainActivity extends AppCompatActivity {
     private void enableBrush(boolean on) {
         if (on) {
             stairRailPicked = false;
-            if (!model.shape.isStraightStair()) selectBrushInfillSilently();
-            // Para dibujar se regresa a la vista general (sin zoom).
-            workshop3DView.setZoomMode(false);
+            if (!model.shape.isStepStair()) selectBrushInfillSilently();
+            clearPick();
         }
         workshop3DView.setBrushMode(on, this::recalculateAll);
         recalculateAll();
@@ -1549,7 +1567,7 @@ public class MainActivity extends AppCompatActivity {
             boolean autoInfill = model.infillType != ProjectModel.InfillType.CUSTOM_BRUSH
                     && model.infillType != ProjectModel.InfillType.NONE && model.customStrokes.isEmpty();
             if (!autoInfill && !model.shape.isStraightStair()) selectBrushInfillSilently();
-            workshop3DView.setZoomMode(false);
+            clearPick();
         }
         workshop3DView.setDeletePostMode(next, this::recalculateAll);
         recalculateAll();
@@ -1572,15 +1590,9 @@ public class MainActivity extends AppCompatActivity {
             workshop3DView.setPresetView(-12f, 75f);
         });
 
-        btnZoom3D.setOnClickListener(v -> {
-            boolean on = !workshop3DView.isZoomMode();
-            workshop3DView.setZoomMode(on);
-            syncZoomButton();
-            if (on) {
-                Toast.makeText(this, "Zoom: separa o junta dos dedos para acercar o alejar; desliza un dedo para moverte. "
-                        + "Toca otra vez el botón para volver a la vista general.", Toast.LENGTH_LONG).show();
-            }
-        });
+        // Ya no hay boton de zoom: con dos dedos se acerca, aleja y mueve el dibujo en cualquier momento (tambien con
+        // el pincel o borrando). Los botones de vista regresan a la vista general.
+        btnZoom3D.setVisibility(View.GONE);
 
         btnToggleBrush.setOnClickListener(v -> enableBrush(!workshop3DView.isBrushMode()));
         btnDeletePost.setOnClickListener(v -> toggleDeletePostMode());
@@ -1606,17 +1618,17 @@ public class MainActivity extends AppCompatActivity {
             Toast.makeText(this, opt == 1 ? "Barandal del lado izquierdo" : "Barandal del lado derecho",
                     Toast.LENGTH_SHORT).show();
         });
-        workshop3DView.setOnRailTouched(() -> {
-            // Tocar el pasamanos: el boton de cantidad pasa a ser del pasamanos (uno de cada lado = 2).
-            stairRailPicked = true;
-            syncStrokeControls();
-        });
+        // Escaleras: tocar una pieza la elige (se resalta y los botones de cantidad son de ella); dos toques rapidos
+        // abren el menu rapido con sus casillas. El pincel sobre un peldaño pone su relleno.
+        workshop3DView.setOnPick(this::onStairPick);
+        workshop3DView.setOnStepInfill(this::applyStepInfill);
 
         findViewById(R.id.btnStrokeMinus).setOnClickListener(v -> {
             if (grillTurn()) {
                 changeGrillBars(-1);
                 return;
             }
+            if (pickCount(-1)) return;
             if (railTurn()) {
                 changeStairRailCount(-1);
                 return;
@@ -1645,6 +1657,7 @@ public class MainActivity extends AppCompatActivity {
                 changeGrillBars(1);
                 return;
             }
+            if (pickCount(1)) return;
             if (railTurn()) {
                 changeStairRailCount(1);
                 return;
@@ -2032,7 +2045,9 @@ public class MainActivity extends AppCompatActivity {
      */
     /** Escalera recta con el pincel encendido y un grupo de postes verticales en turno: −/+ son de ese grupo. */
     private boolean stairPostTurn() {
-        if (!model.shape.isStraightStair() || !workshop3DView.isBrushMode()) return false;
+        if (!model.shape.isStraightStair()) return false;
+        boolean picked = pickTurn() && (pickSel == Workshop3DView.P_VPOST || pickSel == Workshop3DView.P_HPOST);
+        if (!workshop3DView.isBrushMode() && !picked) return false;
         ProjectModel.CustomStroke s = activeStroke();
         return s != null && (s.cubeFace == StraightStair.STROKE_VPOST || s.cubeFace == StraightStair.STROKE_HPOST);
     }
@@ -2114,7 +2129,351 @@ public class MainActivity extends AppCompatActivity {
     /** Escalera recta: los botones de cantidad son del pasamanos (pantalla inicial, o despues de tocarlo). */
     private boolean railTurn() {
         if (!model.shape.isStraightStair() || workshop3DView.isBrushMode() || workshop3DView.isDeletePostMode()) return false;
+        if (pickSel != 0) return pickSel == Workshop3DView.P_HAND;
         return stairRailPicked || model.infillType == ProjectModel.InfillType.NONE;
+    }
+
+    // ------------------------------------------------------------------
+    // Escaleras: piezas que se tocan en la vista (elegir, cantidades, pincel en el peldaño y menu rapido)
+    // ------------------------------------------------------------------
+
+    /** Hay una pieza de la escalera elegida y los botones de cantidad son de ella. */
+    private boolean pickTurn() {
+        return pickSel != 0 && model.shape.isStepStair() && !workshop3DView.isBrushMode()
+                && !workshop3DView.isDeletePostMode();
+    }
+
+    private void clearPick() {
+        pickSel = 0;
+        pickSelAux = 0;
+        workshop3DView.setHighlight(null);
+    }
+
+    /** Toque (o doble toque) sobre una pieza de la escalera. */
+    private void onStairPick(int kind, int aux, boolean dbl) {
+        if (kind == 0) {
+            clearPick();
+            syncStrokeControls();
+            return;
+        }
+        // Se elige la pieza: se resalta (todas las que cambian juntas) y los botones de cantidad son de ella.
+        pickSel = kind;
+        pickSelAux = aux;
+        stairRailPicked = false;
+        if ((kind == Workshop3DView.P_VPOST || kind == Workshop3DView.P_HPOST) && aux < model.customStrokes.size()) {
+            model.activeStrokeIndex = aux;
+        }
+        workshop3DView.setHighlight(highlightFor(kind, aux));
+        syncStrokeControls();
+        if (dbl) openQuickMenu(kind);
+    }
+
+    /** Lo que se resalta al elegir una pieza. */
+    private int[][] highlightFor(int kind, int aux) {
+        switch (kind) {
+            case Workshop3DView.P_STEP:
+            case Workshop3DView.P_INFILL:
+                // Los barrotes cambian en todos los peldaños.
+                return new int[][]{{Workshop3DView.P_INFILL, -1}, {Workshop3DView.P_STEP, aux}};
+            case Workshop3DView.P_ANCHOR:
+            case Workshop3DView.P_PLATE:
+                return new int[][]{{Workshop3DView.P_ANCHOR, aux}, {Workshop3DView.P_PLATE, aux}};
+            case Workshop3DView.P_VPOST:
+            case Workshop3DView.P_HPOST:
+                return new int[][]{{kind, aux}};
+            case Workshop3DView.P_STRINGER:
+            case Workshop3DView.P_TRI:
+                // Las zancas toman la misma informacion (las dos), con sus triangulos.
+                return new int[][]{{Workshop3DView.P_STRINGER, -1}, {Workshop3DView.P_TRI, -1}};
+            default:
+                return new int[][]{{kind, -1}};
+        }
+    }
+
+    /** La pieza elegida tiene cantidad (botones - / +). */
+    private boolean pickHasCount() {
+        switch (pickSel) {
+            case Workshop3DView.P_RPOST:
+            case Workshop3DView.P_BAR:
+            case Workshop3DView.P_ANCHOR:
+            case Workshop3DView.P_PLATE:
+            case Workshop3DView.P_VPOST:
+            case Workshop3DView.P_HPOST:
+            case Workshop3DView.P_STEP:
+            case Workshop3DView.P_INFILL:
+                return true;
+            case Workshop3DView.P_HAND:
+                return model.shape.isStraightStair();
+            default:
+                return false;
+        }
+    }
+
+    /** Botones de cantidad con una pieza elegida; false = que sigan lo de siempre (barrotes o grupo del pincel). */
+    private boolean pickCount(int dir) {
+        if (!pickTurn()) return false;
+        switch (pickSel) {
+            case Workshop3DView.P_RPOST:
+                if (model.straightData != null && model.straightData.central()) {
+                    Toast.makeText(this, "Con la zanca central los postes del barandal van solo en los peldaños",
+                            Toast.LENGTH_SHORT).show();
+                    return true;
+                }
+                if (dir > 0 && model.shape.isStraightStair() && model.helMidPosts >= 6) {
+                    Toast.makeText(this, "Ya no caben más postes entre peldaños", Toast.LENGTH_SHORT).show();
+                    return true;
+                }
+                findViewById(dir > 0 ? R.id.btnHelMidPlus : R.id.btnHelMidMinus).performClick();
+                return true;
+            case Workshop3DView.P_BAR:
+                findViewById(dir > 0 ? R.id.btnHelBarsPlus : R.id.btnHelBarsMinus).performClick();
+                return true;
+            case Workshop3DView.P_HAND:
+                if (model.shape.isStraightStair()) changeStairRailCount(dir);
+                return true;
+            case Workshop3DView.P_ANCHOR:
+            case Workshop3DView.P_PLATE:
+                changeAnchorSide(pickSelAux - 2, dir);
+                return true;
+            case Workshop3DView.P_VPOST:
+            case Workshop3DView.P_HPOST:
+                if (pickSelAux < model.customStrokes.size()) model.activeStrokeIndex = pickSelAux;
+                return false; // grupo del pincel en turno
+            case Workshop3DView.P_STEP:
+            case Workshop3DView.P_INFILL:
+                return false; // barrotes de los peldaños
+            default:
+                return true;
+        }
+    }
+
+    /** Titulo del renglon de cantidad con la pieza elegida (null = el de siempre). */
+    private String pickLabel() {
+        switch (pickSel) {
+            case Workshop3DView.P_RPOST: return "Postes del barandal por peldaño:";
+            case Workshop3DView.P_BAR: return "Barandas (soleras) entre postes:";
+            case Workshop3DView.P_ANCHOR:
+            case Workshop3DView.P_PLATE:
+                return "Postes de anclaje (lado " + StraightStair.sideName(pickSelAux - 2) + "):";
+            case Workshop3DView.P_STRINGER:
+            case Workshop3DView.P_TRI: return "Zancas (2 toques = menú):";
+            case Workshop3DView.P_LANDING: return "Descanso (2 toques = menú):";
+            case Workshop3DView.P_POLE: return "Poste central (2 toques = menú):";
+            case Workshop3DView.P_LINK: return "Postes de unión (2 toques = menú):";
+            case Workshop3DView.P_LPOST: return "Postes del descanso (2 toques = menú):";
+            default: return null;
+        }
+    }
+
+    private String pickCountText() {
+        switch (pickSel) {
+            case Workshop3DView.P_RPOST: {
+                HelicalRail.Data rd = model.helRailData;
+                int mid = model.shape.isHelical() && rd != null && rd.railOn ? rd.midPosts : model.helMidPosts;
+                if (model.straightData != null && model.straightData.central()) mid = 0;
+                return String.valueOf(1 + mid);
+            }
+            case Workshop3DView.P_BAR: {
+                HelicalRail.Data rd = model.helRailData;
+                return String.valueOf(model.shape.isHelical() && rd != null && rd.railOn ? rd.barRows : model.helRailBars);
+            }
+            case Workshop3DView.P_ANCHOR:
+            case Workshop3DView.P_PLATE: {
+                int side = pickSelAux - 2;
+                int c = side > 0 && model.stairAnchorCountR > 0 ? model.stairAnchorCountR : model.stairAnchorCount;
+                return String.valueOf(Math.max(1, c));
+            }
+            default:
+                return "";
+        }
+    }
+
+    /** Postes de anclaje de un solo lado (el que se toco): cada lado puede llevar otra cantidad. */
+    private void changeAnchorSide(int side, int dir) {
+        if (!model.shape.isStraightStair() || side == 0) return;
+        int maxA = model.straightData != null ? model.straightData.anchorMax : 2;
+        int left = Math.max(1, model.stairAnchorCount);
+        int right = Math.max(1, model.stairAnchorCountR > 0 ? model.stairAnchorCountR : model.stairAnchorCount);
+        int cur = side < 0 ? left : right;
+        int next = cur + dir;
+        if (next < 1 || next > maxA) {
+            Toast.makeText(this, next < 1 ? "Mínimo 1 poste de ese lado"
+                    : "Ya no caben más postes de anclaje de ese lado", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (side < 0) {
+            model.stairAnchorCountR = right;
+            model.stairAnchorCount = next;
+        } else {
+            model.stairAnchorCountR = next;
+        }
+        // Los que se habian borrado de ese lado regresan (se reparten de nuevo).
+        String skip = model.stairAnchorSkip == null ? "" : model.stairAnchorSkip;
+        StringBuilder keep = new StringBuilder();
+        for (String part : skip.split(";")) {
+            if (part.isEmpty() || part.startsWith(side + ":")) continue;
+            keep.append(part).append(';');
+        }
+        model.stairAnchorSkip = keep.toString();
+        recalculateAll();
+    }
+
+    /**
+     * Pincel sobre un peldaño: pone el relleno de los peldaños (con el material del relleno). A lo largo del fondo =
+     * barrotes verticales, a lo largo del peldaño = horizontales; si ya habia del otro sentido, queda en cruz.
+     */
+    private void applyStepInfill(boolean alongDepth) {
+        ProjectModel.InfillType want = alongDepth ? ProjectModel.InfillType.VERTICAL : ProjectModel.InfillType.HORIZONTAL;
+        ProjectModel.InfillType cur = model.infillType;
+        ProjectModel.InfillType next = want;
+        if ((cur == ProjectModel.InfillType.VERTICAL && want == ProjectModel.InfillType.HORIZONTAL)
+                || (cur == ProjectModel.InfillType.HORIZONTAL && want == ProjectModel.InfillType.VERTICAL)
+                || cur == ProjectModel.InfillType.CROSS_HV) {
+            next = ProjectModel.InfillType.CROSS_HV;
+        }
+        int idx = -1;
+        for (int i = 0; i < infillOpts.length; i++) if (infillOpts[i] == next) idx = i;
+        if (idx < 0) return;
+        if (next == cur) {
+            Toast.makeText(this, "Los peldaños ya tienen ese relleno: usa - / + para la cantidad", Toast.LENGTH_SHORT).show();
+        } else {
+            spInfillType.setSelection(idx);
+            Toast.makeText(this, next == ProjectModel.InfillType.CROSS_HV ? "Relleno en cruz en los peldaños"
+                    : alongDepth ? "Relleno a lo largo del fondo del peldaño" : "Relleno a lo largo del peldaño",
+                    Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    // ---- Menu rapido (dos toques sobre una pieza): sus casillas, sin buscarlas en la pantalla ----
+
+    /** Casillas que le tocan a cada pieza (las mismas de la pantalla; se pasan al menu y regresan al cerrarlo). */
+    private int[] quickIds(int kind) {
+        switch (kind) {
+            case Workshop3DView.P_STEP:
+            case Workshop3DView.P_INFILL:
+                return new int[]{R.id.etHelRise, R.id.etHelTreadWide, R.id.etStairHeight, R.id.spStairAngleType,
+                        R.id.spStairAngleSize, R.id.spStairAngleGauge, R.id.cbHelInverted, R.id.tvHelFrontLabel,
+                        R.id.spHelFront, R.id.llInfillSection, R.id.llPaintFrame};
+            case Workshop3DView.P_STRINGER:
+            case Workshop3DView.P_TRI:
+                return new int[]{R.id.llStraightBlock};
+            case Workshop3DView.P_LANDING:
+                return new int[]{R.id.llStraightBlock, R.id.llInfillSection};
+            case Workshop3DView.P_RPOST:
+            case Workshop3DView.P_HAND:
+            case Workshop3DView.P_BAR:
+                return new int[]{R.id.tvHelRailTitle, R.id.cbHelRail, R.id.llHelRailBlock};
+            case Workshop3DView.P_ANCHOR:
+            case Workshop3DView.P_VPOST:
+            case Workshop3DView.P_HPOST:
+            case Workshop3DView.P_PLATE:
+            case Workshop3DView.P_LPOST:
+                return new int[]{R.id.llPostBlock, R.id.llPlateBlock};
+            case Workshop3DView.P_POLE:
+                return new int[]{R.id.etHelDiam, R.id.etHelPoleLen, R.id.etHelPoleTop, R.id.etHelPolePrice,
+                        R.id.llPaintPole, R.id.llPlateBlock};
+            case Workshop3DView.P_LINK:
+                return new int[]{R.id.tvHelLinkTitle, R.id.cbHelLink, R.id.llHelLinkMat};
+            default:
+                return new int[0];
+        }
+    }
+
+    private static String quickTitle(int kind) {
+        switch (kind) {
+            case Workshop3DView.P_STEP:
+            case Workshop3DView.P_INFILL: return "Peldaños";
+            case Workshop3DView.P_STRINGER:
+            case Workshop3DView.P_TRI: return "Zancas";
+            case Workshop3DView.P_LANDING: return "Descanso";
+            case Workshop3DView.P_RPOST:
+            case Workshop3DView.P_HAND:
+            case Workshop3DView.P_BAR: return "Pasamanos y barandal";
+            case Workshop3DView.P_POLE: return "Poste central";
+            case Workshop3DView.P_LINK: return "Postes de unión";
+            default: return "Postes y placas";
+        }
+    }
+
+    private android.app.Dialog quickDialog;
+
+    /** Abre abajo un menu con las casillas de la pieza; la escalera queda arriba con la pieza resaltada. */
+    private void openQuickMenu(int kind) {
+        int[] ids = quickIds(kind);
+        if (ids.length == 0 || quickDialog != null) return;
+        // Que se mueve: la casilla (con su titulo, si es campo con titulo) o el bloque; tambien el titulo suelto de
+        // arriba de una lista (texto sin id).
+        final List<View> moved = new ArrayList<>();
+        for (int id : ids) {
+            View v = findViewById(id);
+            if (v == null) continue;
+            for (View[] pr : labeledFields) if (pr[0] == v) v = pr[1];
+            android.view.ViewGroup par = (android.view.ViewGroup) v.getParent();
+            if (par == null) continue;
+            int at = par.indexOfChild(v);
+            if (v instanceof Spinner && at > 0) {
+                View prev = par.getChildAt(at - 1);
+                if (prev instanceof TextView && !(prev instanceof Button) && !(prev instanceof EditText)
+                        && prev.getId() == View.NO_ID && !moved.contains(prev)) moved.add(prev);
+            }
+            if (!moved.contains(v)) moved.add(v);
+        }
+        if (moved.isEmpty()) return;
+        final List<Object[]> home = new ArrayList<>(); // {padre, posicion, vista}
+        for (View v : moved) {
+            android.view.ViewGroup par = (android.view.ViewGroup) v.getParent();
+            home.add(new Object[]{par, par.indexOfChild(v), v});
+        }
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (12 * getResources().getDisplayMetrics().density);
+        box.setPadding(pad, pad, pad, pad);
+        TextView title = new TextView(this);
+        title.setText(quickTitle(kind) + " (cambia y se ve al momento)");
+        title.setTextColor(android.graphics.Color.parseColor("#FACC15"));
+        title.setTextSize(16f);
+        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        box.addView(title);
+        for (View v : moved) {
+            ((android.view.ViewGroup) v.getParent()).removeView(v);
+            box.addView(v, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT));
+        }
+        Button done = new Button(this);
+        done.setText("Listo");
+        box.addView(done);
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.setBackgroundColor(android.graphics.Color.parseColor("#0F172A"));
+        sv.addView(box);
+        final android.app.Dialog dlg = new android.app.Dialog(this);
+        dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        dlg.setContentView(sv);
+        done.setOnClickListener(v -> dlg.dismiss());
+        dlg.setOnDismissListener(di -> {
+            // Todo regresa a su lugar en la pantalla (en el mismo orden).
+            for (View v : moved) {
+                android.view.ViewParent pp = v.getParent();
+                if (pp instanceof android.view.ViewGroup) ((android.view.ViewGroup) pp).removeView(v);
+            }
+            java.util.Collections.sort(home, (x, y) -> Integer.compare((Integer) x[1], (Integer) y[1]));
+            for (Object[] h : home) {
+                android.view.ViewGroup par = (android.view.ViewGroup) h[0];
+                int at = Math.min((Integer) h[1], par.getChildCount());
+                par.addView((View) h[2], at);
+            }
+            quickDialog = null;
+            recalculateAll();
+        });
+        android.view.Window win = dlg.getWindow();
+        if (win != null) {
+            win.setGravity(android.view.Gravity.BOTTOM);
+            win.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    (int) (getResources().getDisplayMetrics().heightPixels * 0.55));
+            win.setDimAmount(0.15f);
+        }
+        quickDialog = dlg;
+        dlg.show();
+        recalculateAll();
     }
 
     private boolean straightAngleTurn() {
@@ -2151,7 +2510,16 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /** Muestra u oculta lo que la plantilla activa no usa (en la escalera helicoidal solo queda lo que se ocupa). */
+    private ProjectModel.ShapeType pickShape = null;
+
     private void applyShapeVisibility() {
+        if (model.shape != pickShape) {
+            // Otra plantilla: lo que se habia elegido en la vista ya no aplica.
+            pickShape = model.shape;
+            pickSel = 0;
+            pickSelAux = 0;
+            if (workshop3DView != null) workshop3DView.setHighlight(null);
+        }
         boolean hel = model.shape.isStepStair();
         boolean helOnly = model.shape.isHelical();
         boolean straight = model.shape.isStraightStair();
@@ -2657,7 +3025,9 @@ public class MainActivity extends AppCompatActivity {
         syncStrokeControls();
         if (model.shape.isStraightStair()) {
             int maxA = model.straightData != null ? model.straightData.anchorMax : 2;
-            tvPostCount.setText(String.valueOf(Math.max(1, Math.min(maxA, model.stairAnchorCount))));
+            int cl = Math.max(1, Math.min(maxA, model.stairAnchorCount));
+            int cr = Math.max(1, Math.min(maxA, model.stairAnchorCountR > 0 ? model.stairAnchorCountR : model.stairAnchorCount));
+            tvPostCount.setText(cl == cr ? String.valueOf(cl) : cl + " / " + cr);
         }
         if (model.shape.isStair()) {
             tvPostCount.setText(String.valueOf(model.anchorPostsN));

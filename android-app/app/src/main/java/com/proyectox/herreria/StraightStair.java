@@ -1119,6 +1119,46 @@ final class StraightStair {
     }
 
     /** Posiciones (avance del centro) de 'cnt' postes repartidos parejo del 2o peldaño al penultimo. */
+    /**
+     * Posiciones (avance) repartidas con el mismo espacio entre el centro del 2o peldaño y el del penultimo; xa0 =
+     * donde puede empezar (la zanca ya tiene altura para el poste). Ya no se redondean al peldaño mas cercano (por eso
+     * quedaban disparejos).
+     */
+    private static double[] spreadFrom(Data d, int cnt, double xa0) {
+        int ka = Math.min(2, d.n);
+        int kb = Math.max(ka, d.n - 1);
+        double xa = Math.max(d.stepX(ka) + d.stepDepth / 2.0, xa0);
+        double xb = Math.max(xa, d.stepX(kb) + d.stepDepth / 2.0);
+        double[] out = new double[Math.max(1, cnt)];
+        for (int i = 0; i < out.length; i++) out[i] = out.length == 1 ? xa : xa + i * (xb - xa) / (out.length - 1);
+        return out;
+    }
+
+    /** Peldaño mas cercano a un avance (para los datos del PDF). */
+    private static int stepAt(Data d, double X) {
+        int best = 1;
+        double bd = Double.MAX_VALUE;
+        for (int k = 1; k <= d.n; k++) {
+            double c = d.stepX(k) + d.stepDepth / 2.0;
+            if (Math.abs(c - X) < bd) {
+                bd = Math.abs(c - X);
+                best = k;
+            }
+        }
+        return best;
+    }
+
+    /** Primer avance donde la zanca ya queda alta para un poste al piso (sobre su placa, al menos 15 cm). */
+    private static double firstTall(Data d, int s, double along, double t) {
+        double need = d.floor + t + 15.0;
+        for (double X = 0.0; X <= d.run; X += 1.0) {
+            double z0 = underZ(d, s, X - along / 2.0);
+            double z1 = underZ(d, s, X + along / 2.0);
+            if (!Double.isNaN(z0) && !Double.isNaN(z1) && Math.min(z0, z1) >= need) return X;
+        }
+        return d.run;
+    }
+
     private static double[] spread(Data d, int cnt) {
         int ka = Math.min(2, d.n);
         int kb = Math.max(ka, d.n - 1);
@@ -1141,11 +1181,14 @@ final class StraightStair {
         int kb = Math.max(ka, d.n - 1);
         double span = d.stepX(kb) - d.stepX(ka);
         d.anchorMax = Math.max(1, (int) Math.floor(span / (along + 5.0)) + 1);
-        int cnt = Math.max(1, Math.min(d.anchorMax, m.stairAnchorCount));
-        double[] xs = spread(d, cnt);
         List<Double> lens = new ArrayList<>();
         String skip = m.stairAnchorSkip == null ? "" : m.stairAnchorSkip;
         for (int s : sides) {
+            // Cantidad de cada lado (el derecho puede llevar otra); repartidos parejo desde donde la zanca ya tiene
+            // altura para el poste.
+            int want = s > 0 && m.stairAnchorCountR > 0 ? m.stairAnchorCountR : m.stairAnchorCount;
+            int cnt = Math.max(1, Math.min(d.anchorMax, want));
+            double[] xs = spreadFrom(d, cnt, firstTall(d, s, along, t));
             for (int i = 0; i < xs.length; i++) {
                 int num = i + 1 + d.memberOff;
                 if (skip.contains(s + ":" + num + ";")) continue;
@@ -1200,19 +1243,14 @@ final class StraightStair {
             if (si == act) m.maxAllowedCopiesForActiveStroke = maxV;
             int s = st.stairSide < 0 ? -1 : 1;
             int cnt = Math.max(1, Math.min(maxV, st.copies));
-            int ka = Math.min(2, d.n);
-            int kb = Math.max(ka, d.n - 1);
-            List<Integer> ks = new ArrayList<>();
-            for (int i = 0; i < cnt; i++) {
-                int k = cnt == 1 ? ka : (int) Math.round(ka + i * (double) (kb - ka) / (cnt - 1));
-                if (!ks.contains(k)) ks.add(k);
-            }
-            for (int i = 0; i < ks.size(); i++) {
+            // Repartidos con el mismo espacio, desde donde la zanca ya tiene altura para el poste.
+            double[] xs = spreadFrom(d, cnt, firstTall(d, s, along, t));
+            for (int i = 0; i < xs.length; i++) {
                 int member = i + 1 + d.memberOff;
                 if (st.skippedIndices.contains(member)) continue;
-                int k = ks.get(i);
-                // A la par del peldaño: baja de la parte de abajo de la zanca (no del peldaño) hasta el piso.
-                double X = d.stepX(k) + d.stepDepth / 2.0;
+                double X = xs[i];
+                int k = stepAt(d, X);
+                // Baja de la parte de abajo de la zanca (no del peldaño) hasta el piso.
                 double x0 = X - along / 2.0;
                 double x1 = X + along / 2.0;
                 double zf = underZ(d, s, x0);
@@ -1267,19 +1305,14 @@ final class StraightStair {
             if (si == act) m.maxAllowedCopiesForActiveStroke = maxV;
             int s = st.stairSide < 0 ? -1 : 1;
             int cnt = Math.max(1, Math.min(maxV, st.copies));
-            int ka = Math.min(2, d.n);
-            int kb = Math.max(ka, d.n - 1);
-            List<Integer> ks = new ArrayList<>();
-            for (int i = 0; i < cnt; i++) {
-                int k = cnt == 1 ? ka : (int) Math.round(ka + i * (double) (kb - ka) / (cnt - 1));
-                if (!ks.contains(k)) ks.add(k);
-            }
+            // Repartidos con el mismo espacio entre el 2o peldaño y el penultimo.
+            double[] xs = spreadFrom(d, cnt, 0.0);
             double face = d.central() ? s * d.b / 2.0 : s * d.W / 2.0;
-            for (int i = 0; i < ks.size(); i++) {
+            for (int i = 0; i < xs.length; i++) {
                 int member = i + 1 + d.memberOff;
                 if (st.skippedIndices.contains(member)) continue;
-                int k = ks.get(i);
-                double X = d.stepX(k) + d.stepDepth / 2.0;
+                double X = xs[i];
+                int k = stepAt(d, X);
                 double top = underZ(d, s, X);
                 if (Double.isNaN(top)) continue;
                 double zc = d.zc0 + X * d.tanA;
@@ -1427,7 +1460,8 @@ final class StraightStair {
         double railH = Math.max(30.0, Math.min(150.0, m.helRailHeightCm));
         d.railH = railH;
         // Peldaños encima de la zanca: los postes asientan en la orilla del peldaño (entre peldaños no hay donde).
-        int mid = d.onTop() ? 0 : Math.max(0, Math.min(6, m.helMidPosts));
+        // (Zanca central: entre peldaños no hay donde asentar postes; zancas a los lados: sobre la zanca.)
+        int mid = d.central() ? 0 : Math.max(0, Math.min(6, m.helMidPosts));
         int rowsN = Math.max(0, Math.min(10, m.helRailBars));
         double cosA = Math.cos(Math.toRadians(d.angleDeg));
         int n = d.n;
@@ -1472,8 +1506,9 @@ final class StraightStair {
                         tf = d.stepZ(k) + railH - hv;
                         tb = tf;
                     }
-                    double bf = d.onTop() ? d.stepZ(k) : d.topZ(x0);
-                    double bb = d.onTop() ? d.stepZ(k) : d.topZ(x1);
+                    // Los de la esquina asientan en el peldaño (si va encima de la zanca); los intermedios, en la zanca.
+                    double bf = d.onTop() && corner ? d.stepZ(k) : d.topZ(x0);
+                    double bb = d.onTop() && corner ? d.stepZ(k) : d.topZ(x1);
                     Solid p = new Solid();
                     p.kind = K_RPOST;
                     p.side = s;

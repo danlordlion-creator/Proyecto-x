@@ -120,7 +120,112 @@ public class Workshop3DView extends View {
         int edgeColor;
         /** null = se dibujan los 4 bordes; si no, solo los marcados (arista i = vertice i -> i+1). */
         boolean[] edgeMask;
+        /** Pieza a la que pertenece (para tocarla y resaltarla); 0 = ninguna. */
+        int pick;
     }
+
+    // ---- Piezas que se pueden tocar en las escaleras (para resaltar, cantidades y menu rapido) ----
+
+    static final int P_STEP = 1, P_INFILL = 2, P_STRINGER = 3, P_TRI = 4, P_RPOST = 5, P_HAND = 6, P_BAR = 7,
+            P_ANCHOR = 8, P_VPOST = 9, P_HPOST = 10, P_PLATE = 11, P_LANDING = 12, P_LPOST = 13, P_POLE = 14,
+            P_LINK = 15;
+
+    /** Numero de la pieza: tipo y un dato (peldaño, lado + 2 o grupo del pincel). */
+    static int pickId(int kind, int aux) {
+        return (kind << 12) | (Math.max(0, aux) & 0xFFF);
+    }
+
+    static int pickKind(int id) {
+        return id >>> 12;
+    }
+
+    static int pickAux(int id) {
+        return id & 0xFFF;
+    }
+
+    /** Pieza en turno mientras se arma el dibujo (cada cara que se agrega la lleva). */
+    private int curPick = 0;
+    private int[] zbPick;
+    private float lastZbF = 1f;
+    /** Piezas resaltadas: {tipo, dato} (dato -1 = todas las de ese tipo). */
+    private int[][] highlight = new int[0][];
+
+    public void setHighlight(int[][] parts) {
+        highlight = parts == null ? new int[0][] : parts;
+        invalidate();
+    }
+
+    private boolean highlighted(int id) {
+        if (id == 0 || highlight.length == 0) return false;
+        int k = pickKind(id);
+        int a = pickAux(id);
+        for (int[] h : highlight) if (h[0] == k && (h[1] < 0 || h[1] == a)) return true;
+        return false;
+    }
+
+    private static int blendHl(int c) {
+        int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
+        r = (r + 0xFA * 2) / 3;
+        g = (g + 0xCC * 2) / 3;
+        b = (b + 0x15 * 2) / 3;
+        return 0xFF000000 | (r << 16) | (g << 8) | b;
+    }
+
+    /** Pieza que se ve en ese punto de la pantalla (la de enfrente); 0 = nada. */
+    public int pickAt(float sx, float sy) {
+        if (zbPick == null) return 0;
+        int px = (int) (sx * lastZbF);
+        int py = (int) (sy * lastZbF);
+        int r = Math.max(2, Math.round(14 * lastZbF));
+        int best = 0;
+        int bestD = Integer.MAX_VALUE;
+        for (int dy = -r; dy <= r; dy++) {
+            for (int dx = -r; dx <= r; dx++) {
+                int x = px + dx, y = py + dy;
+                if (x < 0 || y < 0 || x >= zbW || y >= zbH) continue;
+                int id = zbPick[y * zbW + x];
+                if (id == 0) continue;
+                int dd = dx * dx + dy * dy;
+                if (dd < bestD) {
+                    bestD = dd;
+                    best = id;
+                }
+            }
+        }
+        return best;
+    }
+
+    /** Toque o doble toque sobre una pieza de la escalera (tipo, dato). */
+    public interface OnPick {
+        void picked(int kind, int aux, boolean doubleTap);
+    }
+
+    private OnPick onPick;
+
+    public void setOnPick(OnPick l) {
+        this.onPick = l;
+    }
+
+    /** Pincel sobre un peldaño: relleno a lo largo del fondo (true) o a lo largo del peldaño (false). */
+    public interface OnStepInfill {
+        void drawn(boolean alongDepth);
+    }
+
+    private OnStepInfill onStepInfill;
+
+    public void setOnStepInfill(OnStepInfill l) {
+        this.onStepInfill = l;
+    }
+
+    // Toques: uno solo (elige la pieza) o dos rapidos (menu rapido).
+    private float tapX, tapY;
+    private long tapT;
+    private boolean tapMoved;
+    private float lastTapX, lastTapY;
+    private long lastTapT;
+    // Dos dedos: zoom y mover el dibujo.
+    private boolean multiTouch;
+    private float multiLastX, multiLastY;
 
     public Workshop3DView(Context context, AttributeSet attrs) {
         super(context, attrs);
@@ -262,6 +367,10 @@ public class Workshop3DView extends View {
     public void setPresetView(float rx, float ry) {
         this.rotX = rx;
         this.rotY = ry;
+        // Las vistas fijas regresan a la vista general (sin zoom ni desplazamiento).
+        zoom = 1f;
+        panX = 0f;
+        panY = 0f;
         checkViewChanged();
         invalidate();
     }
@@ -601,9 +710,104 @@ public class Workshop3DView extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        if (zoomMode) {
-            return handleZoomTouch(event);
+        // Dos dedos, en cualquier momento: pellizcar = zoom y arrastrar = mover el dibujo. Lo que se este dibujando
+        // con un dedo se cancela.
+        scaleDetector.onTouchEvent(event);
+        int am = event.getActionMasked();
+        if (am == MotionEvent.ACTION_POINTER_DOWN && event.getPointerCount() >= 2) {
+            startMultiTouch(event);
+            return true;
         }
+        if (multiTouch) {
+            if (am == MotionEvent.ACTION_MOVE && event.getPointerCount() >= 2) {
+                float fx = focusX(event), fy = focusY(event);
+                if (!scaleDetector.isInProgress()) {
+                    panX += fx - multiLastX;
+                    panY += fy - multiLastY;
+                    clampPan();
+                    invalidate();
+                }
+                multiLastX = fx;
+                multiLastY = fy;
+            } else if (am == MotionEvent.ACTION_POINTER_UP || am == MotionEvent.ACTION_POINTER_DOWN) {
+                multiLastX = focusX(event);
+                multiLastY = focusY(event);
+            } else if (am == MotionEvent.ACTION_UP || am == MotionEvent.ACTION_CANCEL) {
+                multiTouch = false;
+                interacting = false;
+                getParent().requestDisallowInterceptTouchEvent(false);
+                invalidate();
+            }
+            return true;
+        }
+        boolean picking = model != null && !brushMode && !deletePostMode
+                && (model.shape.isStraightStair() || model.shape.isHelical());
+        if (picking) trackTap(event);
+        boolean r = handleOneFinger(event);
+        if (picking && am == MotionEvent.ACTION_UP) finishTap(event);
+        return r;
+    }
+
+    private static float focusX(MotionEvent e) {
+        float s = 0f;
+        for (int i = 0; i < e.getPointerCount(); i++) s += e.getX(i);
+        return s / e.getPointerCount();
+    }
+
+    private static float focusY(MotionEvent e) {
+        float s = 0f;
+        for (int i = 0; i < e.getPointerCount(); i++) s += e.getY(i);
+        return s / e.getPointerCount();
+    }
+
+    /** Entra el segundo dedo: se cancela lo que hacia el primero (trazo, arrastre o giro). */
+    private void startMultiTouch(MotionEvent e) {
+        multiTouch = true;
+        tapMoved = true;
+        multiLastX = focusX(e);
+        multiLastY = focusY(e);
+        getParent().requestDisallowInterceptTouchEvent(true);
+        if (currentStroke != null && model != null) {
+            model.customStrokes.remove(currentStroke);
+            model.activeStrokeIndex = model.customStrokes.size() - 1;
+            currentStroke = null;
+        }
+        stairBrushPts.clear();
+        stepBrush = 0;
+        if (brushHlSaved != null) {
+            highlight = brushHlSaved;
+            brushHlSaved = null;
+        }
+        railDragging = false;
+        interacting = true;
+        invalidate();
+    }
+
+    private void trackTap(MotionEvent e) {
+        int am = e.getActionMasked();
+        if (am == MotionEvent.ACTION_DOWN) {
+            tapX = e.getX();
+            tapY = e.getY();
+            tapT = e.getEventTime();
+            tapMoved = false;
+        } else if (am == MotionEvent.ACTION_MOVE && !tapMoved) {
+            if (Math.hypot(e.getX() - tapX, e.getY() - tapY) > 14f) tapMoved = true;
+        }
+    }
+
+    /** Se solto el dedo: si fue un toque (sin moverse), se elige la pieza; dos toques rapidos = menu rapido. */
+    private void finishTap(MotionEvent e) {
+        if (tapMoved || e.getEventTime() - tapT > 400 || onPick == null) return;
+        int id = pickAt(e.getX(), e.getY());
+        boolean dbl = e.getEventTime() - lastTapT < 350 && Math.hypot(e.getX() - lastTapX, e.getY() - lastTapY) < 60f;
+        lastTapT = dbl ? 0 : e.getEventTime();
+        lastTapX = e.getX();
+        lastTapY = e.getY();
+        onPick.picked(pickKind(id), pickAux(id), dbl);
+    }
+
+    private boolean handleOneFinger(MotionEvent event) {
+        if (model != null && model.shape.isHelical() && brushMode) return handleHelicalBrush(event);
         if (model != null && model.shape.isStraightStair() && model.straightData != null) {
             if (deletePostMode) {
                 if (event.getAction() == MotionEvent.ACTION_DOWN) {
@@ -700,6 +904,13 @@ public class Workshop3DView extends View {
             lastTouchY = y;
             return true;
         } else if (event.getAction() == MotionEvent.ACTION_MOVE) {
+            if (!tapMoved && Math.hypot(x - tapX, y - tapY) <= 14f
+                    && (model.shape.isStraightStair() || model.shape.isHelical())) {
+                // Todavia puede ser un toque: no se gira hasta que el dedo se mueva de verdad.
+                lastTouchX = x;
+                lastTouchY = y;
+                return true;
+            }
             float dx = x - lastTouchX;
             float dy = y - lastTouchY;
             rotY += dx * 0.6f;
@@ -1377,6 +1588,12 @@ public class Workshop3DView extends View {
         float cy = h / 2f + 12f + panY;
         double rx = Math.toRadians(rotX);
         double ry = Math.toRadians(rotY);
+        this.lastScale = scale;
+        this.lastCx = cx;
+        this.lastCy = cy;
+        this.lastRx = rx;
+        this.lastRy = ry;
+        helYMid = yMid;
 
         double tl = Math.max(model.helThickCm, 0.15);
         double leg = Math.max(model.helLegCm, tl + 0.2);
@@ -1415,6 +1632,7 @@ public class Workshop3DView extends View {
         List<Quad3D> quads = new ArrayList<>();
 
         // Placa de anclaje y poste central.
+        curPick = pickId(P_POLE, 0);
         double pw = rho + GeometryEngine.HEL_PLATE_OVERHANG_CM;
         addSolidXZ(quads, new double[][]{{-pw, -pw}, {pw, -pw}, {pw, pw}, {-pw, pw}}, 0.0, pt, yMid,
                 rx, ry, scale, cx, cy, Color.parseColor("#94A3B8"), Color.parseColor("#475569"), Color.parseColor("#0F172A"));
@@ -1437,6 +1655,7 @@ public class Workshop3DView extends View {
             double fT = inv ? yTop - leg + tl : yTop;
             double yL = inv ? yTop - leg + tl : yTop - leg;
             double yLt = inv ? yTop : yTop - tl;
+            curPick = pickId(P_STEP, i);
             for (ProjectModel.CutPiece seg : model.outerSegments) {
                 if (seg.slices != null && !seg.slices.isEmpty()) {
                     // Pieza curva (frente curvo): por tramos, sin lineas intermedias raras.
@@ -1487,6 +1706,7 @@ public class Workshop3DView extends View {
             //    angulo invertido: a ras de la orilla de arriba de la pestaña vertical).
             //  - Otros perfiles: angulo de siempre = por debajo de la cara ancha, hasta el ala que cuelga;
             //    angulo invertido = apoyados sobre la cara plana, hasta la pestaña vertical.
+            curPick = pickId(P_INFILL, i);
             for (ProjectModel.CutPiece seg : model.innerSegments) {
                 double bd = Math.max(model.depthOf(seg), 0.3);
                 double[][] poly = seg.contour2D;
@@ -1523,11 +1743,13 @@ public class Workshop3DView extends View {
             if (rd != null) {
                 // Poste de union: de la esquina trasera de este escalon al escalon de abajo.
                 if (rd.linkOn && i >= 2 && rd.linkPoly != null) {
+                    curPick = pickId(P_LINK, i);
                     addSolidXZ(quads, stepPoly(rd.linkPoly, phi), yTop + rd.linkBotOff, yTop + rd.linkTopOff, yMid,
                             rx, ry, scale, cx, cy, cLinkTop, cLinkSide, cLinkEdge);
                 }
                 // Postes del pasamanos de este escalon (esquina e intermedios; enteros o en tramos entre barandas).
                 if (rd.railOn) {
+                    curPick = pickId(P_RPOST, 0);
                     for (HelicalRail.Post hp : rd.posts) {
                         if (hp.step != i || hp.poly == null) continue;
                         for (double[] sg : hp.segs) {
@@ -1547,6 +1769,7 @@ public class Workshop3DView extends View {
             double a0 = Math.toRadians(-90.0) - rd.postBeta - rd.extRad;
             double a1 = Math.toRadians(-90.0) + (n - 1) * theta - rd.postBeta + rd.extRad;
             double h0 = rise - rd.extRad * rd.risePerRad;
+            curPick = pickId(P_BAR, 0);
             for (HelicalRail.Helix b : rd.bars) {
                 addHelixSweep(quads, b, a0, a1, h0, rd.risePerRad, yMid, rx, ry, scale, cx, cy,
                         cRailTop, cRailSide, cRailEdge);
@@ -1555,6 +1778,7 @@ public class Workshop3DView extends View {
             for (HelicalRail.ShortBar sb : rd.shortList) {
                 addShortBar(quads, sb, yMid, rx, ry, scale, cx, cy, cRailTop, cRailSide, cRailEdge);
             }
+            curPick = pickId(P_HAND, 0);
             if (rd.style == 0 && rd.handrail != null) {
                 addHelixSweep(quads, rd.handrail, a0, a1, h0, rd.risePerRad, yMid, rx, ry, scale, cx, cy,
                         hc[0], hc[1], hc[2]);
@@ -1570,12 +1794,23 @@ public class Workshop3DView extends View {
             }
         }
 
+        curPick = 0;
+        helTheta = theta;
         drawZBuffered(canvas, quads, w, h);
+        if (!stairBrushPts.isEmpty()) {
+            Path path = new Path();
+            for (int i = 0; i < stairBrushPts.size(); i++) {
+                float[] q = stairBrushPts.get(i);
+                if (i == 0) path.moveTo(q[0], q[1]);
+                else path.lineTo(q[0], q[1]);
+            }
+            canvas.drawPath(path, brushPaint);
+        }
 
-        String hud = zoomMode
-                ? String.format(Locale.US, "ZOOM x%.1f · 2 dedos = zoom · 1 dedo = mover", zoom)
-                : String.format(Locale.US, "Escalera helicoidal | %d peldaños | giro %.1f° c/u | 3D (%.0f°, %.0f°)",
-                n, Math.toDegrees(theta), rotX, rotY);
+        String hud = brushMode ? "PINCEL: dibuja sobre un peldaño = relleno (a lo largo o a lo ancho)"
+                : zoom > 1.01f ? String.format(Locale.US, "Zoom x%.1f · toca una pieza · 2 toques = menú", zoom)
+                : String.format(Locale.US, "Escalera helicoidal | %d peldaños | giro %.1f° c/u · 2 toques = menú",
+                n, Math.toDegrees(theta));
         canvas.drawText(hud, 18f, 42f, textPaint);
         Paint hp = new Paint(Paint.ANTI_ALIAS_FLAG);
         hp.setColor(Color.parseColor("#38BDF8"));
@@ -1651,18 +1886,114 @@ public class Workshop3DView extends View {
     }
 
     /** Pincel en la escalera recta: una linea de un lado = grupo de postes verticales de ese lado. */
-    private boolean handleStairBrush(MotionEvent e) {
+    /** Peldaño sobre el que se esta dibujando con el pincel (0 = ninguno) y el resaltado de antes. */
+    private int stepBrush = 0;
+    private int[][] brushHlSaved;
+    private double helYMid, helTheta;
+
+    /** Empieza un trazo: si cae sobre un peldaño, se resalta su marco y el trazo sera su relleno. */
+    private void beginStepBrush(MotionEvent e) {
+        int id = pickAt(e.getX(), e.getY());
+        int k = pickKind(id);
+        stepBrush = (k == P_STEP || k == P_INFILL) ? pickAux(id) : 0;
+        if (stepBrush > 0) {
+            brushHlSaved = highlight;
+            highlight = new int[][]{{P_STEP, stepBrush}};
+        }
+    }
+
+    /** Termina un trazo sobre un peldaño: el relleno va a lo largo del fondo o a lo largo del peldaño. */
+    private void endStepBrush() {
+        if (stepBrush > 0 && stairBrushPts.size() >= 2 && onStepInfill != null) {
+            float[] a = stairBrushPts.get(0);
+            float[] b = stairBrushPts.get(stairBrushPts.size() - 1);
+            float[][] ax = stepAxesScreen(stepBrush);
+            if (ax != null) {
+                double dx = b[0] - a[0], dy = b[1] - a[1];
+                double dl = Math.max(1e-6, Math.hypot(dx, dy));
+                double lx = ax[1][0] - ax[0][0], ly = ax[1][1] - ax[0][1];
+                double fx = ax[2][0] - ax[0][0], fy = ax[2][1] - ax[0][1];
+                double cl = Math.abs(dx * lx + dy * ly) / (dl * Math.max(1e-6, Math.hypot(lx, ly)));
+                double cf = Math.abs(dx * fx + dy * fy) / (dl * Math.max(1e-6, Math.hypot(fx, fy)));
+                onStepInfill.drawn(cf >= cl);
+            }
+        }
+        if (brushHlSaved != null) {
+            highlight = brushHlSaved;
+            brushHlSaved = null;
+        }
+        stepBrush = 0;
+    }
+
+    /** Centro del peldaño k, un punto a lo largo del peldaño y uno hacia el fondo, en la pantalla. */
+    private float[][] stepAxesScreen(int k) {
+        if (model.shape.isStraightStair()) {
+            StraightStair.Data d = model.straightData;
+            if (d == null || k < 1 || k > d.n) return null;
+            int sg = d.segOf(k);
+            double X = d.stepX(k) + d.stepDepth / 2.0;
+            double Z = d.stepZ(k);
+            return new float[][]{stairToScreen(sg, 0.0, X, Z), stairToScreen(sg, 10.0, X, Z), stairToScreen(sg, 0.0, X + 10.0, Z)};
+        }
+        if (model.shape.isHelical()) {
+            double half = Math.toRadians(model.helStepAngleDeg / 2.0);
+            double R = model.helDiamCm / 2.0;
+            double y0 = (R * Math.cos(half) + GeometryEngine.HEL_POLE_OD_CM / 2.0) / 2.0;
+            double phi = Math.toRadians(-90.0) + (k - 1) * helTheta;
+            double yTop = k * model.helRiseCm - helYMid;
+            double[] c = stepToPlan(0.0, y0, phi);
+            double[] l = stepToPlan(10.0, y0, phi);
+            double[] f = stepToPlan(0.0, y0 + 10.0, phi);
+            return new float[][]{project3D(c[0], yTop, c[1], lastRx, lastRy, lastScale, lastCx, lastCy),
+                    project3D(l[0], yTop, l[1], lastRx, lastRy, lastScale, lastCx, lastCy),
+                    project3D(f[0], yTop, f[1], lastRx, lastRy, lastScale, lastCx, lastCy)};
+        }
+        return null;
+    }
+
+    /** Helicoidal con el pincel: solo se dibuja sobre los peldaños (su relleno). */
+    private boolean handleHelicalBrush(MotionEvent e) {
         int act = e.getAction();
         if (act == MotionEvent.ACTION_DOWN) {
             getParent().requestDisallowInterceptTouchEvent(true);
             stairBrushPts.clear();
             stairBrushPts.add(new float[]{e.getX(), e.getY()});
+            beginStepBrush(e);
             invalidate();
         } else if (act == MotionEvent.ACTION_MOVE) {
             stairBrushPts.add(new float[]{e.getX(), e.getY()});
             invalidate();
         } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
             getParent().requestDisallowInterceptTouchEvent(false);
+            if (act == MotionEvent.ACTION_UP) endStepBrush();
+            else stepBrush = 0;
+            stairBrushPts.clear();
+            invalidate();
+        }
+        return true;
+    }
+
+    private boolean handleStairBrush(MotionEvent e) {
+        int act = e.getAction();
+        if (act == MotionEvent.ACTION_DOWN) {
+            getParent().requestDisallowInterceptTouchEvent(true);
+            stairBrushPts.clear();
+            stairBrushPts.add(new float[]{e.getX(), e.getY()});
+            beginStepBrush(e);
+            invalidate();
+        } else if (act == MotionEvent.ACTION_MOVE) {
+            stairBrushPts.add(new float[]{e.getX(), e.getY()});
+            invalidate();
+        } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+            getParent().requestDisallowInterceptTouchEvent(false);
+            if (stepBrush > 0) {
+                // Sobre un peldaño: es su relleno (no postes).
+                if (act == MotionEvent.ACTION_UP) endStepBrush();
+                else stepBrush = 0;
+                stairBrushPts.clear();
+                invalidate();
+                return true;
+            }
             if (stairBrushPts.size() >= 2) {
                 float mx = 0f, my = 0f;
                 for (float[] q : stairBrushPts) {
@@ -1768,7 +2099,8 @@ public class Workshop3DView extends View {
             getParent().requestDisallowInterceptTouchEvent(false);
             int s = nearestStairSide(e.getX(), e.getY());
             int cur = d.railSides.get(0);
-            if (act == MotionEvent.ACTION_UP && s != cur && onRailSide != null) onRailSide.side(s < 0 ? 1 : 2);
+            // Solo si de verdad se arrastro (un toque solo elige el pasamanos).
+            if (act == MotionEvent.ACTION_UP && tapMoved && s != cur && onRailSide != null) onRailSide.side(s < 0 ? 1 : 2);
         }
         return true;
     }
@@ -1823,6 +2155,7 @@ public class Workshop3DView extends View {
             double fT = inv ? yTop - leg + tl : yTop;
             double yL = inv ? yTop - leg + tl : yTop - leg;
             double yLt = inv ? yTop : yTop - tl;
+            curPick = pickId(P_STEP, i);
             for (ProjectModel.CutPiece seg : model.outerSegments) {
                 if (seg.contour2D == null || seg.contour2D.length < 3) continue;
                 addSolidXZ(quads, mapStep(seg.contour2D, zc, zOff), fB, fT, yMid, rx, ry, scale, cx, cy, fc[0], fc[1], fc[2]);
@@ -1837,6 +2170,7 @@ public class Workshop3DView extends View {
                 addSolidXZ(quads, mapStep(lg, zc, zOff), yL, yLt, yMid, rx, ry, scale, cx, cy, fc[0], fc[1], fc[2]);
             }
             // Interior (como en la helicoidal): por dentro de los angulos.
+            curPick = pickId(P_INFILL, i);
             for (ProjectModel.CutPiece seg : model.innerSegments) {
                 double bd = Math.max(model.depthOf(seg), 0.3);
                 double[][] poly = seg.contour2D;
@@ -1871,11 +2205,14 @@ public class Workshop3DView extends View {
         }
 
         mapSeg = 0;
+        curPick = pickId(P_LANDING, 0);
         if (d.twoFlights()) drawLanding(quads, d, zOff, yMid, rx, ry, scale, cx, cy, fc, bc);
         // Zancas (laterales, central o quebrada) y triangulos bajo los peldaños.
         for (StraightStair.Beam bm : d.beams) {
             if (bm.poly == null || bm.poly.length < 3) continue;
             mapSeg = bm.seg;
+            int bs = d.central() ? 0 : (bm.y0 + bm.y1 < 0 ? -1 : 1);
+            curPick = pickId(bm.kind == StraightStair.Beam.TRIANGLE ? P_TRI : P_STRINGER, bs + 2);
             if (bm.web == 0) {
                 addPrismRun(quads, bm.poly, bm.y0, bm.y1, zOff, yMid, rx, ry, scale, cx, cy, zBase, zEdge);
                 continue;
@@ -1923,10 +2260,19 @@ public class Workshop3DView extends View {
             int base = so.kind == StraightStair.K_PLATE ? plateBase
                     : so.kind == StraightStair.K_RPOST ? pc[0] : anchorBase;
             mapSeg = so.seg;
+            switch (so.kind) {
+                case StraightStair.K_RPOST: curPick = pickId(P_RPOST, so.side + 2); break;
+                case StraightStair.K_ANCHOR: curPick = pickId(P_ANCHOR, so.side + 2); break;
+                case StraightStair.K_VPOST: curPick = pickId(P_VPOST, so.stroke); break;
+                case StraightStair.K_HPOST: curPick = pickId(P_HPOST, so.stroke); break;
+                case StraightStair.K_LPOST: curPick = pickId(P_LPOST, 0); break;
+                default: curPick = pickId(P_PLATE, so.side + 2); break;
+            }
             addPrismRun(quads, so.side2, so.x0, so.x1, zOff, yMid, rx, ry, scale, cx, cy, base, zEdge);
         }
         for (StraightStair.Sweep sw : d.sweeps) {
             mapSeg = sw.seg;
+            curPick = pickId(sw.kind == StraightStair.K_HAND ? P_HAND : P_BAR, sw.side + 2);
             List<double[]> raw = new ArrayList<>();
             for (double[] q : sw.pts) {
                 double[] wp = mapPt(q[1], q[0], zOff);
@@ -1945,6 +2291,7 @@ public class Workshop3DView extends View {
         }
         mapSeg = 0;
         mapD = null;
+        curPick = 0;
 
         drawZBuffered(canvas, quads, w, h);
         if (!stairBrushPts.isEmpty()) {
@@ -1956,12 +2303,11 @@ public class Workshop3DView extends View {
             }
             canvas.drawPath(path, brushPaint);
         }
-        String hud = zoomMode
-                ? String.format(Locale.US, "ZOOM x%.1f · 2 dedos = zoom · 1 dedo = mover", zoom)
-                : brushMode ? "PINCEL: línea vertical = postes al piso · línea horizontal = postes a la pared"
+        String hud = brushMode ? "PINCEL: sobre un peldaño = relleno · a un lado: vertical = postes al piso, horizontal = a la pared"
                 : deletePostMode ? "BORRAR: toca el poste que quieras quitar"
-                : String.format(Locale.US, "Escalera recta | %d peldaños | %.0f° | 3D (%.0f°, %.0f°)",
-                n, d.angleDeg, rotX, rotY);
+                : zoom > 1.01f ? String.format(Locale.US, "Zoom x%.1f · toca una pieza · 2 toques = menú", zoom)
+                : String.format(Locale.US, "Escalera recta | %d peldaños | %.0f° · toca una pieza · 2 toques = menú",
+                n, d.angleDeg);
         canvas.drawText(hud, 18f, 42f, textPaint);
         Paint hp = new Paint(Paint.ANTI_ALIAS_FLAG);
         hp.setColor(Color.parseColor("#38BDF8"));
@@ -2709,14 +3055,22 @@ public class Workshop3DView extends View {
             zbH = bh;
             zbColor = new int[bw * bh];
             zbDepth = new float[bw * bh];
+            zbPick = new int[bw * bh];
             zbBitmap = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
         }
+        if (zbPick == null || zbPick.length != bw * bh) zbPick = new int[bw * bh];
         Arrays.fill(zbColor, 0);
         Arrays.fill(zbDepth, -Float.MAX_VALUE);
+        Arrays.fill(zbPick, 0);
+        lastZbF = f;
         for (Quad3D q : quads) {
             int fill = 0xFF000000 | q.fillColor;
-            fillTri(q, 0, 1, 2, f, fill);
-            fillTri(q, 0, 2, 3, f, fill);
+            if (highlighted(q.pick)) {
+                fill = blendHl(fill);
+                q.edgeColor = 0xB45309;
+            }
+            fillTri(q, 0, 1, 2, f, fill, q.pick);
+            fillTri(q, 0, 2, 3, f, fill, q.pick);
         }
         // Orillas: solo las que quedan a la vista (con un margen pequeño de profundidad).
         float bias = 0.25f;
@@ -2734,7 +3088,7 @@ public class Workshop3DView extends View {
         canvas.drawBitmap(zbBitmap, null, new RectF(0f, 0f, w, h), zbPaint);
     }
 
-    private void fillTri(Quad3D q, int i0, int i1, int i2, float f, int color) {
+    private void fillTri(Quad3D q, int i0, int i1, int i2, float f, int color, int pick) {
         float x0 = q.sx[i0] * f, y0 = q.sy[i0] * f, z0 = q.sz[i0];
         float x1 = q.sx[i1] * f, y1 = q.sy[i1] * f, z1 = q.sz[i1];
         float x2 = q.sx[i2] * f, y2 = q.sy[i2] * f, z2 = q.sz[i2];
@@ -2765,6 +3119,7 @@ public class Workshop3DView extends View {
                     if (z > zbDepth[idx]) {
                         zbDepth[idx] = z;
                         zbColor[idx] = color;
+                        zbPick[idx] = pick;
                     }
                 }
                 w0 += a0;
@@ -3232,6 +3587,7 @@ public class Workshop3DView extends View {
         q.sz[3] = (float) d[2];
         q.fillColor = fill;
         q.edgeColor = edge;
+        q.pick = curPick;
         return q;
     }
 
