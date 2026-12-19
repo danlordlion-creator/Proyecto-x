@@ -276,7 +276,7 @@ public class Workshop3DView extends View {
                 float[][] views = {{0f, 0f}, {0f, 90f}, {0f, -90f}, {0f, 180f}, {-90f, 0f}};
                 this.rotX = views[cubePanel][0];
                 this.rotY = views[cubePanel][1];
-            } else {
+            } else if (model == null || !model.shape.isStraightStair()) {
                 this.rotX = 0f;
                 this.rotY = 0f;
             }
@@ -312,7 +312,7 @@ public class Workshop3DView extends View {
         if (enabled) {
             this.brushMode = false;
             // En el cubo se borra en la cara que se este viendo (no se endereza la vista).
-            if (model == null || !model.shape.isCube()) {
+            if (model == null || !(model.shape.isCube() || model.shape.isStraightStair())) {
                 this.rotX = 0f;
                 this.rotY = 0f;
             }
@@ -603,6 +603,19 @@ public class Workshop3DView extends View {
     public boolean onTouchEvent(MotionEvent event) {
         if (zoomMode) {
             return handleZoomTouch(event);
+        }
+        if (model != null && model.shape.isStraightStair() && model.straightData != null) {
+            if (deletePostMode) {
+                if (event.getAction() == MotionEvent.ACTION_DOWN) {
+                    getParent().requestDisallowInterceptTouchEvent(true);
+                    tryDeleteStairPost(event.getX(), event.getY());
+                } else if (event.getAction() == MotionEvent.ACTION_UP || event.getAction() == MotionEvent.ACTION_CANCEL) {
+                    getParent().requestDisallowInterceptTouchEvent(false);
+                }
+                return true;
+            }
+            if (brushMode) return handleStairBrush(event);
+            if (handleRailDrag(event)) return true;
         }
         if (deletePostMode && model != null) {
             if (event.getAction() == MotionEvent.ACTION_DOWN) {
@@ -1573,6 +1586,144 @@ public class Workshop3DView extends View {
         canvas.drawText(low, 18f, h - 22f, hp);
     }
 
+    // ---- Escalera recta: pincel de postes verticales, borrar postes y arrastrar el pasamanos ----
+
+    /** Avisa a la pantalla principal que el pasamanos se arrastro a otro lado (1 = izquierdo, 2 = derecho). */
+    public interface OnRailSide {
+        void side(int opt);
+    }
+
+    private OnRailSide onRailSide;
+    private double stairYMid, stairZOff;
+    private final List<float[]> stairBrushPts = new ArrayList<>();
+    private boolean railDragging;
+
+    public void setOnRailSide(OnRailSide l) {
+        this.onRailSide = l;
+    }
+
+    /** Punto de la escalera recta {x, avance, altura} en la pantalla. */
+    private float[] stairToScreen(double x, double X, double Z) {
+        return project3D(x, Z - stairYMid, stairZOff - X, lastRx, lastRy, lastScale, lastCx, lastCy);
+    }
+
+    /** Lado (-1 / 1) de la escalera mas cerca de un punto de la pantalla (por el centro de cada zanca). */
+    private int nearestStairSide(float sx, float sy) {
+        StraightStair.Data d = model.straightData;
+        double X = d.run / 2.0;
+        double Z = d.zc0 + X * d.tanA;
+        float[] l = stairToScreen(-d.W / 2.0, X, Z);
+        float[] r = stairToScreen(d.W / 2.0, X, Z);
+        return Math.hypot(sx - l[0], sy - l[1]) <= Math.hypot(sx - r[0], sy - r[1]) ? -1 : 1;
+    }
+
+    /** Pincel en la escalera recta: una linea de un lado = grupo de postes verticales de ese lado. */
+    private boolean handleStairBrush(MotionEvent e) {
+        int act = e.getAction();
+        if (act == MotionEvent.ACTION_DOWN) {
+            getParent().requestDisallowInterceptTouchEvent(true);
+            stairBrushPts.clear();
+            stairBrushPts.add(new float[]{e.getX(), e.getY()});
+            invalidate();
+        } else if (act == MotionEvent.ACTION_MOVE) {
+            stairBrushPts.add(new float[]{e.getX(), e.getY()});
+            invalidate();
+        } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+            getParent().requestDisallowInterceptTouchEvent(false);
+            if (stairBrushPts.size() >= 2) {
+                float mx = 0f, my = 0f;
+                for (float[] q : stairBrushPts) {
+                    mx += q[0];
+                    my += q[1];
+                }
+                mx /= stairBrushPts.size();
+                my /= stairBrushPts.size();
+                ProjectModel.CustomStroke st = new ProjectModel.CustomStroke();
+                st.cubeFace = StraightStair.STROKE_VPOST;
+                st.stairSide = nearestStairSide(mx, my);
+                st.copies = model.straightData.n >= 4 ? 2 : 1;
+                st.pointsCm.add(new double[]{0.0, 0.0});
+                st.pointsCm.add(new double[]{0.0, 1.0});
+                model.customStrokes.add(st);
+                model.activeStrokeIndex = model.customStrokes.size() - 1;
+            }
+            stairBrushPts.clear();
+            if (onStrokeFinished != null) onStrokeFinished.run();
+            invalidate();
+        }
+        return true;
+    }
+
+    /** Borrar en la escalera recta: el poste de anclaje o poste vertical mas cercano al toque. */
+    private void tryDeleteStairPost(float sx, float sy) {
+        StraightStair.Data d = model.straightData;
+        StraightStair.Solid best = null;
+        double bestD = 44.0;
+        for (StraightStair.Solid so : d.solids) {
+            if (so.kind != StraightStair.K_ANCHOR && so.kind != StraightStair.K_VPOST) continue;
+            double X = 0.0, Z = 0.0;
+            for (double[] q : so.side2) {
+                X += q[0];
+                Z += q[1];
+            }
+            X /= so.side2.length;
+            Z /= so.side2.length;
+            float[] c = stairToScreen((so.x0 + so.x1) / 2.0, X, Z);
+            double dd = Math.hypot(sx - c[0], sy - c[1]);
+            if (dd < bestD) {
+                bestD = dd;
+                best = so;
+            }
+        }
+        if (best == null) return;
+        if (best.kind == StraightStair.K_ANCHOR) {
+            String k = best.side + ":" + best.num + ";";
+            if (model.stairAnchorSkip == null) model.stairAnchorSkip = "";
+            if (!model.stairAnchorSkip.contains(k)) model.stairAnchorSkip += k;
+        } else if (best.stroke >= 0 && best.stroke < model.customStrokes.size()) {
+            ProjectModel.CustomStroke st = model.customStrokes.get(best.stroke);
+            if (!st.skippedIndices.contains(best.member)) st.skippedIndices.add(best.member);
+            model.activeStrokeIndex = best.stroke;
+        }
+        if (onPostDeleted != null) onPostDeleted.run();
+        else GeometryEngine.calculate(model);
+        invalidate();
+    }
+
+    /** Arrastrar el pasamanos (de un solo lado) al otro lado de la escalera. true = el toque fue para eso. */
+    private boolean handleRailDrag(MotionEvent e) {
+        StraightStair.Data d = model.straightData;
+        int act = e.getActionMasked();
+        if (act == MotionEvent.ACTION_DOWN) {
+            railDragging = false;
+            if (d.railSides.size() != 1) return false;
+            double best = 40.0;
+            for (StraightStair.Sweep w : d.sweeps) {
+                if (w.kind != StraightStair.K_HAND) continue;
+                for (int i = 0; i + 1 < w.pts.size(); i++) {
+                    double[] a = w.pts.get(i);
+                    double[] b = w.pts.get(i + 1);
+                    float[] pa = stairToScreen(a[0], a[1], a[2]);
+                    float[] pb = stairToScreen(b[0], b[1], b[2]);
+                    best = Math.min(best, distPointToSegmentPx(e.getX(), e.getY(), pa[0], pa[1], pb[0], pb[1]));
+                }
+            }
+            if (best >= 40.0) return false;
+            railDragging = true;
+            getParent().requestDisallowInterceptTouchEvent(true);
+            return true;
+        }
+        if (!railDragging) return false;
+        if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+            railDragging = false;
+            getParent().requestDisallowInterceptTouchEvent(false);
+            int s = nearestStairSide(e.getX(), e.getY());
+            int cur = d.railSides.get(0);
+            if (act == MotionEvent.ACTION_UP && s != cur && onRailSide != null) onRailSide.side(s < 0 ? 1 : 2);
+        }
+        return true;
+    }
+
     /**
      * Escalera recta con zancas laterales: los peldaños (el mismo peldaño editado: marco de angulo e interior) uno tras
      * otro subiendo hacia atras, entre las dos zancas (canal en C o PTR) cortadas a nivel y a plomo.
@@ -1585,7 +1736,9 @@ public class Workshop3DView extends View {
         double H = d.H;
         double yMid = H / 2.0;
         double zOff = d.run / 2.0;
-        double maxDim = Math.max(Math.max(d.run, H), d.W) + 20.0;
+        stairYMid = yMid;
+        stairZOff = zOff;
+        double maxDim = Math.max(Math.max(d.run, H + (d.railSides.isEmpty() ? 0.0 : d.railH)), d.W) + 20.0;
         float scale = (float) (Math.min(w, h) * 0.75 / maxDim) * zoom;
         float cx = w / 2f + panX;
         float cy = h / 2f + 12f + panY;
@@ -1696,9 +1849,39 @@ public class Workshop3DView extends View {
             }
         }
 
+        // Postes de anclaje, postes verticales, placas y barandal.
+        int[] pc = paintTriple(model.paintPostColor, "#E2E8F0", "#94A3B8", "#1E293B");
+        int[] hc = paintTriple(model.paintHandColor, "#F1F5F9", "#94A3B8", "#1E293B");
+        int[] rc = paintTriple(model.paintBarColor, "#F1F5F9", "#94A3B8", "#1E293B");
+        int anchorBase = Color.parseColor("#7DD3FC");
+        int plateBase = Color.parseColor("#64748B");
+        for (StraightStair.Solid so : d.solids) {
+            int base = so.kind == StraightStair.K_PLATE ? plateBase
+                    : so.kind == StraightStair.K_RPOST ? pc[0] : anchorBase;
+            addPrismRun(quads, so.side2, so.x0, so.x1, zOff, yMid, rx, ry, scale, cx, cy, base, zEdge);
+        }
+        for (StraightStair.Sweep sw : d.sweeps) {
+            List<double[]> raw = new ArrayList<>();
+            for (double[] q : sw.pts) raw.add(new double[]{q[0], zOff - q[1], q[2]});
+            int[] col = sw.kind == StraightStair.K_HAND ? hc : rc;
+            addPathSweepDir(quads, raw, sw.w, sw.v, sw.round, sw.bend, yMid, rx, ry, scale, cx, cy,
+                    col[0], col[1], col[2], new double[]{1.0, 0.0, 0.0});
+        }
+
         drawZBuffered(canvas, quads, w, h);
+        if (!stairBrushPts.isEmpty()) {
+            Path path = new Path();
+            for (int i = 0; i < stairBrushPts.size(); i++) {
+                float[] q = stairBrushPts.get(i);
+                if (i == 0) path.moveTo(q[0], q[1]);
+                else path.lineTo(q[0], q[1]);
+            }
+            canvas.drawPath(path, brushPaint);
+        }
         String hud = zoomMode
                 ? String.format(Locale.US, "ZOOM x%.1f · 2 dedos = zoom · 1 dedo = mover", zoom)
+                : brushMode ? "PINCEL: dibuja una línea de un lado = postes verticales al piso"
+                : deletePostMode ? "BORRAR: toca el poste de anclaje o vertical que quieras quitar"
                 : String.format(Locale.US, "Escalera recta | %d peldaños | %.0f° | 3D (%.0f°, %.0f°)",
                 n, d.angleDeg, rotX, rotY);
         canvas.drawText(hud, 18f, 42f, textPaint);
@@ -2231,6 +2414,13 @@ public class Workshop3DView extends View {
     private void addPathSweep(List<Quad3D> out, List<double[]> raw, double w, double v, boolean round, double bend,
                               double yMid, double rx, double ry, float scale, float cx, float cy,
                               int topColor, int sideColor, int edgeColor) {
+        addPathSweepDir(out, raw, w, v, round, bend, yMid, rx, ry, scale, cx, cy, topColor, sideColor, edgeColor, null);
+    }
+
+    /** Igual, con la direccion "hacia afuera" de la seccion dada (null = desde el centro de la escalera helicoidal). */
+    private void addPathSweepDir(List<Quad3D> out, List<double[]> raw, double w, double v, boolean round, double bend,
+                                 double yMid, double rx, double ry, float scale, float cx, float cy,
+                                 int topColor, int sideColor, int edgeColor, double[] outward) {
         if (raw == null || raw.size() < 2) return;
         // Puntos en 3D (x, altura, z) y esquinas redondeadas si se pide.
         List<double[]> pts = new ArrayList<>();
@@ -2288,7 +2478,7 @@ public class Workshop3DView extends View {
             double[] t2 = (i < np - 1) ? norm3(sub3(pts.get(i + 1), p)) : t1;
             double[] bis = norm3(new double[]{t1[0] + t2[0], t1[1] + t2[1], t1[2] + t2[2]});
             // Hacia afuera: horizontal desde el centro de la escalera, perpendicular al camino.
-            double[] radial = norm3(new double[]{p[0], 0.0, p[2]});
+            double[] radial = outward != null ? outward : norm3(new double[]{p[0], 0.0, p[2]});
             double dr = dot3(radial, bis);
             double[] wv = norm3(new double[]{radial[0] - dr * bis[0], radial[1] - dr * bis[1], radial[2] - dr * bis[2]});
             double[] vv = norm3(cross3(bis, wv));

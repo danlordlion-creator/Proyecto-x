@@ -250,6 +250,22 @@ public class GeometryEngine {
                     m.minUsableScrapCm
             ));
         }
+        if (m.shape.isStraightStair() && m.straightData != null) {
+            // Postes de anclaje, postes verticales y barandal.
+            for (HelicalRail.Stock hs : m.straightData.stocks) {
+                if (hs.pieces.isEmpty()) continue;
+                m.extraStockResults.add(optimizeStock(
+                        m,
+                        hs.title,
+                        hs.profileDesc,
+                        hs.pieces,
+                        hs.stockLenCm,
+                        hs.price,
+                        m.kerfMm / 10.0,
+                        m.minUsableScrapCm
+                ));
+            }
+        }
         if (m.shape.isHelical()) {
             List<Double> poleCuts = new ArrayList<>();
             poleCuts.add(m.helPoleLenCm);

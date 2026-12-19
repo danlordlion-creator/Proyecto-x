@@ -100,21 +100,42 @@ final class StraightStairOverview {
      * Hoja completa. full = true (taller): todas las cotas para el armado y el trazo de cada peldaño; false
      * (cliente): solo las medidas de afuera (altura, largo en planta y ancho).
      */
-    static void drawPage(Canvas c, ProjectModel m, String title, boolean full) {
+    static List<String> drawPage(Canvas c, ProjectModel m, String title, boolean full) {
         StraightStair.Data d = m.straightData;
         Paint border = paint(Color.BLACK, Paint.Style.STROKE, 1.5f);
         c.drawRect(24, 24, 588, 768, border);
         c.drawRect(24, 24, 588, 60, border);
         Paint titleP = text(Color.BLACK, 13f, true, Paint.Align.LEFT);
         c.drawText(PdfDesignPainter.fit(title, titleP, 540f), 34f, 47f, titleP);
-        if (d == null) return;
+        List<String> rest = new ArrayList<>();
+        if (d == null) return rest;
 
         c.drawRect(34, 70, 578, 430, border);
         drawSide(c, m, d, 34, 70, 578, 430, full);
         c.drawRect(34, 438, 330, 756, border);
         drawPlan(c, m, d, 34, 438, 330, 756, full);
         c.drawRect(338, 438, 578, 756, border);
-        drawData(c, m, d, 338, 438, 578, 756, full);
+        drawData(c, m, d, 338, 438, 578, 756, full, rest);
+        return rest;
+    }
+
+    /** Hoja extra con el trazo que no cupo (peldaños y postes). */
+    static void drawMorePage(Canvas c, ProjectModel m, String title, List<String> lines) {
+        Paint border = paint(Color.BLACK, Paint.Style.STROKE, 1.5f);
+        c.drawRect(24, 24, 588, 768, border);
+        c.drawRect(24, 24, 588, 60, border);
+        Paint titleP = text(Color.BLACK, 13f, true, Paint.Align.LEFT);
+        c.drawText(PdfDesignPainter.fit(title, titleP, 540f), 34f, 47f, titleP);
+        Paint hp = text(Color.BLACK, 10f, true, Paint.Align.LEFT);
+        c.drawText("TRAZO DE LOS PELDAÑOS Y POSTES (continuación)", 34f, 80f, hp);
+        Paint tp = text(Color.parseColor("#0F172A"), 8f, false, Paint.Align.LEFT);
+        float colW = 540f / 3f;
+        int perCol = 70;
+        for (int i = 0; i < lines.size() && i < perCol * 3; i++) {
+            tp.setTextSize(8f);
+            c.drawText(PdfDesignPainter.fitShrink(lines.get(i), tp, colW - 6f, 5f), 34f + (i / perCol) * colW,
+                    98f + (i % perCol) * 9.5f, tp);
+        }
     }
 
     /** Vista de lado: piso, peldaños y zanca (con sus cortes), con las cotas. */
@@ -123,7 +144,7 @@ final class StraightStairOverview {
         Paint head = text(Color.BLACK, 9.5f, true, Paint.Align.LEFT);
         c.drawText("VISTA DE LADO (la escalera sube hacia la derecha)", l + 8f, t + 14f, head);
         double w = d.run;
-        double h = d.H;
+        double h = d.H + (d.railSides.isEmpty() ? 0.0 : d.railH + 8.0);
         float padL = 62f, padR = 34f, padT = 40f, padB = 46f;
         float sc = (float) Math.min((r - l - padL - padR) / w, (b - t - padT - padB) / h);
         float ox = l + padL + (float) (((r - l - padL - padR) - w * sc) / 2.0);
@@ -164,6 +185,37 @@ final class StraightStairOverview {
             }
         }
 
+        // Postes (anclaje, verticales, barandal), placas, barandas y pasamanos vistos de lado.
+        Paint pFill = paint(Color.parseColor("#BAE6FD"), Paint.Style.FILL, 1f);
+        Paint rFill = paint(Color.parseColor("#E2E8F0"), Paint.Style.FILL, 1f);
+        Paint plFill = paint(Color.parseColor("#64748B"), Paint.Style.FILL, 1f);
+        Paint pStroke = paint(Color.parseColor("#1E293B"), Paint.Style.STROKE, 0.5f);
+        for (StraightStair.Solid so : d.solids) {
+            Path p = new Path();
+            for (int i = 0; i < so.side2.length; i++) {
+                float x = ox + (float) so.side2[i][0] * sc;
+                float y = oy - (float) so.side2[i][1] * sc;
+                if (i == 0) p.moveTo(x, y);
+                else p.lineTo(x, y);
+            }
+            p.close();
+            c.drawPath(p, so.kind == StraightStair.K_PLATE ? plFill : so.kind == StraightStair.K_RPOST ? rFill : pFill);
+            c.drawPath(p, pStroke);
+        }
+        for (StraightStair.Sweep sw : d.sweeps) {
+            Paint ln = paint(Color.parseColor(sw.kind == StraightStair.K_HAND ? "#475569" : "#94A3B8"),
+                    Paint.Style.STROKE, Math.max(0.8f, (float) sw.v * sc));
+            ln.setStrokeCap(Paint.Cap.ROUND);
+            Path p = new Path();
+            for (int i = 0; i < sw.pts.size(); i++) {
+                float x = ox + (float) sw.pts.get(i)[1] * sc;
+                float y = oy - (float) sw.pts.get(i)[2] * sc;
+                if (i == 0) p.moveTo(x, y);
+                else p.lineTo(x, y);
+            }
+            c.drawPath(p, ln);
+        }
+
         Paint dim = paint(DIM, Paint.Style.STROKE, 0.6f);
         Paint dimT = text(DIM, 7.5f, true, Paint.Align.CENTER);
         float xFront = ox;
@@ -186,6 +238,14 @@ final class StraightStairOverview {
         }
         float y1s = oy - (float) d.stepZ(1) * sc;
         dimV(c, xFront - 12f, oy, y1s, "Sube " + len(m, d.rise), dim, dimT);
+        if (!d.railSides.isEmpty() && d.n >= 3) {
+            // Altura del pasamanos: de la cara de un peldaño a la parte de arriba del pasamanos.
+            int k = Math.max(2, d.n / 2);
+            float xk = ox + (float) (d.stepX(k) + d.stepDepth / 2.0) * sc;
+            float yk = oy - (float) d.stepZ(k) * sc;
+            float yh = oy - (float) (d.stepZ(k) + d.railH) * sc;
+            dimV(c, xk - (float) d.stepDepth * sc * 0.5f - 10f, yk, yh, "Pasamanos " + len(m, d.railH), dim, dimT);
+        }
         // Largo de la zanca (paralela a su orilla de abajo) y la inclinacion.
         if (d.poly != null && d.poly.length >= 3) {
             double cosA = Math.cos(Math.toRadians(d.angleDeg));
@@ -243,6 +303,19 @@ final class StraightStairOverview {
             c.drawRect(cx - hw + bw, y0, cx + hw - bw, y1, sFill);
             c.drawRect(cx - hw + bw, y0, cx + hw - bw, y1, sStroke);
         }
+        // Postes que llegan al piso y barandal vistos desde arriba.
+        Paint pFill = paint(Color.parseColor("#0EA5E9"), Paint.Style.FILL, 1f);
+        for (StraightStair.Solid so : d.solids) {
+            if (so.kind != StraightStair.K_ANCHOR && so.kind != StraightStair.K_VPOST) continue;
+            double xa = so.side2[0][0], xb = so.side2[1][0];
+            c.drawRect(cx + (float) so.x0 * sc, oy - (float) Math.max(xa, xb) * sc, cx + (float) so.x1 * sc,
+                    oy - (float) Math.min(xa, xb) * sc, pFill);
+        }
+        Paint railP = paint(Color.parseColor("#475569"), Paint.Style.STROKE, 1.6f);
+        for (int sd : d.railSides) {
+            float xr = cx + (float) (sd * (d.W / 2.0 - d.b / 2.0)) * sc;
+            c.drawLine(xr, oy - (float) (d.stepDepth / 2.0) * sc, xr, oy - (float) (d.stepX(d.n) + d.stepDepth / 2.0) * sc, railP);
+        }
         Paint arrow = text(Color.parseColor("#334155"), 7f, true, Paint.Align.CENTER);
         c.drawText("SUBE ↑", cx, oy + 10f, arrow);
         Paint dim = paint(DIM, Paint.Style.STROKE, 0.6f);
@@ -259,13 +332,13 @@ final class StraightStairOverview {
 
     /** Datos de la escalera y trazo de los peldaños sobre la zanca. */
     private static void drawData(Canvas c, ProjectModel m, StraightStair.Data d, float l, float t, float r, float b,
-                                 boolean full) {
+                                 boolean full, List<String> rest) {
         Paint hp = text(Color.BLACK, 10f, true, Paint.Align.LEFT);
         Paint bp = text(Color.DKGRAY, 7.8f, false, Paint.Align.LEFT);
         Paint vp = text(Color.parseColor("#0B5394"), 7.8f, true, Paint.Align.LEFT);
         float y = t + 16f;
         c.drawText("DATOS DE LA ESCALERA", l + 8f, y, hp);
-        y += 14f;
+        y += 13f;
         List<String[]> rows = new ArrayList<>();
         rows.add(new String[]{"Peldaños", String.valueOf(d.n)});
         rows.add(new String[]{"Altura (al último peldaño)", len(m, d.H)});
@@ -283,6 +356,16 @@ final class StraightStairOverview {
             rows.add(new String[]{"Largo de cada zanca", len(m, d.stringerLen)});
             if (d.channel) rows.add(new String[]{"Cara larga (alma)", d.webOut ? "Por fuera" : "Por dentro"});
             rows.add(new String[]{"Libre entre peldaños", len(m, Math.max(0.0, d.rise - d.stepEdge))});
+            if (!d.anchorInfo.isEmpty()) {
+                rows.add(new String[]{"Postes de anclaje", d.anchorInfo.size() + ", " + m.postProfileName});
+            }
+            if (!d.vpostInfo.isEmpty()) rows.add(new String[]{"Postes verticales al piso", String.valueOf(d.vpostInfo.size())});
+            if (!d.railSides.isEmpty()) {
+                rows.add(new String[]{"Barandal", d.railSides.size() == 2 ? "Los dos lados"
+                        : "Lado " + StraightStair.sideName(d.railSides.get(0))});
+                rows.add(new String[]{"Pasamanos (sobre el peldaño)", len(m, d.railH) + ", "
+                        + StraightStair.HAND_STYLES[d.railStyle].replaceAll(" \\(.*\\)", "")});
+            }
         } else {
             rows.add(new String[]{"Zancas", StraightStair.stringerName(m)});
         }
@@ -290,7 +373,7 @@ final class StraightStairOverview {
             vp.setTextSize(7.8f);
             c.drawText(PdfDesignPainter.fit(rr[0] + ":", bp, 112f), l + 8f, y, bp);
             c.drawText(PdfDesignPainter.fitShrink(rr[1], vp, r - l - 128f, 5.5f), l + 122f, y, vp);
-            y += 11.5f;
+            y += 10.5f;
         }
         if (full && d.needH > 0.0) {
             Paint warn = text(Color.parseColor("#B91C1C"), 7f, true, Paint.Align.LEFT);
@@ -311,15 +394,28 @@ final class StraightStairOverview {
         Paint tp = text(Color.parseColor("#0F172A"), 6.8f, false, Paint.Align.LEFT);
         float colW = (r - l - 12f) / 2f;
         int perCol = (int) Math.max(1, Math.floor((b - 8f - y) / 9f));
+        List<String> lines = new ArrayList<>();
         for (int k = 1; k <= d.n; k++) {
+            lines.add(String.format(Locale.US, "%d: %s / %s", k, len(m, d.stepZ(k)), len(m, d.stepX(k))));
+        }
+        for (double[] a : d.anchorInfo) {
+            lines.add(String.format(Locale.US, "Anclaje %s: a %s, largo %s", a[0] < 0 ? "izq." : "der.",
+                    len(m, a[1]), len(m, a[2])));
+        }
+        for (int[] v : d.vpostInfo) {
+            lines.add(String.format(Locale.US, "Vertical %s: peldaño %d", v[0] < 0 ? "izq." : "der.", v[1]));
+        }
+        for (int k = 1; k <= lines.size(); k++) {
             int col = (k - 1) / perCol;
             if (col > 1) {
-                c.drawText("…", l + 8f + colW, b - 8f, tp);
+                c.drawText("(continúa en la hoja siguiente)", l + 8f, b - 4f, tp);
+                rest.addAll(lines.subList(k - 1, lines.size()));
                 break;
             }
             int row = (k - 1) % perCol;
-            c.drawText(PdfDesignPainter.fitShrink(String.format(Locale.US, "%d: %s / %s", k, len(m, d.stepZ(k)),
-                    len(m, d.stepX(k))), tp, colW - 4f, 5f), l + 8f + col * colW, y + row * 9f, tp);
+            tp.setTextSize(6.8f);
+            c.drawText(PdfDesignPainter.fitShrink(lines.get(k - 1), tp, colW - 4f, 5f), l + 8f + col * colW,
+                    y + row * 9f, tp);
         }
     }
 }

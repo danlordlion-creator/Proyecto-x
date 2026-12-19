@@ -43,6 +43,15 @@ final class PaintColors {
     /** true si la seccion existe en el diseño actual. */
     static boolean applies(ProjectModel m, int s) {
         if (s <= 1) return true;
+        if (m.shape.isStraightStair()) {
+            // Escalera recta: postes, barandas y pasamanos del barandal (no hay poste central ni postes de union).
+            StraightStair.Data sd = m.straightData;
+            boolean rail = sd != null && !sd.railSides.isEmpty();
+            if (s == 4) return rail && sd.railStyle != 1;
+            if (s == 5) return rail && m.helRailBars > 0;
+            if (s == 6) return rail;
+            return false;
+        }
         if (!m.shape.isHelical()) return false;
         HelicalRail.Data d = m.helRailData;
         if (s == 2) return true;

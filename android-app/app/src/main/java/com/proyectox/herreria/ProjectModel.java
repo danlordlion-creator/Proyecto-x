@@ -180,6 +180,8 @@ public class ProjectModel {
         public String skippedPanels = "";
         /** Cubo, grupo dibujado en las patas (soleras): alto de la orilla de abajo de la primera solera al piso (cm). */
         public double floorCm = 0.0;
+        /** Escalera recta, postes verticales dibujados con el pincel: lado de la escalera (-1 izquierdo, 1 derecho). */
+        public int stairSide = 0;
 
         /** true si el poste 'member' de este grupo se borro solo en la cara 'panel' del cubo. */
         public boolean panelSkipped(int panel, int member) {
@@ -438,6 +440,16 @@ public class ProjectModel {
     /** Canal en C: true = la cara larga (el alma) queda por fuera; false = por dentro (hacia los escalones). */
     public boolean stringerWebOut = true;
     public double stringerPrice = 0.0;
+    /**
+     * Escalera recta, postes de anclaje bajo las zancas: lado (0 = sin postes, 1 = izquierdo, 2 = derecho, 3 = los
+     * dos), cantidad por lado (el primero en el 2o peldaño y el ultimo en el penultimo, repartidos parejo) y los que
+     * se borraron uno por uno ("lado:numero;").
+     */
+    public int stairAnchorSide = 0;
+    public int stairAnchorCount = 2;
+    public String stairAnchorSkip = "";
+    /** Escalera recta, barandal (postes sobre la zanca, barandas y pasamanos): 1 = izquierdo, 2 = derecho, 3 = los dos. */
+    public int stairRailSide = 2;
     /** Escalera recta (calculado): zancas, peldaños y medidas de la escalera completa. */
     public transient StraightStair.Data straightData = null;
     /** Escalera helicoidal: altura de cada escalon (16 a 22 cm). */

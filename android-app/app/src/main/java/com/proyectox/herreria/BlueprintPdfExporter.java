@@ -297,10 +297,17 @@ public class BlueprintPdfExporter {
             // Escalera recta: hoja aparte con la escalera completa (de lado, planta, datos y trazo de los peldaños).
             pageNo++;
             page = doc.startPage(new PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNo).create());
-            StraightStairOverview.drawPage(page.getCanvas(), m, String.format(Locale.US, "%s — ESCALERA COMPLETA — %s",
+            String sTitle = String.format(Locale.US, "%s — ESCALERA COMPLETA — %s",
                     company.name.isEmpty() ? m.workshopName.toUpperCase(Locale.US) : company.name.toUpperCase(Locale.US),
-                    m.projectName), true);
+                    m.projectName);
+            List<String> more = StraightStairOverview.drawPage(page.getCanvas(), m, sTitle, true);
             doc.finishPage(page);
+            if (!more.isEmpty()) {
+                pageNo++;
+                page = doc.startPage(new PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNo).create());
+                StraightStairOverview.drawMorePage(page.getCanvas(), m, sTitle, more);
+                doc.finishPage(page);
+            }
         }
         if (m.shape.isCube() && m.cubeData != null) {
             // Cubo: una hoja por cara (lateral, trasera y aerea), cada una con sus cotas.
