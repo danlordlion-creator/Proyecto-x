@@ -131,6 +131,26 @@ public class Workshop3DView extends View {
     static final int P_STEP = 1, P_INFILL = 2, P_STRINGER = 3, P_TRI = 4, P_RPOST = 5, P_HAND = 6, P_BAR = 7,
             P_ANCHOR = 8, P_VPOST = 9, P_HPOST = 10, P_PLATE = 11, P_LANDING = 12, P_LPOST = 13, P_POLE = 14,
             P_LINK = 15;
+    /** Puertas de las escaleras (dato = 0 la de abajo, 1 la de arriba): marco con su relleno, bisagras y chapa. */
+    static final int P_DOOR = 16, P_DHINGE = 17, P_DLOCK = 18;
+
+    /** Colores de las puertas de la escalera: marco, relleno, bisagras y chapa. */
+    private static final int SD_FRAME = 0xFF93C5FD, SD_INFILL = 0xFFFDE68A, SD_HINGE = 0xFF475569, SD_LOCK = 0xFF1F2937;
+
+    /** Puertas de la escalera: al soltar las bisagras arrastradas, de que puerta y de que lado quedaron. */
+    public interface OnStairDoorHinge {
+        /** which = 0 abajo / 1 arriba; side: recta -1 izquierdo / 1 derecho; helicoidal -1 tubo / 1 poste. */
+        void moved(int which, int side);
+    }
+
+    private OnStairDoorHinge onStairDoorHinge;
+    /** Arrastre de las bisagras de una puerta de la escalera: puerta + 1 (0 = nada) y donde va el dedo. */
+    private int sdDrag = 0;
+    private float sdDragX, sdDragY, sdDownX, sdDownY;
+
+    public void setOnStairDoorHinge(OnStairDoorHinge l) {
+        this.onStairDoorHinge = l;
+    }
 
     // ---- Piezas que se pueden tocar en las demas plantillas (marcos y cubo) ----
 
@@ -859,6 +879,9 @@ public class Workshop3DView extends View {
 
     private boolean handleOneFinger(MotionEvent event) {
         if (model != null && model.shape.isHelical() && brushMode) return handleHelicalBrush(event);
+        if (model != null && model.shape.isStepStair() && !brushMode && !deletePostMode && handleStairDoorDrag(event)) {
+            return true;
+        }
         if (model != null && model.shape.isStraightStair() && model.straightData != null) {
             if (deletePostMode) {
                 if (event.getAction() == MotionEvent.ACTION_DOWN) {
@@ -1860,7 +1883,7 @@ public class Workshop3DView extends View {
         // Barandas inclinadas (roladas, de la primera a la ultima esquina) y pasamanos (rolado o escalonado).
         if (rd != null && rd.railOn) {
             double a0 = Math.toRadians(-90.0) - rd.postBeta - rd.extRad;
-            double a1 = Math.toRadians(-90.0) + (n - 1) * theta - rd.postBeta + rd.extRad;
+            double a1 = rd.railEndAngle(); // hasta el poste del final (final del ultimo escalon)
             double h0 = rise - rd.extRad * rd.risePerRad;
             curPick = pickId(P_BAR, 0);
             for (HelicalRail.Helix b : rd.bars) {
@@ -1887,9 +1910,25 @@ public class Workshop3DView extends View {
             }
         }
 
+        // Puertas de la escalera (al inicio y / o arriba): marco, relleno, bisagras y chapa.
+        if (rd != null) {
+            for (HelicalRail.DoorPart dp : rd.doorParts) {
+                double phi = Math.toRadians(-90.0) + (dp.step - 1) * theta;
+                int col;
+                switch (dp.part) {
+                    case StairDoor.PART_FRAME: curPick = pickId(P_DOOR, dp.which); col = SD_FRAME; break;
+                    case StairDoor.PART_INFILL: curPick = pickId(P_DOOR, dp.which); col = SD_INFILL; break;
+                    case StairDoor.PART_HINGE: curPick = pickId(P_DHINGE, dp.which); col = SD_HINGE; break;
+                    default: curPick = pickId(P_DLOCK, dp.which); col = SD_LOCK; break;
+                }
+                addSolidXZ(quads, stepPoly(dp.poly, phi), dp.z0, dp.z1, yMid, rx, ry, scale, cx, cy,
+                        col, darker(col), Color.parseColor("#0F172A"));
+            }
+        }
         curPick = 0;
         helTheta = theta;
         drawZBuffered(canvas, quads, w, h);
+        drawStairDoorDrag(canvas);
         if (!stairBrushPts.isEmpty()) {
             Path path = new Path();
             for (int i = 0; i < stairBrushPts.size(); i++) {
@@ -2352,8 +2391,16 @@ public class Workshop3DView extends View {
         for (StraightStair.Solid so : d.solids) {
             int base = so.kind == StraightStair.K_PLATE ? plateBase
                     : so.kind == StraightStair.K_RPOST ? pc[0] : anchorBase;
+            if (StraightStair.doorKind(so.kind)) {
+                base = so.kind == StraightStair.K_DOOR ? SD_FRAME : so.kind == StraightStair.K_DINF ? SD_INFILL
+                        : so.kind == StraightStair.K_DHINGE ? SD_HINGE : SD_LOCK;
+            }
             mapSeg = so.seg;
             switch (so.kind) {
+                case StraightStair.K_DOOR:
+                case StraightStair.K_DINF: curPick = pickId(P_DOOR, so.num); break;
+                case StraightStair.K_DHINGE: curPick = pickId(P_DHINGE, so.num); break;
+                case StraightStair.K_DLOCK: curPick = pickId(P_DLOCK, so.num); break;
                 case StraightStair.K_RPOST: curPick = pickId(P_RPOST, so.side + 2); break;
                 case StraightStair.K_ANCHOR: curPick = pickId(P_ANCHOR, so.side + 2); break;
                 case StraightStair.K_VPOST: curPick = pickId(P_VPOST, so.stroke); break;
@@ -2387,6 +2434,7 @@ public class Workshop3DView extends View {
         curPick = 0;
 
         drawZBuffered(canvas, quads, w, h);
+        drawStairDoorDrag(canvas);
         if (!stairBrushPts.isEmpty()) {
             Path path = new Path();
             for (int i = 0; i < stairBrushPts.size(); i++) {
@@ -2410,6 +2458,168 @@ public class Workshop3DView extends View {
                 + " | Avanza " + LocalizationHelper.formatShortLength(d.going, model.unitSystem)
                 + " | Ancho " + LocalizationHelper.formatShortLength(d.W, model.unitSystem);
         canvas.drawText(low, 18f, h - 22f, hp);
+    }
+
+    // ---- Puertas de la escalera: arrastrar sus bisagras al otro lado ----
+
+    private static int darker(int c) {
+        int r = ((c >> 16) & 0xFF) * 3 / 4, g = ((c >> 8) & 0xFF) * 3 / 4, b = (c & 0xFF) * 3 / 4;
+        return 0xFF000000 | (r << 16) | (g << 8) | b;
+    }
+
+    /** Punto de la helicoidal (peldaño, x, y del peldaño, altura) en la pantalla. */
+    private float[] helStepToScreen(int step, double x, double y, double z) {
+        double phi = Math.toRadians(-90.0) + (step - 1) * helTheta;
+        double[] q = stepToPlan(x, y, phi);
+        return project3D(q[0], z - helYMid, q[1], lastRx, lastRy, lastScale, lastCx, lastCy);
+    }
+
+    /**
+     * Bisagras (centros en la pantalla) y las dos orillas de la puerta {orilla -1, orilla 1} de la puerta which.
+     * Recta: orilla izquierda / derecha. Helicoidal: tubo / poste. null si no hay esa puerta.
+     */
+    private float[][] stairDoorScreen(int which, List<float[]> hinges) {
+        if (model.shape.isStraightStair() && model.straightData != null) {
+            StraightStair.Data d = model.straightData;
+            double xmin = Double.MAX_VALUE, xmax = -Double.MAX_VALUE, zmin = Double.MAX_VALUE, zmax = -Double.MAX_VALUE;
+            double xs = 0.0;
+            int seg = 0;
+            int cnt = 0;
+            for (StraightStair.Solid so : d.solids) {
+                if (so.num != which || !StraightStair.doorKind(so.kind)) continue;
+                double X = (so.side2[0][0] + so.side2[1][0]) / 2.0;
+                double Z = (so.side2[0][1] + so.side2[2][1]) / 2.0;
+                if (so.kind == StraightStair.K_DHINGE && hinges != null) {
+                    hinges.add(stairToScreen(so.seg, (so.x0 + so.x1) / 2.0, X, Z));
+                }
+                if (so.kind != StraightStair.K_DOOR) continue;
+                xmin = Math.min(xmin, so.x0);
+                xmax = Math.max(xmax, so.x1);
+                zmin = Math.min(zmin, so.side2[0][1]);
+                zmax = Math.max(zmax, so.side2[2][1]);
+                xs += X;
+                seg = so.seg;
+                cnt++;
+            }
+            if (cnt == 0) return null;
+            double X = xs / cnt;
+            double Z = (zmin + zmax) / 2.0;
+            return new float[][]{stairToScreen(seg, xmin, X, Z), stairToScreen(seg, xmax, X, Z)};
+        }
+        if (model.shape.isHelical() && model.helRailData != null) {
+            HelicalRail.Data rd = model.helRailData;
+            double[] in = null, out = null;
+            double rIn = Double.MAX_VALUE, rOut = -1.0, zmin = Double.MAX_VALUE, zmax = -Double.MAX_VALUE;
+            int step = 1;
+            for (HelicalRail.DoorPart dp : rd.doorParts) {
+                if (dp.which != which) continue;
+                double cxp = 0.0, cyp = 0.0;
+                for (double[] q : dp.poly) {
+                    cxp += q[0] / dp.poly.length;
+                    cyp += q[1] / dp.poly.length;
+                }
+                if (dp.part == StairDoor.PART_HINGE && hinges != null) {
+                    hinges.add(helStepToScreen(dp.step, cxp, cyp, (dp.z0 + dp.z1) / 2.0));
+                }
+                if (dp.part != StairDoor.PART_FRAME) continue;
+                step = dp.step;
+                zmin = Math.min(zmin, dp.z0);
+                zmax = Math.max(zmax, dp.z1);
+                for (double[] q : dp.poly) {
+                    double r = Math.hypot(q[0], q[1]);
+                    if (r < rIn) {
+                        rIn = r;
+                        in = q;
+                    }
+                    if (r > rOut) {
+                        rOut = r;
+                        out = q;
+                    }
+                }
+            }
+            if (in == null || out == null) return null;
+            double z = (zmin + zmax) / 2.0;
+            return new float[][]{helStepToScreen(step, in[0], in[1], z), helStepToScreen(step, out[0], out[1], z)};
+        }
+        return null;
+    }
+
+    /** Tocar una bisagra de la puerta de la escalera y arrastrarla: al soltar, se pasa a la orilla mas cercana. */
+    private boolean handleStairDoorDrag(MotionEvent e) {
+        int act = e.getActionMasked();
+        float x = e.getX();
+        float y = e.getY();
+        if (act == MotionEvent.ACTION_DOWN) {
+            sdDrag = 0;
+            if (lastScale <= 0f || StairDoor.of(model).isEmpty()) return false;
+            float best = 60f;
+            for (int which = 0; which <= 1; which++) {
+                List<float[]> hs = new ArrayList<>();
+                if (stairDoorScreen(which, hs) == null) continue;
+                for (float[] p : hs) {
+                    float dd = (float) Math.hypot(p[0] - x, p[1] - y);
+                    if (dd < best) {
+                        best = dd;
+                        sdDrag = which + 1;
+                    }
+                }
+            }
+            if (sdDrag == 0) return false;
+            getParent().requestDisallowInterceptTouchEvent(true);
+            sdDragX = x;
+            sdDragY = y;
+            sdDownX = x;
+            sdDownY = y;
+            interacting = true;
+            invalidate();
+            return true;
+        }
+        if (sdDrag == 0) return false;
+        if (act == MotionEvent.ACTION_MOVE) {
+            sdDragX = x;
+            sdDragY = y;
+            invalidate();
+            return true;
+        }
+        if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+            getParent().requestDisallowInterceptTouchEvent(false);
+            int which = sdDrag - 1;
+            sdDrag = 0;
+            interacting = false;
+            // Un toque sin arrastrar no la mueve (sirve para elegirla y abrir su menu con dos toques).
+            boolean moved = Math.hypot(x - sdDownX, y - sdDownY) > 14f;
+            float[][] ends = stairDoorScreen(which, null);
+            if (act == MotionEvent.ACTION_UP && moved && ends != null && onStairDoorHinge != null) {
+                double d0 = Math.hypot(x - ends[0][0], y - ends[0][1]);
+                double d1 = Math.hypot(x - ends[1][0], y - ends[1][1]);
+                onStairDoorHinge.moved(which, d0 <= d1 ? -1 : 1);
+            }
+            invalidate();
+            return true;
+        }
+        return true;
+    }
+
+    /** Mientras se arrastran las bisagras: un punto bajo el dedo y a que orilla quedarian. */
+    private void drawStairDoorDrag(Canvas canvas) {
+        if (sdDrag == 0 || model == null) return;
+        float[][] ends = stairDoorScreen(sdDrag - 1, null);
+        if (ends == null) return;
+        double d0 = Math.hypot(sdDragX - ends[0][0], sdDragY - ends[0][1]);
+        double d1 = Math.hypot(sdDragX - ends[1][0], sdDragY - ends[1][1]);
+        float[] e = d0 <= d1 ? ends[0] : ends[1];
+        Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG);
+        dot.setColor(Color.parseColor("#FACC15"));
+        canvas.drawCircle(sdDragX, sdDragY, 18f, dot);
+        dot.setStyle(Paint.Style.STROKE);
+        dot.setStrokeWidth(4f);
+        canvas.drawCircle(e[0], e[1], 26f, dot);
+        Paint ht = new Paint(Paint.ANTI_ALIAS_FLAG);
+        ht.setColor(Color.parseColor("#FACC15"));
+        ht.setTextSize(30f);
+        String side = model.shape.isHelical() ? (d0 <= d1 ? "tubo central" : "poste del pasamanos")
+                : (d0 <= d1 ? "poste izquierdo" : "poste derecho");
+        canvas.drawText("Bisagras → " + side, 18f, 78f, ht);
     }
 
     /** Escalera recta: tramo en turno y su vuelta en planta (null = sin vuelta). */

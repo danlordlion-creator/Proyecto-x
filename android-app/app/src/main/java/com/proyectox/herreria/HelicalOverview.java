@@ -207,6 +207,10 @@ final class HelicalOverview {
                         len(m, rd.bars.get(0).length), rd.bar.profileName);
             }
             rowList.add(new String[]{rd.bar.solera ? "Soleras inclinadas" : "Barandas inclinadas", barTxt});
+            // Puertas de la escalera (al inicio y / o arriba).
+            for (StairDoor.Door dr : rd.doors) {
+                rowList.add(new String[]{dr.name, len(m, dr.width) + " x " + len(m, dr.height) + ", bisagras en " + dr.hingeOn});
+            }
         }
         float rowH = rowList.size() > 15 ? 12f : 14f;
         if (rowList.size() > 15) {
@@ -280,7 +284,7 @@ final class HelicalOverview {
             Path hp = new Path();
             if (rd.style == 0 && rd.handrail != null) {
                 double a0 = Math.toRadians(-90.0) - rd.postBeta - rd.extRad;
-                double a1 = Math.toRadians(-90.0) + (n - 1) * theta - rd.postBeta + rd.extRad;
+                double a1 = rd.railEndAngle(); // hasta el poste del final (final del ultimo escalon)
                 int segs = Math.max(8, (int) Math.ceil(Math.abs(a1 - a0) / Math.toRadians(3.0)));
                 for (int k = 0; k <= segs; k++) {
                     double a = a0 + (a1 - a0) * k / segs;
@@ -316,6 +320,16 @@ final class HelicalOverview {
             for (HelicalRail.Post pst : rd.posts) {
                 double phi = Math.toRadians(-90.0) + (pst.step - 1) * theta;
                 drawPoly(c, pst.poly, phi, cx, cy, sc, postF);
+            }
+            // Puertas de la escalera vistas desde arriba (marco, relleno y bisagras).
+            Paint dF = paint(Color.parseColor("#2563EB"), Paint.Style.FILL, 1f);
+            Paint dI = paint(Color.parseColor("#D97706"), Paint.Style.FILL, 1f);
+            Paint dH = paint(Color.parseColor("#0F172A"), Paint.Style.FILL, 1f);
+            for (HelicalRail.DoorPart dp : rd.doorParts) {
+                if (dp.part == StairDoor.PART_LOCK) continue;
+                double phi = Math.toRadians(-90.0) + (dp.step - 1) * theta;
+                drawPoly(c, dp.poly, phi, cx, cy, sc,
+                        dp.part == StairDoor.PART_FRAME ? dF : dp.part == StairDoor.PART_INFILL ? dI : dH);
             }
         }
         if (rd != null && rd.linkOn && rd.linkPoly != null) {
@@ -458,13 +472,34 @@ final class HelicalOverview {
                 }
             }
             double a0 = Math.toRadians(-90.0) - rd.postBeta - rd.extRad;
-            double a1 = Math.toRadians(-90.0) + (n - 1) * theta - rd.postBeta + rd.extRad;
+            double a1 = rd.railEndAngle(); // hasta el poste del final (final del ultimo escalon)
             double h0 = rise - rd.extRad * rd.risePerRad;
             Paint bp2 = paint(Color.parseColor("#0F766E"), Paint.Style.STROKE, 0.8f);
             for (HelicalRail.Helix hx : rd.bars) drawHelixSide(c, hx, a0, a1, h0, rd.risePerRad, cx, floor, sc, bp2);
             for (HelicalRail.ShortBar sb : rd.shortList) {
                 c.drawLine(cx + (float) sb.a[0] * sc, floor - (float) sb.a[2] * sc,
                         cx + (float) sb.b[0] * sc, floor - (float) sb.b[2] * sc, bp2);
+            }
+            // Puertas de la escalera vistas de lado.
+            Paint deF = paint(Color.parseColor("#93C5FD"), Paint.Style.FILL, 1f);
+            Paint deI = paint(Color.parseColor("#FDE68A"), Paint.Style.FILL, 1f);
+            Paint deH = paint(Color.parseColor("#334155"), Paint.Style.FILL, 1f);
+            Paint deS = paint(Color.parseColor("#1E3A8A"), Paint.Style.STROKE, 0.4f);
+            for (HelicalRail.DoorPart dp : rd.doorParts) {
+                double phi = Math.toRadians(-90.0) + (dp.step - 1) * theta;
+                double mnX = Double.MAX_VALUE, mxX = -Double.MAX_VALUE;
+                for (double[] q0 : dp.poly) {
+                    double[] q = toPlan(q0[0], q0[1], phi);
+                    mnX = Math.min(mnX, q[0]);
+                    mxX = Math.max(mxX, q[0]);
+                }
+                float x0 = cx + (float) mnX * sc;
+                float x1 = Math.max(x0 + 0.5f, cx + (float) mxX * sc);
+                float y0 = floor - (float) dp.z1 * sc;
+                float y1 = floor - (float) dp.z0 * sc;
+                Paint f = dp.part == StairDoor.PART_FRAME ? deF : dp.part == StairDoor.PART_INFILL ? deI : deH;
+                c.drawRect(x0, y0, x1, y1, f);
+                if (dp.part == StairDoor.PART_FRAME) c.drawRect(x0, y0, x1, y1, deS);
             }
             Paint handP = paint(Color.parseColor("#0F766E"), Paint.Style.STROKE, 1.8f);
             if (rd.style == 0 && rd.handrail != null) {

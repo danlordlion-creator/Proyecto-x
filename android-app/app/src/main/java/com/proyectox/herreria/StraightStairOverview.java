@@ -280,9 +280,16 @@ final class StraightStairOverview {
         Paint rFill = paint(Color.parseColor("#E2E8F0"), Paint.Style.FILL, 1f);
         Paint plFill = paint(Color.parseColor("#64748B"), Paint.Style.FILL, 1f);
         Paint pStroke = paint(Color.parseColor("#1E293B"), Paint.Style.STROKE, 0.5f);
+        // Puertas de la escalera: marco, relleno, bisagras y chapa.
+        Paint dFill = paint(Color.parseColor("#93C5FD"), Paint.Style.FILL, 1f);
+        Paint diFill = paint(Color.parseColor("#FDE68A"), Paint.Style.FILL, 1f);
+        Paint dhFill = paint(Color.parseColor("#334155"), Paint.Style.FILL, 1f);
         for (StraightStair.Solid so : d.solids) {
-            fillPoly(c, so.side2, ox, oy, sc,
-                    so.kind == StraightStair.K_PLATE ? plFill : so.kind == StraightStair.K_RPOST ? rFill : pFill, pStroke);
+            Paint f = so.kind == StraightStair.K_PLATE ? plFill : so.kind == StraightStair.K_RPOST ? rFill : pFill;
+            if (so.kind == StraightStair.K_DOOR) f = dFill;
+            else if (so.kind == StraightStair.K_DINF) f = diFill;
+            else if (so.kind == StraightStair.K_DHINGE || so.kind == StraightStair.K_DLOCK) f = dhFill;
+            fillPoly(c, so.side2, ox, oy, sc, f, pStroke);
         }
         for (StraightStair.Sweep sw : d.sweeps) {
             Paint ln = paint(Color.parseColor(sw.kind == StraightStair.K_HAND ? "#475569" : "#94A3B8"),
@@ -513,6 +520,20 @@ final class StraightStairOverview {
             }
             c.drawPath(rectPath(d, tf, so.seg, xa, xb, so.x0, so.x1), wallPlate ? plFill : pFill);
         }
+        // Puertas de la escalera vistas desde arriba (marco, relleno y bisagras).
+        Paint dpF = paint(Color.parseColor("#2563EB"), Paint.Style.FILL, 1f);
+        Paint dpI = paint(Color.parseColor("#D97706"), Paint.Style.FILL, 1f);
+        Paint dpH = paint(Color.parseColor("#0F172A"), Paint.Style.FILL, 1f);
+        for (StraightStair.Solid so : d.solids) {
+            if (!StraightStair.doorKind(so.kind) || so.kind == StraightStair.K_DLOCK) continue;
+            double xa = Double.MAX_VALUE, xb = -Double.MAX_VALUE;
+            for (double[] q : so.side2) {
+                xa = Math.min(xa, q[0]);
+                xb = Math.max(xb, q[0]);
+            }
+            c.drawPath(rectPath(d, tf, so.seg, xa, xb, so.x0, so.x1),
+                    so.kind == StraightStair.K_DOOR ? dpF : so.kind == StraightStair.K_DINF ? dpI : dpH);
+        }
         Paint railP = paint(Color.parseColor("#475569"), Paint.Style.STROKE, 1.6f);
         for (StraightStair.Sweep sw : d.sweeps) {
             if (sw.kind != StraightStair.K_HAND) continue;
@@ -721,6 +742,10 @@ final class StraightStairOverview {
             }
         } else {
             rows.add(new String[]{d.central() ? "Zanca central" : "Zancas", StraightStair.stringerName(m)});
+        }
+        // Puertas de la escalera (al inicio y / o arriba).
+        for (StairDoor.Door dr : d.doors) {
+            rows.add(new String[]{dr.name, len(m, dr.width) + " x " + len(m, dr.height) + ", bisagras en " + dr.hingeOn});
         }
         for (String[] rr : rows) {
             vp.setTextSize(7.8f);

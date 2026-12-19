@@ -395,6 +395,30 @@ public class ProjectModel {
     public boolean doorEdgeOn = true;
     public boolean doorRound = false;
     public double doorPrice = 0.0;
+    /**
+     * Escaleras (recta y helicoidal): puerta al inicio (al frente del primer escalon) y/o arriba (al final del ultimo
+     * escalon), por dentro de los pasamanos, con 1/8" de luz. El marco de la puerta usa el material de arriba (door*).
+     */
+    public boolean stairDoorBottom = false;
+    public boolean stairDoorTop = false;
+    /**
+     * Lado de las bisagras de cada puerta de la escalera. Recta: -1 = izquierdo, 1 = derecho (visto subiendo).
+     * Helicoidal: 1 = en el poste del pasamanos, -1 = en el tubo central.
+     */
+    public int stairDoorHingeBottom = -1;
+    public int stairDoorHingeTop = -1;
+    /** Postes del relleno de la puerta de la escalera (verticales): 0 = automatico (a no mas de 10 cm). */
+    public int stairDoorBars = 0;
+    /** Material de los postes del relleno de la puerta de la escalera. */
+    public String stairDoorInfProfileName = "PTR Cuad. 3/4\" x 3/4\"";
+    public String stairDoorInfGauge = "Cal. 18 (1.21 mm)";
+    public String stairDoorInfDesc = "";
+    public double stairDoorInfSideAIn = 0.75;
+    public double stairDoorInfSideBIn = 0.75;
+    public boolean stairDoorInfRound = false;
+    public boolean stairDoorInfSolera = false;
+    public boolean stairDoorInfEdgeOn = true;
+    public double stairDoorInfPrice = 0.0;
     public String hubProfileName = "";
     public String hubDesc = "";
     public String hubGauge = "";
@@ -786,6 +810,13 @@ public class ProjectModel {
     public MatSpec doorSpec() {
         return MatSpec.make(doorProfileName, doorGauge, doorDesc, doorSideAIn, doorSideBIn, doorEdgeOn, doorRound,
                 false, doorPrice, frameStockLenM);
+    }
+
+    /** Material de los postes del relleno de la puerta de la escalera. */
+    public MatSpec stairDoorInfSpec() {
+        return MatSpec.make(stairDoorInfProfileName, stairDoorInfGauge, stairDoorInfDesc, stairDoorInfSideAIn,
+                stairDoorInfSideBIn, stairDoorInfEdgeOn, stairDoorInfRound, stairDoorInfSolera, stairDoorInfPrice,
+                infillStockLenM);
     }
 
     /** Material de relleno vigente (el que se congela en cada grupo nuevo). */

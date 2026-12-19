@@ -1396,6 +1396,156 @@
                     android:textColor="#38BDF8"
                     android:textSize="11sp"
                     android:layout_marginTop="6dp" />
+
+                <!-- Puertas de la escalera: al inicio y / o arriba, por dentro de los pasamanos -->
+                <LinearLayout
+                    android:id="@+id/llStairDoorBlock"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:layout_marginTop="8dp">
+
+                    <LinearLayout
+                        android:id="@+id/llStairDoorOffer"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/tvStairDoorTitle"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="¿Agregar puerta? (por dentro de los pasamanos, con 1/8&quot; de luz; abre hacia adelante)"
+                            android:textColor="#F59E0B"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+
+                        <CheckBox
+                            android:id="@+id/cbStairDoorBottom"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:checked="false"
+                            android:text="Puerta al inicio: al frente del primer escalón, a ras del primer poste"
+                            android:textColor="#E2E8F0"
+                            android:textSize="13sp" />
+
+                        <CheckBox
+                            android:id="@+id/cbStairDoorTop"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:checked="false"
+                            android:text="Puerta arriba: al final del último escalón, a ras del último poste"
+                            android:textColor="#E2E8F0"
+                            android:textSize="13sp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/llStairDoorMat"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:visibility="gone">
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="Toca el marco de la puerta en la vista (2 toques) para su marco, relleno, bisagras y chapa. Arrastra las bisagras al otro lado para cambiarlas."
+                            android:textColor="#94A3B8"
+                            android:textSize="11sp"
+                            android:layout_marginTop="2dp" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal"
+                            android:layout_marginTop="6dp">
+
+                            <TextView
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1.2"
+                                android:text="Postes del relleno de la puerta (verticales):"
+                                android:textColor="#E2E8F0"
+                                android:textSize="12sp" />
+
+                            <Button
+                                android:id="@+id/btnStairDoorBarsMinus"
+                                android:layout_width="40dp"
+                                android:layout_height="40dp"
+                                android:text="-"
+                                android:textSize="12sp" />
+
+                            <TextView
+                                android:id="@+id/tvStairDoorBars"
+                                android:layout_width="56dp"
+                                android:layout_height="wrap_content"
+                                android:gravity="center"
+                                android:text="0"
+                                android:textColor="#38BDF8"
+                                android:textSize="13sp"
+                                android:textStyle="bold" />
+
+                            <Button
+                                android:id="@+id/btnStairDoorBarsPlus"
+                                android:layout_width="40dp"
+                                android:layout_height="40dp"
+                                android:text="+"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:text="Material de los postes del relleno de la puerta"
+                            android:textColor="#E2E8F0"
+                            android:textSize="12sp" />
+
+                        <Spinner
+                            android:id="@+id/spStairDoorInfType"
+                            android:layout_width="match_parent"
+                            android:layout_height="44dp"
+                            android:background="#1E293B"
+                            android:layout_marginTop="4dp" />
+
+                        <Spinner
+                            android:id="@+id/spStairDoorInfSize"
+                            android:layout_width="match_parent"
+                            android:layout_height="44dp"
+                            android:background="#1E293B"
+                            android:layout_marginTop="4dp" />
+
+                        <Spinner
+                            android:id="@+id/spStairDoorInfGauge"
+                            android:layout_width="match_parent"
+                            android:layout_height="44dp"
+                            android:background="#1E293B"
+                            android:layout_marginTop="4dp" />
+
+                        <EditText
+                            android:id="@+id/etStairDoorInfPrice"
+                            android:layout_width="match_parent"
+                            android:layout_height="44dp"
+                            android:layout_marginTop="4dp"
+                            android:background="#1E293B"
+                            android:hint="Precio del tramo (relleno de la puerta)"
+                            android:inputType="numberDecimal"
+                            android:padding="8dp"
+                            android:text="0"
+                            android:textColor="#FFFFFF"
+                            android:textColorHint="#64748B" />
+
+                        <TextView
+                            android:id="@+id/tvStairDoorInfo"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text=""
+                            android:textColor="#38BDF8"
+                            android:textSize="11sp"
+                            android:layout_marginTop="6dp" />
+                    </LinearLayout>
+                </LinearLayout>
             </LinearLayout>
         </LinearLayout>
 

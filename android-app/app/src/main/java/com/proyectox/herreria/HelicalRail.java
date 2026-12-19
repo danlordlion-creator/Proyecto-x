@@ -87,10 +87,23 @@ final class HelicalRail {
         double rollRadius;
     }
 
+    /** Pieza de una puerta de la escalera: contorno en el peldaño (x, y), de z0 a z1 desde el piso. */
+    static final class DoorPart {
+        int step;
+        double[][] poly;
+        double z0, z1;
+        /** StairDoor.PART_* y de cual puerta (StairDoor.BOTTOM / TOP). */
+        int part;
+        int which;
+        boolean round;
+    }
+
     /** Un poste del pasamanos ya acomodado en su escalon. */
     static final class Post {
         /** Escalon (1 = el de abajo) en el que se para. */
         int step;
+        /** Poste del final: en la esquina de enfrente del ultimo escalon (ahi termina el pasamanos). */
+        boolean endPost;
         /** 0 = poste de la esquina; entre 0 y 1 = poste intermedio sobre el frente del escalon. */
         double frac;
         /** Seccion en coordenadas del peldaño. */
@@ -160,6 +173,21 @@ final class HelicalRail {
         final List<Post> posts = new ArrayList<>();
         /** Postes intermedios por escalon (los que si cupieron). */
         int midPosts;
+        /**
+         * El pasamanos termina justo al final del ultimo escalon: ahi va un poste mas (el del final), en la esquina de
+         * enfrente del ultimo escalon (espejo del poste de la esquina). Escalonado con esquina rolada: largo del tramo
+         * horizontal de la ultima pieza y su largo desarrollado.
+         */
+        double pieceHorizLast;
+        double handLenLast;
+        double chordLast;
+        /** Poste de la esquina en el peldaño: cara de afuera (radio), cara del lado (tau), medidas y margen. */
+        double postRo, postT0, postRad, postTan, postIns;
+        /** Peldaño (para acomodar las puertas): R, seno y coseno del medio angulo y pendiente del lado. */
+        double cornR, cornS, cornC, cornKS;
+        /** Puertas de la escalera (al inicio y / o arriba) y sus piezas ya acomodadas en su peldaño. */
+        final List<StairDoor.Door> doors = new ArrayList<>();
+        final List<DoorPart> doorParts = new ArrayList<>();
         /** true = postes enteros (solera por fuera, esquina rolada o barandas en tramos cortos). */
         boolean wholePosts;
         /** true = baranda mas angosta que los postes: tramos cortos rectos de poste a poste (sin rolar). */
@@ -191,6 +219,26 @@ final class HelicalRail {
             return Math.toRadians(-90.0) + (i - 1) * turnRad - postBeta;
         }
 
+        /** Angulo en planta del centro del poste del final (esquina de enfrente del ultimo escalon). */
+        double endAngle() {
+            return Math.toRadians(-90.0) + (steps - 1) * turnRad + postBeta;
+        }
+
+        /** Donde empieza y donde termina el pasamanos rolado y las barandas roladas (angulos en planta). */
+        double railStartAngle() {
+            return cornerAngle(1) - extRad;
+        }
+
+        double railEndAngle() {
+            return endAngle() + extRad;
+        }
+
+        /** Parte de abajo del pasamanos (desde el piso) en el angulo a (rolado) o sobre el escalon i (escalonado). */
+        double handBottomAt(double a, int i, double rise) {
+            if (style == 0) return rise + heightCm - handV + (a - cornerAngle(1)) * risePerRad;
+            return i * rise + heightCm - handV;
+        }
+
         /** Esquina rolada: tramo vertical (de la cara del escalon al eje del horizontal) y tramo horizontal (cm). */
         double pieceVert;
         double pieceHoriz;
@@ -206,12 +254,14 @@ final class HelicalRail {
                 double a = cornerAngle(i);
                 double x0 = postR * Math.cos(a);
                 double z0 = postR * Math.sin(a);
-                double a2 = a + turnRad;
+                // La ultima pieza va hacia el poste del final (en el mismo escalon).
+                double a2 = i < steps ? a + turnRad : endAngle();
+                double ph = i < steps ? pieceHoriz : pieceHorizLast;
                 double x1 = postR * Math.cos(a2);
                 double z1 = postR * Math.sin(a2);
                 double cl = Math.max(1e-6, Math.hypot(x1 - x0, z1 - z0));
-                double ex = x0 + (x1 - x0) / cl * pieceHoriz;
-                double ez = z0 + (z1 - z0) / cl * pieceHoriz;
+                double ex = x0 + (x1 - x0) / cl * ph;
+                double ez = z0 + (z1 - z0) / cl * ph;
                 double yb = i * rise + pieceBase;
                 double yt = yb + pieceVert;
                 List<double[]> p = new ArrayList<>();
@@ -237,6 +287,9 @@ final class HelicalRail {
                 if (i > 1) p.add(new double[]{x, z, (i - 1) * rise + hc});
                 p.add(new double[]{x, z, i * rise + hc});
             }
+            // Tramo horizontal del ultimo escalon, hasta el poste del final.
+            double ae = endAngle();
+            p.add(new double[]{postR * Math.cos(ae), postR * Math.sin(ae), steps * rise + hc});
             return p;
         }
     }
@@ -497,6 +550,15 @@ final class HelicalRail {
             double base = inv ? -(legE - tl) : 0.0;
             double[] pl = place(k, prad, ptan, ins, 0.0, false);
             d.postPoly = postSection(k, d.post, pl[0], pl[1], prad, ptan);
+            d.postRo = pl[0];
+            d.postT0 = pl[1];
+            d.postRad = prad;
+            d.postTan = ptan;
+            d.postIns = ins;
+            d.cornR = k.R;
+            d.cornS = k.s;
+            d.cornC = k.c;
+            d.cornKS = k.kS;
             double[] pc = k.pt(pl[0] - prad / 2.0, pl[1] + ptan / 2.0);
             d.postR = Math.hypot(pc[0], pc[1]);
             d.postBeta = Math.atan2(pc[0], pc[1]);
@@ -529,7 +591,9 @@ final class HelicalRail {
             d.handW = hw;
             d.handV = hv;
             d.handRound = h.round;
-            double sweep = (n - 1) * d.turnRad + 2.0 * d.extRad;
+            // Del poste de la esquina del primer escalon al poste del final (esquina de enfrente del ultimo escalon).
+            double sweep = (n - 1) * d.turnRad + 2.0 * d.postBeta + 2.0 * d.extRad;
+            d.chordLast = 2.0 * d.postR * Math.sin(Math.max(1e-4, d.postBeta));
             if (d.noHand) {
                 d.handrail = null;
             } else if (!stepped) {
@@ -544,10 +608,13 @@ final class HelicalRail {
                 d.pieceVert = (H - hv / 2.0) - base;
                 d.pieceHoriz = Math.max(d.bendRadius + 1.0, d.chordLen - ptan / 2.0);
                 d.handLen = (d.pieceVert - d.bendRadius) + Math.PI / 2.0 * d.bendRadius + (d.pieceHoriz - d.bendRadius);
+                // Ultima pieza: el horizontal topa contra el poste del final.
+                d.pieceHorizLast = Math.max(d.bendRadius + 1.0, d.chordLast - ptan / 2.0);
+                d.handLenLast = (d.pieceVert - d.bendRadius) + Math.PI / 2.0 * d.bendRadius + (d.pieceHorizLast - d.bendRadius);
             } else {
                 d.chordLen = 2.0 * d.postR * Math.sin(d.turnRad / 2.0);
                 d.bendRadius = 0.0;
-                d.handLen = (n - 1) * d.chordLen + (n - 1) * rise;
+                d.handLen = (n - 1) * d.chordLen + d.chordLast + (n - 1) * rise;
             }
 
             // Barandas inclinadas (suben con la escalera).
@@ -594,24 +661,36 @@ final class HelicalRail {
             while (mid > 0 && (spanFront - (mid + 1) * ptan) / (mid + 1) < 5.0) mid--;
             d.midPosts = mid;
 
+            // Poste del final: la fraccion del giro del ultimo escalon donde queda (esquina de enfrente).
+            double fEnd = 2.0 * d.postBeta / Math.max(1e-6, d.turnRad);
             for (int i = 1; i <= n; i++) {
-                int perStep = (i < n) ? mid : 0;
-                if (d.style == 1) perStep = mid; // el ultimo escalon tambien lleva horizontal
+                boolean lastStep = i == n;
+                // Todos los escalones llevan sus intermedios (el pasamanos llega al final del ultimo); el ultimo
+                // escalon ademas lleva el poste del final.
+                int perStep = mid + (lastStep ? 1 : 0);
                 for (int q = 0; q <= perStep; q++) {
                     if (d.style == 1 && q == 0) continue; // la esquina es la pieza rolada
-                    double f = (double) q / (mid + 1);
+                    boolean isEnd = lastStep && q == mid + 1;
+                    double f = isEnd ? fEnd : (lastStep ? fEnd * q / (mid + 1) : (double) q / (mid + 1));
                     Post p = new Post();
                     p.step = i;
                     p.frac = f;
+                    p.endPost = isEnd;
                     double beta = d.postBeta - f * d.turnRad;
                     double rc = d.postR;
                     if (q == 0) {
                         p.poly = d.postPoly;
+                    } else if (isEnd) {
+                        // Espejo del poste de la esquina: a ras de la orilla de enfrente del escalon.
+                        p.poly = mirrorX(d.postPoly);
+                        beta = -d.postBeta;
                     } else {
                         if (stepped) {
-                            // Debajo del tramo recto del pasamanos (cuerda entre los dos postes de la esquina).
-                            double bm = d.postBeta - d.turnRad / 2.0;
-                            rc = d.postR * Math.cos(d.turnRad / 2.0) / Math.max(0.2, Math.cos(beta - bm));
+                            // Debajo del tramo recto del pasamanos (cuerda entre los dos postes de la esquina, o entre
+                            // el ultimo poste de la esquina y el del final).
+                            double bm = lastStep ? 0.0 : d.postBeta - d.turnRad / 2.0;
+                            double hh = lastStep ? d.postBeta : d.turnRad / 2.0;
+                            rc = d.postR * Math.cos(hh) / Math.max(0.2, Math.cos(beta - bm));
                         }
                         // Sin salirse del frente del escalon.
                         double lim;
@@ -655,9 +734,87 @@ final class HelicalRail {
                 }
             }
             if (d.shortBars && kb > 0) buildShortBars(d, offs, rise, bw, bv, b.round);
+            buildDoors(m, d, k, rise);
         }
         buildStocksAndInfo(m, d);
+        if (!d.doors.isEmpty()) {
+            d.stocks.addAll(StairDoor.stocks(m, d.doors));
+            d.info = (d.info.isEmpty() ? "" : d.info + "\n") + StairDoor.summary(d.doors);
+        }
         return d;
+    }
+
+    /** Contorno en espejo (x = -x), en el mismo sentido de giro. */
+    private static double[][] mirrorX(double[][] p) {
+        double[][] o = new double[p.length][];
+        for (int i = 0; i < p.length; i++) {
+            double[] q = p[p.length - 1 - i];
+            o[i] = new double[]{-q[0], q[1]};
+        }
+        return o;
+    }
+
+    // ------------------------------------------------------------------
+    // Puertas: al inicio (orilla del primer escalon) y / o arriba (orilla de enfrente del ultimo escalon)
+    // ------------------------------------------------------------------
+
+    /**
+     * Puertas de la helicoidal: van a lo largo de la orilla del escalon, a ras del primer poste (abajo) o del poste
+     * del final (arriba), del tubo central al poste con 1/8" de luz. Abajo las bisagras van en el poste o en el tubo;
+     * arriba solo en el poste del final.
+     */
+    private static void buildDoors(ProjectModel m, Data d, Corner k, double rise) {
+        if (!m.stairDoorBottom && !m.stairDoorTop) return;
+        double g = StairDoor.GAP_CM;
+        double rho = GeometryEngine.HEL_POLE_OD_CM / 2.0;
+        double rIn = rho + g;
+        double rOut = d.postRo - d.postRad - g;
+        double width = rOut - rIn;
+        double depth = Math.max(0.3, m.doorSpec().depthCm);
+        int n = d.steps;
+        for (int which = 0; which <= 1; which++) {
+            if (which == StairDoor.BOTTOM ? !m.stairDoorBottom : !m.stairDoorTop) continue;
+            int step = which == StairDoor.BOTTOM ? 1 : n;
+            double tread = step * rise;
+            double top;
+            if (d.style == 0) {
+                double a = which == StairDoor.BOTTOM ? d.railStartAngle()
+                        : d.railEndAngle() - depth / Math.max(1.0, d.postR);
+                top = d.handBottomAt(a, step, rise);
+            } else {
+                top = d.handBottomAt(0.0, step, rise);
+            }
+            double z0 = tread + g;
+            double hgt = top - g - z0;
+            int want = which == StairDoor.BOTTOM ? m.stairDoorHingeBottom : m.stairDoorHingeTop;
+            boolean onPost = which == StairDoor.TOP || want >= 0;
+            String on = onPost ? (which == StairDoor.BOTTOM ? "el primer poste del pasamanos" : "el poste del final del pasamanos")
+                    : "el tubo central";
+            StairDoor.Door dr = StairDoor.build(m, which, width, hgt, onPost ? 1 : 0, on);
+            if (dr == null) continue;
+            d.doors.add(dr);
+            boolean mirror = which == StairDoor.TOP;
+            for (StairDoor.Box b : dr.boxes) {
+                double[][] uw = {{b.u0, b.w0}, {b.u1, b.w0}, {b.u1, b.w1}, {b.u0, b.w1}};
+                double[][] poly = new double[4][];
+                for (int i = 0; i < 4; i++) {
+                    double r = rIn + uw[i][0];
+                    double tau = k.tauSide(r) + d.postIns + uw[i][1];
+                    double[] pt = k.pt(r, tau);
+                    if (mirror) pt[0] = -pt[0];
+                    poly[mirror ? 3 - i : i] = pt;
+                }
+                DoorPart dp = new DoorPart();
+                dp.step = step;
+                dp.poly = poly;
+                dp.z0 = z0 + b.v0;
+                dp.z1 = z0 + b.v1;
+                dp.part = b.part;
+                dp.which = which;
+                dp.round = b.round;
+                d.doorParts.add(dp);
+            }
+        }
     }
 
     // ------------------------------------------------------------------
@@ -844,6 +1001,7 @@ final class HelicalRail {
                 String bot = first
                         ? (m.helAngleInverted ? "Abajo: 90° tubo (0° tronz.), parado sobre la cara plana, por dentro de las pestañas"
                         : (p.frac == 0.0 ? "Abajo: 90° tubo (0° tronz.), parado sobre la pestaña en la esquina trasera del escalón"
+                        : p.endPost ? "Abajo: 90° tubo (0° tronz.), parado sobre la pestaña en la esquina de enfrente del último escalón"
                         : "Abajo: 90° tubo (0° tronz.), parado sobre la pestaña del frente del escalón"))
                         : "Abajo: " + cutSlope + ", contra la baranda inclinada";
                 String top;
@@ -856,7 +1014,8 @@ final class HelicalRail {
                 } else {
                     top = "Arriba: " + cutSlope + ", por debajo del pasamanos";
                 }
-                String what = (p.frac == 0.0 ? "Poste de la esquina" : "Poste intermedio")
+                String what = (p.frac == 0.0 ? "Poste de la esquina" : p.endPost
+                        ? "Poste del final (ahí termina el pasamanos, al final del último escalón)" : "Poste intermedio")
                         + (p.segs.size() > 1 ? String.format(Locale.US, ", tramo %d de %d (de abajo hacia arriba)", s + 1, p.segs.size())
                         : (d.shortBars && !d.shortList.isEmpty()
                         ? ", entero; las barandas van en tramos cortos de poste a poste"
@@ -911,7 +1070,8 @@ final class HelicalRail {
                 for (double[] sg : p.segs) sp.pieces.add(sg[1] - sg[0]);
             }
             if (d.style == 1) {
-                for (int i = 0; i < n; i++) sp.pieces.add(d.handLen);
+                for (int i = 0; i < n - 1; i++) sp.pieces.add(d.handLen);
+                sp.pieces.add(d.handLenLast);
             }
             sp.stockLenCm = d.post.stockLenCm;
             sp.price = d.post.price;
@@ -938,10 +1098,12 @@ final class HelicalRail {
                 sh.pieces.add(d.handrail.length);
             } else {
                 sh.title = "Pasamanos escalonado (cortes a 45°)";
+                // Tramos horizontales (del primer poste al del final) y verticales (en cada poste de la esquina).
                 for (int i = 0; i < n - 1; i++) {
                     sh.pieces.add(d.chordLen + d.handV / 2.0 + (i == 0 ? 0.0 : d.handV / 2.0));
-                    sh.pieces.add(m.helRiseCm + d.handV / 2.0 + (i == n - 2 ? 0.0 : d.handV / 2.0));
+                    sh.pieces.add(m.helRiseCm + d.handV);
                 }
+                sh.pieces.add(d.chordLast + d.handV / 2.0);
             }
             if (sh != null) {
                 sh.stockLenCm = d.hand.stockLenCm;
@@ -963,12 +1125,13 @@ final class HelicalRail {
                 info.append("\n").append(rollText(m, d, d.handrail, "Pasamanos"));
             } else if (d.style == 1) {
                 info.append("\n").append(String.format(Locale.US,
-                        "Pasamanos: %d piezas de %s (poste %s + esquina rolada a radio %s + horizontal %s), corte recto en ambos extremos",
-                        n, len(m, d.handLen), len(m, d.pieceVert), len(m, d.bendRadius), len(m, d.pieceHoriz)));
+                        "Pasamanos: %d piezas de %s (poste %s + esquina rolada a radio %s + horizontal %s) y la última de %s (horizontal %s, hasta el poste del final), corte recto en ambos extremos",
+                        n - 1, len(m, d.handLen), len(m, d.pieceVert), len(m, d.bendRadius), len(m, d.pieceHoriz),
+                        len(m, d.handLenLast), len(m, d.pieceHorizLast)));
             } else {
                 info.append("\n").append(String.format(Locale.US,
-                        "Pasamanos: %d tramos horizontales de %s y %d verticales de %s al eje, esquinas a 45°",
-                        n - 1, len(m, d.chordLen), n - 1, len(m, m.helRiseCm)));
+                        "Pasamanos: %d tramos horizontales de %s, el último de %s (hasta el poste del final) y %d verticales de %s al eje, esquinas a 45°",
+                        n - 1, len(m, d.chordLen), len(m, d.chordLast), n - 1, len(m, m.helRiseCm)));
             }
             if (!d.bars.isEmpty()) info.append("\n").append(rollText(m, d, d.bars.get(0), d.bar.solera ? "Soleras" : "Barandas"));
             if (!d.shortList.isEmpty()) {
@@ -995,10 +1158,10 @@ final class HelicalRail {
                     len(m, d.handrail.rollRadius), d.handrail.slopeDeg, len(m, d.handrail.length));
         }
         if (d.style == 1) {
-            return String.format(Locale.US, "escalonado con esquina rolada (radio %s), %d piezas de %s",
-                    len(m, d.bendRadius), d.steps, len(m, d.handLen));
+            return String.format(Locale.US, "escalonado con esquina rolada (radio %s), %d piezas de %s y la última de %s",
+                    len(m, d.bendRadius), d.steps - 1, len(m, d.handLen), len(m, d.handLenLast));
         }
-        return String.format(Locale.US, "escalonado a 45°, %d + %d tramos", d.steps - 1, d.steps - 1);
+        return String.format(Locale.US, "escalonado a 45°, %d + %d tramos", d.steps, d.steps - 1);
     }
 
     /** Agrega a la lista de cortes las piezas de union y del pasamanos (ya multiplicadas por los peldaños). */
@@ -1086,24 +1249,34 @@ final class HelicalRail {
             String desc = String.format(Locale.US,
                     "Poste y pasamanos de una pieza (una por escalón): sube %s desde la esquina delantera del escalón (al eje del horizontal), se rola 90° a radio %s y sigue %s en horizontal | Corte recto 90° en ambos extremos | El horizontal topa contra el costado del poste siguiente",
                     len(m, d.pieceVert), len(m, d.bendRadius), len(m, d.pieceHoriz));
-            ProjectModel.CutPiece p = new ProjectModel.CutPiece("Pasamanos", d.hand.profileName, n, d.handLen, desc, 0, 0, 0, 0);
-            p.label = "PM1";
-            p.number = 1;
-            m.cutList.add(p);
+            int pmNum = 1;
+            if (n > 1) {
+                ProjectModel.CutPiece p = new ProjectModel.CutPiece("Pasamanos", d.hand.profileName, n - 1, d.handLen, desc, 0, 0, 0, 0);
+                p.label = "PM1";
+                p.number = 1;
+                m.cutList.add(p);
+                pmNum = 2;
+            }
+            String dl = String.format(Locale.US,
+                    "Última pieza (último escalón): sube %s desde la esquina delantera, se rola 90° a radio %s y sigue %s en horizontal | Corte recto 90° en ambos extremos | El horizontal topa contra el costado del poste del final",
+                    len(m, d.pieceVert), len(m, d.bendRadius), len(m, d.pieceHorizLast));
+            ProjectModel.CutPiece pl = new ProjectModel.CutPiece("Pasamanos", d.hand.profileName, 1, d.handLenLast, dl, 0, 0, 0, 0);
+            pl.label = "PM" + pmNum;
+            pl.number = pmNum;
+            m.cutList.add(pl);
         } else {
             // Esquinas cuadradas: tramos con inglete (45°). Largo en la punta larga; al eje = largo menos medio grosor por inglete.
             double hv = d.handV;
             String note = " | Largo en la punta larga (al eje: %s)";
             List<Object[]> rows = new ArrayList<>();
-            if (n - 1 == 1) {
-                rows.add(new Object[]{1, d.chordLen + hv / 2.0, "Tramo horizontal: inicio a escuadra 90°, final a 45° (inglete) hacia arriba" + String.format(Locale.US, note, len(m, d.chordLen))});
-                rows.add(new Object[]{1, m.helRiseCm + hv / 2.0, "Tramo vertical (último poste): abajo a 45° (inglete), arriba a escuadra 90°" + String.format(Locale.US, note, len(m, m.helRiseCm))});
-            } else {
-                rows.add(new Object[]{1, d.chordLen + hv / 2.0, "Primer tramo horizontal: inicio a escuadra 90°, final a 45° (inglete)" + String.format(Locale.US, note, len(m, d.chordLen))});
+            // Del primer poste al poste del final: horizontal, vertical en cada poste de la esquina, ... y el ultimo
+            // horizontal (hasta el poste del final).
+            rows.add(new Object[]{1, d.chordLen + hv / 2.0, "Primer tramo horizontal: inicio a escuadra 90°, final a 45° (inglete)" + String.format(Locale.US, note, len(m, d.chordLen))});
+            if (n - 2 > 0) {
                 rows.add(new Object[]{n - 2, d.chordLen + hv, "Tramo horizontal: 45° (inglete) en ambos extremos" + String.format(Locale.US, note, len(m, d.chordLen))});
-                rows.add(new Object[]{n - 2, m.helRiseCm + hv, "Tramo vertical (en cada poste): 45° (inglete) en ambos extremos" + String.format(Locale.US, note, len(m, m.helRiseCm))});
-                rows.add(new Object[]{1, m.helRiseCm + hv / 2.0, "Último tramo vertical: abajo a 45° (inglete), arriba a escuadra 90°" + String.format(Locale.US, note, len(m, m.helRiseCm))});
             }
+            rows.add(new Object[]{n - 1, m.helRiseCm + hv, "Tramo vertical (en cada poste): 45° (inglete) en ambos extremos" + String.format(Locale.US, note, len(m, m.helRiseCm))});
+            rows.add(new Object[]{1, d.chordLast + hv / 2.0, "Último tramo horizontal (último escalón): inicio a 45° (inglete), final a escuadra 90° sobre el poste del final" + String.format(Locale.US, note, len(m, d.chordLast))});
             int k = 1;
             for (Object[] r : rows) {
                 ProjectModel.CutPiece p = new ProjectModel.CutPiece("Pasamanos", d.hand.profileName, (Integer) r[0],
@@ -1114,6 +1287,8 @@ final class HelicalRail {
                 m.cutList.add(p);
             }
         }
+        // Puertas de la escalera (marco, relleno, bisagras, chapa y su base).
+        if (!d.doors.isEmpty()) m.cutList.addAll(StairDoor.rows(d.doors));
     }
 
     /** Altura (desde el piso) de lo mas alto de la escalera: poste central o pasamanos. */
@@ -1121,7 +1296,9 @@ final class HelicalRail {
         double pole = m.plateThickCm + m.helPoleLenCm;
         Data d = m.helRailData;
         if (d != null && d.railOn) {
-            pole = Math.max(pole, d.steps * m.helRiseCm + d.heightCm);
+            // Rolado: el pasamanos sigue subiendo hasta el poste del final.
+            double extra = d.style == 0 ? m.helRiseCm * 2.0 * d.postBeta / Math.max(1e-6, d.turnRad) : 0.0;
+            pole = Math.max(pole, d.steps * m.helRiseCm + d.heightCm + extra);
         }
         return pole;
     }

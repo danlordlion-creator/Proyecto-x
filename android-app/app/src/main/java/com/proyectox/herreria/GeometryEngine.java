@@ -342,6 +342,8 @@ public class GeometryEngine {
         PaintColors.compute(m);
         // Bisagras y chapa (solo marco cuadrado / rectangular y de 3 lados): piezas compradas.
         Hardware.compute(m);
+        // Escaleras: bisagras y chapa de sus puertas (al inicio y / o arriba).
+        if (m.shape.isStepStair()) m.hardwareCost += StairDoor.hardwareCost(StairDoor.of(m));
         m.totalExtrasCost = m.consumablesCost + m.laborCost + m.paintCost + m.paintColorsCost + m.hardwareCost;
         m.totalProjectQuote = m.totalPurchaseCost + m.totalExtrasCost;
 

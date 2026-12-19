@@ -345,6 +345,12 @@ public class MainActivity extends AppCompatActivity {
     private MaterialPicker doorPicker;
     private EditText etDoorPrice;
     private View llDoorBlock, llDoorMat;
+    /** Escaleras: puertas al inicio y / o arriba (por dentro de los pasamanos) y el relleno de su marco. */
+    private CheckBox cbStairDoorBottom, cbStairDoorTop;
+    private View llStairDoorOffer, llStairDoorMat;
+    private MaterialPicker stairDoorInfPicker;
+    private EditText etStairDoorInfPrice;
+    private TextView tvStairDoorBars, tvStairDoorInfo;
     private TextView tvDoorInfo;
     /** Modo radial: pieza del centro (tubo redondo o aro de PTR rolado del catalogo). */
     private Spinner spHubPiece;
@@ -554,6 +560,13 @@ public class MainActivity extends AppCompatActivity {
         spDoorCount = findViewById(R.id.spDoorCount);
         etDoorPrice = findViewById(R.id.etDoorPrice);
         llDoorBlock = findViewById(R.id.llDoorBlock);
+        cbStairDoorBottom = findViewById(R.id.cbStairDoorBottom);
+        cbStairDoorTop = findViewById(R.id.cbStairDoorTop);
+        llStairDoorOffer = findViewById(R.id.llStairDoorOffer);
+        llStairDoorMat = findViewById(R.id.llStairDoorMat);
+        etStairDoorInfPrice = findViewById(R.id.etStairDoorInfPrice);
+        tvStairDoorBars = findViewById(R.id.tvStairDoorBars);
+        tvStairDoorInfo = findViewById(R.id.tvStairDoorInfo);
         llDoorMat = findViewById(R.id.llDoorMat);
         tvDoorInfo = findViewById(R.id.tvDoorInfo);
         spHubPiece = findViewById(R.id.spHubPiece);
@@ -1081,6 +1094,7 @@ public class MainActivity extends AppCompatActivity {
         labelField(etHubDiameter, "Núcleo Ø", false);
         labelField(etHubRingDiam, "Diámetro exterior del aro de PTR rolado", false);
         labelField(etDoorPrice, "Precio del tramo (marco de la puerta)", true);
+        labelField(etStairDoorInfPrice, "Precio del tramo (postes del relleno de la puerta)", true);
         labelField(etCubeLeg, "Altura de las patas (0 = sin patas)", false);
         labelField(etHubPrice, "Precio del tramo (pieza del centro)", true);
         labelField(etKerfMm, "Disco (mm)", false);
@@ -1182,6 +1196,7 @@ public class MainActivity extends AppCompatActivity {
         etHubDiameter.addTextChangedListener(liveWatcher);
         etHubRingDiam.addTextChangedListener(liveWatcher);
         etDoorPrice.addTextChangedListener(liveWatcher);
+        etStairDoorInfPrice.addTextChangedListener(liveWatcher);
         etCubeLeg.addTextChangedListener(new TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {
@@ -1373,6 +1388,10 @@ public class MainActivity extends AppCompatActivity {
         helPostPicker.addWideBox(false);
         helBarPicker.addWideBox(true);
         helHandPicker.addWideBox(false);
+        // Escaleras: postes del relleno de la puerta (de inicio PTR cuadrado de 3/4" cal. 18).
+        stairDoorInfPicker = newPicker(R.id.spStairDoorInfType, R.id.spStairDoorInfSize, R.id.spStairDoorInfGauge,
+                "PTR Cuadrado", "3/4\" x 3/4\"", "Cal. 18 ");
+        stairDoorInfPicker.addWideBox(false);
         hubPicker.addWideBox(false);
         doorPicker.addWideBox(false);
 
@@ -1746,6 +1765,19 @@ public class MainActivity extends AppCompatActivity {
         // En las demas plantillas tambien: tocar = elegir (resaltar y cantidades), dos toques = sus casillas.
         workshop3DView.setOnPick(this::onViewPick);
         workshop3DView.setOnStepInfill(this::applyStepInfill);
+        // Escaleras: puertas al inicio y / o arriba (se ofrecen al tocar el pasamanos o el barandal).
+        cbStairDoorBottom.setOnCheckedChangeListener((b, c) -> {
+            if (syncingInputs) return;
+            setStairDoor(StairDoor.BOTTOM, c);
+        });
+        cbStairDoorTop.setOnCheckedChangeListener((b, c) -> {
+            if (syncingInputs) return;
+            setStairDoor(StairDoor.TOP, c);
+        });
+        findViewById(R.id.btnStairDoorBarsMinus).setOnClickListener(v -> changeStairDoorBars(-1));
+        findViewById(R.id.btnStairDoorBarsPlus).setOnClickListener(v -> changeStairDoorBars(1));
+        // Arrastrar las bisagras de la puerta de la escalera a la otra orilla.
+        workshop3DView.setOnStairDoorHinge(this::moveStairDoorHinge);
 
         findViewById(R.id.btnStrokeMinus).setOnClickListener(v -> {
             if (grillTurn()) {
@@ -2030,20 +2062,33 @@ public class MainActivity extends AppCompatActivity {
                     recalculateAll();
                     Toast.makeText(this, "Ya no caben más bisagras en ese lado", Toast.LENGTH_SHORT).show();
                 }
+                // Puertas de la escalera: lo mismo con la puerta mas chica.
+                int fit = Integer.MAX_VALUE;
+                for (StairDoor.Door sdd : StairDoor.of(model)) if (sdd.hinge != null) fit = Math.min(fit, sdd.hingeCount);
+                if (hd == null && fit < model.hwHingeCount) {
+                    model.hwHingeCount = fit;
+                    recalculateAll();
+                    Toast.makeText(this, "Ya no caben más bisagras en la puerta", Toast.LENGTH_SHORT).show();
+                }
             }
         });
         findViewById(R.id.btnHingeMarMinus).setOnClickListener(v -> {
             Hardware.Data hd = model.hwData;
-            double cur = (hd != null && hd.hinge != null) ? hd.hingeMargin : model.hwHingeMarginCm;
+            double cur = (hd != null && hd.hinge != null) ? hd.hingeMargin : stairDoorHingeMargin();
             model.hwHingeMarginCm = Math.max(0.0, Math.ceil(cur / 5.0) * 5.0 - 5.0);
             recalculateAll();
         });
         findViewById(R.id.btnHingeMarPlus).setOnClickListener(v -> {
             Hardware.Data hd = model.hwData;
-            double cur = (hd != null && hd.hinge != null) ? hd.hingeMargin : model.hwHingeMarginCm;
+            double cur = (hd != null && hd.hinge != null) ? hd.hingeMargin : stairDoorHingeMargin();
             model.hwHingeMarginCm = Math.floor(cur / 5.0) * 5.0 + 5.0;
             recalculateAll();
             hd = model.hwData;
+            StairDoor.Door sdm = StairDoor.of(model).isEmpty() ? null : StairDoor.of(model).get(0);
+            if (hd == null && sdm != null && sdm.hinge != null && sdm.hingeMargin < model.hwHingeMarginCm - 0.01) {
+                model.hwHingeMarginCm = sdm.hingeMargin;
+                Toast.makeText(this, "Las bisagras ya llegaron al centro de la orilla de la puerta", Toast.LENGTH_SHORT).show();
+            }
             if (hd != null && hd.hinge != null && hd.hingeMargin < model.hwHingeMarginCm - 0.01) {
                 model.hwHingeMarginCm = hd.hingeMargin;
                 Toast.makeText(this, "Las bisagras ya llegaron al centro del lado", Toast.LENGTH_SHORT).show();
@@ -2051,7 +2096,7 @@ public class MainActivity extends AppCompatActivity {
         });
         findViewById(R.id.btnLockMinus).setOnClickListener(v -> {
             Hardware.Data hd = model.hwData;
-            double cur = (hd != null && hd.lock != null) ? hd.lockY - hd.floorY : model.hwLockHeightCm;
+            double cur = (hd != null && hd.lock != null) ? hd.lockY - hd.floorY : stairDoorLockHeight();
             model.hwLockHeightCm = Math.max(0.0, Math.ceil(cur / 5.0) * 5.0 - 5.0);
             recalculateAll();
         });
@@ -2075,7 +2120,7 @@ public class MainActivity extends AppCompatActivity {
 
         findViewById(R.id.btnLockPlus).setOnClickListener(v -> {
             Hardware.Data hd = model.hwData;
-            double cur = (hd != null && hd.lock != null) ? hd.lockY - hd.floorY : model.hwLockHeightCm;
+            double cur = (hd != null && hd.lock != null) ? hd.lockY - hd.floorY : stairDoorLockHeight();
             model.hwLockHeightCm = Math.floor(cur / 5.0) * 5.0 + 5.0;
             recalculateAll();
         });
@@ -2302,6 +2347,12 @@ public class MainActivity extends AppCompatActivity {
             syncStrokeControls();
             return;
         }
+        // Pasamanos o barandal (tambien "Sin pasamanos"): se ofrece agregar puerta (en el menu de dos toques).
+        boolean railPiece = kind == Workshop3DView.P_HAND || kind == Workshop3DView.P_BAR || kind == Workshop3DView.P_RPOST;
+        if (railPiece && !dbl && pickSel != kind && StairDoor.of(model).isEmpty()) {
+            Toast.makeText(this, "Dos toques en el pasamanos: puedes agregar una puerta al inicio y/o arriba de la escalera",
+                    Toast.LENGTH_SHORT).show();
+        }
         // Se elige la pieza: se resalta (todas las que cambian juntas) y los botones de cantidad son de ella.
         pickSel = kind;
         pickSelAux = aux;
@@ -2327,6 +2378,11 @@ public class MainActivity extends AppCompatActivity {
             case Workshop3DView.P_VPOST:
             case Workshop3DView.P_HPOST:
                 return new int[][]{{kind, aux}};
+            case Workshop3DView.P_DOOR:
+            case Workshop3DView.P_DHINGE:
+            case Workshop3DView.P_DLOCK:
+                // Puerta de la escalera: solo esa puerta (su marco con el relleno, sus bisagras o su chapa).
+                return new int[][]{{kind, aux}};
             case Workshop3DView.P_STRINGER:
             case Workshop3DView.P_TRI:
                 // Las zancas toman la misma informacion (las dos), con sus triangulos.
@@ -2348,6 +2404,10 @@ public class MainActivity extends AppCompatActivity {
             case Workshop3DView.P_STEP:
             case Workshop3DView.P_INFILL:
                 return true;
+            case Workshop3DView.P_DOOR:
+                return true; // postes del relleno de la puerta
+            case Workshop3DView.P_DHINGE:
+                return model.hwHingeType > 0; // bisagras de la puerta
             case Workshop3DView.P_HAND:
                 return model.shape.isStraightStair();
             default:
@@ -2388,6 +2448,12 @@ public class MainActivity extends AppCompatActivity {
             case Workshop3DView.P_STEP:
             case Workshop3DView.P_INFILL:
                 return false; // barrotes de los peldaños
+            case Workshop3DView.P_DOOR:
+                changeStairDoorBars(dir);
+                return true;
+            case Workshop3DView.P_DHINGE:
+                findViewById(dir > 0 ? R.id.btnHingePlus : R.id.btnHingeMinus).performClick();
+                return true;
             default:
                 return true;
         }
@@ -2441,7 +2507,9 @@ public class MainActivity extends AppCompatActivity {
         model.doorEdgeOn = !doorPicker.wide();
         model.doorPrice = Math.max(0.0, parseDouble(etDoorPrice, 0.0));
         llDoorBlock.setVisibility(rect ? View.VISIBLE : View.GONE);
-        llDoorMat.setVisibility(n > 0 ? View.VISIBLE : View.GONE);
+        // Escaleras: el material del marco de sus puertas es el mismo de las puertas del marco rectangular.
+        boolean stairDoors = model.shape.isStepStair() && (model.stairDoorBottom || model.stairDoorTop);
+        llDoorMat.setVisibility(n > 0 || stairDoors ? View.VISIBLE : View.GONE);
         doorPicker.refreshWide();
     }
 
@@ -2757,6 +2825,158 @@ public class MainActivity extends AppCompatActivity {
         if (quickDialog == null && onClose != null) onClose.run();
     }
 
+    // ------------------------------------------------------------------
+    // Escaleras: puertas al inicio y / o arriba
+    // ------------------------------------------------------------------
+
+    /** Puertas de la escalera: distancia de las esquinas a las bisagras y altura de la chapa que se usan de verdad. */
+    private double stairDoorHingeMargin() {
+        List<StairDoor.Door> l = StairDoor.of(model);
+        return !l.isEmpty() && l.get(0).hinge != null ? l.get(0).hingeMargin : model.hwHingeMarginCm;
+    }
+
+    private double stairDoorLockHeight() {
+        List<StairDoor.Door> l = StairDoor.of(model);
+        return !l.isEmpty() && l.get(0).lock != null ? l.get(0).lockV + StairDoor.GAP_CM : model.hwLockHeightCm;
+    }
+
+    /** Pone o quita la puerta de abajo (inicio) o de arriba de la escalera. */
+    private void setStairDoor(int which, boolean on) {
+        if (which == StairDoor.BOTTOM) model.stairDoorBottom = on;
+        else model.stairDoorTop = on;
+        if (on) {
+            // De inicio: 2 bisagras tubulares de 1/2" a 5 cm de las esquinas (si no se habia elegido otra).
+            if (spHingeType.getSelectedItemPosition() <= 0) {
+                boolean prev = syncingInputs;
+                syncingInputs = true;
+                spHingeType.setSelection(5);
+                syncingInputs = prev;
+                model.hwHingeCount = 2;
+                model.hwHingeMarginCm = 5.0;
+            }
+            // Bisagras del lado de un barandal que si exista (recta) o en el poste (helicoidal).
+            if (model.shape.isStraightStair()) {
+                int s = model.stairRailSide == 1 ? -1 : model.stairRailSide == 2 ? 1 : -1;
+                if (which == StairDoor.BOTTOM) model.stairDoorHingeBottom = s;
+                else model.stairDoorHingeTop = s;
+            } else {
+                if (which == StairDoor.BOTTOM) model.stairDoorHingeBottom = 1;
+                else model.stairDoorHingeTop = 1;
+            }
+        }
+        recalculateAll();
+        if (on) {
+            StairDoor.Door dr = StairDoor.find(model, which);
+            Toast.makeText(this, dr == null
+                            ? "No cabe la puerta: revisa que la escalera tenga pasamanos y su altura"
+                            : StairDoor.name(which) + " agregada. Tócala dos veces para su marco, relleno, bisagras y chapa; "
+                            + "arrastra las bisagras para cambiarlas de lado.",
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** Postes del relleno de las puertas de la escalera (los dos usan la misma cantidad). */
+    private void changeStairDoorBars(int dir) {
+        StairDoor.Door dr = StairDoor.find(model, pickSel == Workshop3DView.P_DOOR ? pickSelAux : StairDoor.BOTTOM);
+        if (dr == null) {
+            List<StairDoor.Door> all = StairDoor.of(model);
+            dr = all.isEmpty() ? null : all.get(0);
+        }
+        int cur = dr != null ? dr.bars : Math.max(1, model.stairDoorBars);
+        int next = cur + dir;
+        if (next < 1) {
+            Toast.makeText(this, "La puerta lleva al menos un poste de relleno", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        model.stairDoorBars = next;
+        recalculateAll();
+        StairDoor.Door now = StairDoor.find(model, dr != null ? dr.which : StairDoor.BOTTOM);
+        if (now != null && dir > 0 && now.bars < next) {
+            model.stairDoorBars = now.bars;
+            recalculateAll();
+            Toast.makeText(this, "Ya no caben más postes en la puerta", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /** Se soltaron las bisagras de una puerta de la escalera cerca de una orilla. */
+    private void moveStairDoorHinge(int which, int side) {
+        String msg;
+        if (model.shape.isHelical()) {
+            if (which == StairDoor.TOP && side < 0) {
+                Toast.makeText(this, "En la puerta de arriba las bisagras solo van en el poste del final del pasamanos",
+                        Toast.LENGTH_SHORT).show();
+                return;
+            }
+            msg = side < 0 ? "Bisagras en el tubo central" : "Bisagras en el poste del pasamanos";
+        } else {
+            StraightStair.Data sd = model.straightData;
+            if (sd != null && !sd.railSides.contains(side)) {
+                Toast.makeText(this, "De ese lado no hay pasamanos: las bisagras van en el poste del pasamanos",
+                        Toast.LENGTH_SHORT).show();
+                return;
+            }
+            msg = "Bisagras en el poste " + StraightStair.sideName(side);
+        }
+        if (which == StairDoor.BOTTOM) model.stairDoorHingeBottom = side;
+        else model.stairDoorHingeTop = side;
+        recalculateAll();
+        Toast.makeText(this, StairDoor.name(which) + ": " + msg + " (la chapa va del otro lado)", Toast.LENGTH_SHORT).show();
+    }
+
+    /** Dos toques sobre la puerta de la escalera: su marco, relleno, bisagras y chapa. */
+    private void openStairDoorMenu(int kind, int which) {
+        if (quickDialog != null) return;
+        List<View> v = new ArrayList<>();
+        String title;
+        if (kind == Workshop3DView.P_DHINGE) {
+            title = StairDoor.name(which) + ": bisagras";
+            addHingeViews(v);
+        } else if (kind == Workshop3DView.P_DLOCK) {
+            title = StairDoor.name(which) + ": chapa / picaporte";
+            v.add(llLockBlock);
+        } else {
+            title = StairDoor.name(which) + " (marco, relleno, bisagras y chapa)";
+            v.add(llStairDoorOffer);
+            v.add(llDoorMat);
+            v.add(llStairDoorMat);
+            addHingeViews(v);
+            v.add(llLockBlock);
+        }
+        List<View> ok = new ArrayList<>();
+        for (View x : v) if (x != null) ok.add(x);
+        openQuickViews(title, ok, null);
+    }
+
+    /** Casillas y textos de las puertas de la escalera segun el modelo. */
+    private void syncStairDoorViews() {
+        boolean stairs = model.shape.isStepStair();
+        boolean prev = syncingInputs;
+        syncingInputs = true;
+        if (cbStairDoorBottom.isChecked() != model.stairDoorBottom) cbStairDoorBottom.setChecked(model.stairDoorBottom);
+        if (cbStairDoorTop.isChecked() != model.stairDoorTop) cbStairDoorTop.setChecked(model.stairDoorTop);
+        syncingInputs = prev;
+        boolean any = stairs && (model.stairDoorBottom || model.stairDoorTop);
+        llStairDoorMat.setVisibility(any ? View.VISIBLE : View.GONE);
+        if (llDoorMat != null && any) llDoorMat.setVisibility(View.VISIBLE);
+        stairDoorInfPicker.refreshWide();
+        List<StairDoor.Door> doors = StairDoor.of(model);
+        StairDoor.Door d0 = doors.isEmpty() ? null : doors.get(0);
+        tvStairDoorBars.setText(String.valueOf(d0 != null ? d0.bars : model.stairDoorBars));
+        tvStairDoorInfo.setText(any && doors.isEmpty()
+                ? "La puerta no cabe: revisa que haya pasamanos y la altura del pasamanos" : StairDoor.summary(doors));
+        if (stairs && d0 != null) {
+            // Bisagras y chapa de la puerta (en sus renglones del menu).
+            if (d0.hinge != null) {
+                tvHingeCount.setText(String.valueOf(d0.hingeCount));
+                tvHingeMargin.setText(LocalizationHelper.formatShortLength(d0.hingeMargin, model.unitSystem));
+            }
+            if (d0.lock != null) {
+                tvLockHeight.setText(LocalizationHelper.formatShortLength(d0.lockV + StairDoor.GAP_CM, model.unitSystem));
+            }
+            tvHardwareInfo.setText(StairDoor.summary(doors));
+        }
+    }
+
     /** Casillas del relleno: su seccion completa (y la pieza del centro en modo radial). */
     private void addInfillViews(List<View> v) {
         v.add(llInfillSection);
@@ -2874,6 +3094,12 @@ public class MainActivity extends AppCompatActivity {
             case Workshop3DView.P_POLE: return "Poste central (2 toques = menú):";
             case Workshop3DView.P_LINK: return "Postes de unión (2 toques = menú):";
             case Workshop3DView.P_LPOST: return "Postes del descanso (2 toques = menú):";
+            case Workshop3DView.P_DOOR:
+                return StairDoor.name(pickSelAux) + ": postes del relleno (2 toques = menú):";
+            case Workshop3DView.P_DHINGE:
+                return StairDoor.name(pickSelAux) + ": bisagras (arrástralas para cambiar de lado):";
+            case Workshop3DView.P_DLOCK:
+                return StairDoor.name(pickSelAux) + ": chapa (2 toques = menú):";
             default: return null;
         }
     }
@@ -2895,6 +3121,14 @@ public class MainActivity extends AppCompatActivity {
                 int side = pickSelAux - 2;
                 int c = side > 0 && model.stairAnchorCountR > 0 ? model.stairAnchorCountR : model.stairAnchorCount;
                 return String.valueOf(Math.max(1, c));
+            }
+            case Workshop3DView.P_DOOR: {
+                StairDoor.Door dr = StairDoor.find(model, pickSelAux);
+                return String.valueOf(dr != null ? dr.bars : model.stairDoorBars);
+            }
+            case Workshop3DView.P_DHINGE: {
+                StairDoor.Door dr = StairDoor.find(model, pickSelAux);
+                return String.valueOf(dr != null && dr.hinge != null ? dr.hingeCount : model.hwHingeCount);
             }
             default:
                 return "";
@@ -2975,7 +3209,8 @@ public class MainActivity extends AppCompatActivity {
             case Workshop3DView.P_RPOST:
             case Workshop3DView.P_HAND:
             case Workshop3DView.P_BAR:
-                return new int[]{R.id.tvHelRailTitle, R.id.cbHelRail, R.id.llHelRailBlock};
+                // Arriba de todo: se ofrece agregar la puerta al inicio y / o arriba.
+                return new int[]{R.id.llStairDoorOffer, R.id.tvHelRailTitle, R.id.cbHelRail, R.id.llHelRailBlock};
             case Workshop3DView.P_ANCHOR:
             case Workshop3DView.P_VPOST:
             case Workshop3DView.P_HPOST:
@@ -3004,6 +3239,9 @@ public class MainActivity extends AppCompatActivity {
             case Workshop3DView.P_BAR: return "Pasamanos y barandal";
             case Workshop3DView.P_POLE: return "Poste central";
             case Workshop3DView.P_LINK: return "Postes de unión";
+            case Workshop3DView.P_DOOR:
+            case Workshop3DView.P_DHINGE:
+            case Workshop3DView.P_DLOCK: return "Puerta de la escalera";
             default: return "Postes y placas";
         }
     }
@@ -3025,6 +3263,10 @@ public class MainActivity extends AppCompatActivity {
 
     /** Abre abajo un menu con las casillas de la pieza; la escalera queda arriba con la pieza resaltada. */
     private void openQuickMenu(int kind) {
+        if (kind == Workshop3DView.P_DOOR || kind == Workshop3DView.P_DHINGE || kind == Workshop3DView.P_DLOCK) {
+            openStairDoorMenu(kind, pickSelAux);
+            return;
+        }
         int[] ids = quickIds(kind);
         if (ids.length == 0 || quickDialog != null) return;
         List<View> views = new ArrayList<>();
@@ -3662,6 +3904,17 @@ public class MainActivity extends AppCompatActivity {
         model.helHandGauge = helHandPicker.gaugeText();
         model.helHandWide = helHandPicker.wide();
         model.helHandPrice = Math.max(0.0, parseDouble(etHelHandPrice, 0.0));
+        // Escaleras: postes del relleno de sus puertas.
+        MaterialCatalog.Size sdz = stairDoorInfPicker.size();
+        model.stairDoorInfProfileName = sdz.profileName;
+        model.stairDoorInfDesc = sdz.pdfDesc;
+        model.stairDoorInfSideAIn = sdz.sideAIn;
+        model.stairDoorInfSideBIn = sdz.sideBIn;
+        model.stairDoorInfRound = sdz.round;
+        model.stairDoorInfSolera = sdz.solera;
+        model.stairDoorInfGauge = stairDoorInfPicker.gaugeText();
+        model.stairDoorInfEdgeOn = !stairDoorInfPicker.wide();
+        model.stairDoorInfPrice = Math.max(0.0, parseDouble(etStairDoorInfPrice, 0.0));
         model.helHandStyle = Math.max(0, spHelHandStyle.getSelectedItemPosition());
         // Esquina rolada: postes y pasamanos son una sola pieza del material del pasamanos.
         boolean oneMat = model.helHandStyle == 1;
@@ -3728,6 +3981,7 @@ public class MainActivity extends AppCompatActivity {
         tvLockHeight.setText(LocalizationHelper.formatShortLength(
                 hwd != null && hwd.lock != null ? hwd.lockY - hwd.floorY : model.hwLockHeightCm, model.unitSystem));
         tvHardwareInfo.setText(hwd == null ? "" : hwd.info);
+        syncStairDoorViews();
         if (model.shape.isCube() && model.cubeGrillOn) {
             CubeBox.Grill g = model.cubeData != null ? model.cubeData.grill : null;
             tvGrillHeight.setText(LocalizationHelper.formatShortLength(g != null ? g.height : model.cubeGrillHeightCm,

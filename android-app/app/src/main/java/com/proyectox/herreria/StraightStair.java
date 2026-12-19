@@ -108,6 +108,15 @@ final class StraightStair {
         int treads;
         /** Interior del descanso (null = un solo tramo). */
         Landing landing;
+        /**
+         * Barandal de este tramo: empieza al frente del primer peldaño (primer tramo o unico) y termina atras del
+         * ultimo peldaño (segundo tramo o unico).
+         */
+        boolean railFromStart, railToEnd;
+        /** Barandal (para las puertas): distancia del centro al eje de los postes, medidas del poste, alto del pasamanos. */
+        double railXr, railPostAcross, railPostAlong, railHv;
+        /** Puertas de la escalera (al inicio y / o arriba). */
+        final List<StairDoor.Door> doors = new ArrayList<>();
 
         /** Frente (X) del peldaño k (1..n); con descanso, el segundo tramo sigue despues de el (desarrollado). */
         double stepX(int k) {
@@ -193,6 +202,13 @@ final class StraightStair {
 
     static final int K_ANCHOR = 1, K_VPOST = 2, K_RPOST = 3, K_PLATE = 4, K_HAND = 5, K_BAR = 6, K_HPOST = 7,
             K_LPOST = 8;
+    /** Puertas de la escalera: marco, postes del relleno, bisagras y chapa (con su contra y su base). */
+    static final int K_DOOR = 9, K_DINF = 10, K_DHINGE = 11, K_DLOCK = 12;
+
+    /** Pieza de una puerta de la escalera. */
+    static boolean doorKind(int k) {
+        return k == K_DOOR || k == K_DINF || k == K_DHINGE || k == K_DLOCK;
+    }
 
     /** Opciones de tramos (ProjectModel.stairFlights). */
     static final String[] FLIGHT_OPTIONS = {
@@ -318,15 +334,16 @@ final class StraightStair {
         int n = Math.max(1, m.helSteps);
         int fl = Math.max(0, Math.min(4, m.stairFlights));
         if (fl == 0 || n < 4) {
-            Data d = computeFlight(m, n, stepLen, stepDepth, stepEdge, 0.0, 0);
+            Data d = computeFlight(m, n, stepLen, stepDepth, stepEdge, 0.0, 0, true, true);
             d.treads = d.n;
+            finishDoors(m, d);
             return d;
         }
         // Dos tramos con descanso a media escalera: el descanso va en lugar del peldaño landK.
         int landK = Math.max(2, Math.min(n - 1, (int) Math.round(n / 2.0)));
-        Data f1 = computeFlight(m, landK, stepLen, stepDepth, stepEdge, 0.0, 0);
+        Data f1 = computeFlight(m, landK, stepLen, stepDepth, stepEdge, 0.0, 0, true, false);
         double base = landK * f1.rise;
-        Data f2 = computeFlight(m, n - landK, stepLen, stepDepth, stepEdge, -base, 1000);
+        Data f2 = computeFlight(m, n - landK, stepLen, stepDepth, stepEdge, -base, 1000, false, true);
         Data d = f1;
         d.n = n;
         d.H = n * d.rise;
@@ -362,6 +379,7 @@ final class StraightStair {
             d.sweeps.add(sw);
         }
         for (double[] a : f2.anchorInfo) d.anchorInfo.add(new double[]{a[0], a[1] + d.x2, a[2], 2});
+        d.doors.addAll(f2.doors);
         d.vpostInfo.addAll(f2.vpostInfo);
         d.hpostInfo.addAll(f2.hpostInfo);
         d.beamStock.addAll(f2.beamStock);
@@ -379,6 +397,7 @@ final class StraightStair {
             d.rows.add(p);
         }
         buildLanding(m, d);
+        finishDoors(m, d);
         List<ProjectModel.CutPiece> all = mergeRows(collectRows(d));
         d.rows.clear();
         d.rows.addAll(all);
@@ -722,8 +741,10 @@ final class StraightStair {
 
     /** Un tramo recto (o el unico): n peldaños desde su arranque; floor = altura del piso vista desde el tramo. */
     private static Data computeFlight(ProjectModel m, int nSteps, double stepLen, double stepDepth, double stepEdge,
-                                      double floor, int memberOff) {
+                                      double floor, int memberOff, boolean fromStart, boolean toEnd) {
         Data d = new Data();
+        d.railFromStart = fromStart;
+        d.railToEnd = toEnd;
         d.floor = floor;
         d.memberOff = memberOff;
         d.n = Math.max(1, nSteps);
@@ -754,6 +775,7 @@ final class StraightStair {
         addVerticalPosts(m, d);
         addHorizontalPosts(m, d);
         addRail(m, d);
+        addDoors(m, d);
         return d;
     }
 
@@ -1478,17 +1500,34 @@ final class StraightStair {
         int S = sides.length;
         double hv = noHand ? 0.0 : hd[1];
         double bend = style == 1 ? Math.max(2.5, 1.5 * Math.max(hd[0], hd[1])) : 0.0;
-        // Posiciones de los postes: uno al centro de cada peldaño y los intermedios repartidos entre ellos.
-        List<double[]> posts = new ArrayList<>(); // {avance, 1 = de esquina (del peldaño), peldaño}
+        // Postes de la esquina (uno por peldaño): al centro de cada peldaño. El pasamanos empieza justo al frente del
+        // primer peldaño (el primer poste a ras de su frente) y termina justo atras del ultimo peldaño (recto: el
+        // ultimo poste a ras de su parte de atras; escalonado: un poste al final, bajo el tramo horizontal).
+        double cornerAlong = style == 0 ? pd[1] : hv;
+        double[] cx = new double[n + 1];
+        for (int k = 1; k <= n; k++) cx[k] = d.stepX(k) + d.stepDepth / 2.0;
+        if (d.railFromStart) cx[1] = d.stepX(1) + cornerAlong / 2.0;
+        double xEnd = d.stepX(n) + d.stepDepth;
+        if (d.railToEnd && style == 0 && n > 1) cx[n] = xEnd - pd[1] / 2.0;
+        else if (d.railToEnd && style == 0) cx[n] = Math.max(cx[1], xEnd - pd[1] / 2.0);
+        boolean endPost = d.railToEnd && style != 0 && xEnd - pd[1] / 2.0 > cx[n] + (pd[1] + hv) / 2.0 + 0.5;
+        List<double[]> posts = new ArrayList<>(); // {avance, 1 = de esquina (del peldaño) / 2 = del final, peldaño}
         for (int k = 1; k <= n; k++) {
-            double X = d.stepX(k) + d.stepDepth / 2.0;
-            posts.add(new double[]{X, 1, k});
+            if (n == 1 && style == 0 && d.railFromStart && d.railToEnd) {
+                // Un solo peldaño: un poste al frente y otro atras.
+                posts.add(new double[]{cx[1], 1, k});
+                posts.add(new double[]{xEnd - pd[1] / 2.0, 1, k});
+                break;
+            }
+            posts.add(new double[]{cx[k], 1, k});
             if (k < n) {
-                for (int j = 1; j <= mid; j++) posts.add(new double[]{X + j * d.going / (mid + 1.0), 0, k, j});
+                for (int j = 1; j <= mid; j++) posts.add(new double[]{cx[k] + j * (cx[k + 1] - cx[k]) / (mid + 1.0), 0, k, j});
             }
         }
+        if (endPost) posts.add(new double[]{xEnd - pd[1] / 2.0, 2, n});
         List<Double> postLens = new ArrayList<>();
         List<Double> midLens = new ArrayList<>();
+        List<Double> endLens = new ArrayList<>();
         List<Double> barLens = new ArrayList<>();
         List<Double> handLens = new ArrayList<>();
         double cv = d.stepZ(1) + railH - d.railBase(d.stepX(1) + d.stepDepth / 2.0); // poste de esquina (escalonado)
@@ -1496,13 +1535,21 @@ final class StraightStair {
         // Espacio entre la zanca (o la linea de los peldaños) y lo de arriba (pasamanos recto, o la parte de abajo del
         // escalonado), para las barandas.
         double gap = style == 0 ? (hrTop(d, x1c, railH) - hv / cosA) - d.railBase(x1c) : cv - d.rise - hv;
+        // Escalonado: largo de cada pieza (tramo vertical de la esquina y tramo horizontal) de un lado.
+        double[] vLen = new double[n + 1];
+        double[] hLen = new double[n + 1];
         for (int s : sides) {
             // Sobre la zanca (laterales) o en la orilla del peldaño (peldaños encima de la zanca).
             double xr = d.onTop() ? s * (d.W / 2.0 - pd[0] / 2.0) : s * (d.W / 2.0 - d.b / 2.0);
+            d.railXr = Math.abs(xr);
+            d.railPostAcross = pd[0];
+            d.railPostAlong = pd[1];
+            d.railHv = hv;
             List<double[]> withW = new ArrayList<>(); // {avance, ancho a lo largo} para las barandas
             for (double[] q : posts) {
                 double X = q[0];
-                boolean corner = q[1] > 0.5;
+                boolean corner = q[1] > 0.5 && q[1] < 1.5;
+                boolean last = q[1] > 1.5;
                 int k = (int) q[2];
                 if (style == 0 || !corner) {
                     double al = pd[1];
@@ -1516,9 +1563,11 @@ final class StraightStair {
                         tf = d.stepZ(k) + railH - hv;
                         tb = tf;
                     }
-                    // Los de la esquina asientan en el peldaño (si va encima de la zanca); los intermedios, en la zanca.
-                    double bf = d.onTop() && corner ? d.stepZ(k) : d.topZ(x0);
-                    double bb = d.onTop() && corner ? d.stepZ(k) : d.topZ(x1);
+                    // Los de la esquina (y el del final) asientan en el peldaño (si va encima de la zanca); los
+                    // intermedios, en la zanca.
+                    boolean onStep = d.onTop() && (corner || last);
+                    double bf = onStep ? d.stepZ(k) : zancaTop(d, x0);
+                    double bb = onStep ? d.stepZ(k) : zancaTop(d, x1);
                     Solid p = new Solid();
                     p.kind = K_RPOST;
                     p.side = s;
@@ -1528,13 +1577,17 @@ final class StraightStair {
                     d.solids.add(p);
                     withW.add(new double[]{X, al});
                     double l = Math.max(tb - bb, tf - bf);
-                    if (style == 0 || corner) postLens.add(l);
+                    if (last) endLens.add(l);
+                    else if (style == 0 || corner) postLens.add(l);
                     else midLens.add(l);
                 } else {
                     // Escalonado: el poste de la esquina es parte del pasamanos (sube, dobla y sigue horizontal).
                     double zt = d.stepZ(k) + railH - hv / 2.0;
-                    double xe = k < n ? d.stepX(k + 1) + d.stepDepth / 2.0 - hv / 2.0
-                            : X + Math.max(hv, d.stepDepth / 2.0);
+                    double xe;
+                    if (k < n) xe = cx[k + 1] - hv / 2.0;
+                    else if (d.railToEnd) xe = xEnd;
+                    else xe = X + Math.max(hv, d.stepDepth / 2.0);
+                    double zb = d.onTop() ? d.stepZ(k) : zancaTop(d, X);
                     Sweep w = new Sweep();
                     w.kind = K_HAND;
                     w.side = s;
@@ -1542,11 +1595,13 @@ final class StraightStair {
                     w.v = hv;
                     w.round = hm.round;
                     w.bend = bend;
-                    w.pts.add(new double[]{xr, X, d.onTop() ? d.stepZ(k) : d.topZ(X)});
+                    w.pts.add(new double[]{xr, X, zb});
                     w.pts.add(new double[]{xr, X, zt});
                     w.pts.add(new double[]{xr, xe, zt});
                     d.sweeps.add(w);
                     withW.add(new double[]{X, hv});
+                    vLen[k] = d.stepZ(k) + railH - zb;
+                    hLen[k] = k < n ? cx[k + 1] - X : (xe - X) + hv / 2.0;
                 }
             }
             if (style == 0 && !noHand) {
@@ -1601,19 +1656,27 @@ final class StraightStair {
             addRowsByLength(d, "Postes barandal", pm.profileName, midLens,
                     "Poste intermedio sobre la zanca | Abajo: corte a la inclinación (" + incl + ") | Arriba: corte recto 90° contra el pasamanos", "PB");
         }
+        if (!endLens.isEmpty()) {
+            addRowsByLength(d, "Postes barandal", pm.profileName, endLens,
+                    "Poste del final, a ras de la parte de atrás del último peldaño (bajo el tramo horizontal del pasamanos) | "
+                            + (d.onTop() ? "Abajo: corte recto 90° (sobre el peldaño)" : "Abajo: corte recto 90° (sobre la zanca)")
+                            + " | Arriba: corte recto 90° contra el pasamanos", "PB");
+        }
         if (style == 0 && !handLens.isEmpty()) {
             addRowsByLength(d, "Pasamanos", hm.profileName, handLens,
-                    String.format(Locale.US, "Pasamanos recto inclinado %.1f° | Corte recto 90° en ambos extremos | Va sobre los postes", d.angleDeg), "PM");
+                    String.format(Locale.US, "Pasamanos recto inclinado %.1f° | Corte recto 90° en ambos extremos | Va sobre los postes"
+                            + (d.railFromStart || d.railToEnd ? " | %s" : "%s"), d.angleDeg,
+                            d.railFromStart && d.railToEnd ? "Del frente del primer peldaño a la parte de atrás del último"
+                                    : d.railFromStart ? "Empieza al frente del primer peldaño"
+                                    : d.railToEnd ? "Termina en la parte de atrás del último peldaño" : ""), "PM");
         } else if (style != 0) {
-            double hLen = d.going;
-            double vLen = cv;
-            double lastH = Math.max(hv, d.stepDepth / 2.0) + hv / 2.0;
             if (style == 1) {
-                double piece = (vLen - bend) + (hLen - bend) + Math.PI / 2.0 * bend;
-                double pieceLast = (vLen - bend) + (lastH - bend) + Math.PI / 2.0 * bend;
                 List<Double> l1 = new ArrayList<>();
-                for (int i = 0; i < (n - 1) * S; i++) l1.add(piece);
-                for (int i = 0; i < S; i++) l1.add(pieceLast);
+                for (int i = 0; i < S; i++) {
+                    for (int k = 1; k <= n; k++) {
+                        l1.add((vLen[k] - bend) + (hLen[k] - bend) + Math.PI / 2.0 * bend);
+                    }
+                }
                 addRowsByLength(d, "Pasamanos", hm.profileName, l1, String.format(Locale.US,
                         "Una pieza por peldaño: sube como poste desde %s, se rola a radio %s "
                                 + "y sigue horizontal hasta topar con corte recto contra el siguiente | Largo desarrollado",
@@ -1623,9 +1686,12 @@ final class StraightStair {
             } else {
                 List<Double> lv = new ArrayList<>();
                 List<Double> lh = new ArrayList<>();
-                for (int i = 0; i < n * S; i++) lv.add(vLen);
-                for (int i = 0; i < (n - 1) * S; i++) lh.add(hLen);
-                for (int i = 0; i < S; i++) lh.add(lastH);
+                for (int i = 0; i < S; i++) {
+                    for (int k = 1; k <= n; k++) {
+                        lv.add(vLen[k]);
+                        lh.add(hLen[k]);
+                    }
+                }
                 addRowsByLength(d, "Pasamanos", hm.profileName, lv, "Tramo vertical (poste de la esquina) | "
                         + (d.onTop() ? "Abajo: corte recto 90° (sobre la orilla del peldaño)" : "Abajo: corte a la inclinación (" + incl + ")")
                         + " | Arriba: inglete a 45°", "PM");
@@ -1643,6 +1709,7 @@ final class StraightStair {
         HelicalRail.Stock sp = stock("Postes del barandal", pm.full(), m.frameStockLenM, pm.price);
         sp.pieces.addAll(postLens);
         sp.pieces.addAll(midLens);
+        sp.pieces.addAll(endLens);
         if (!sp.pieces.isEmpty()) mergeStock(d, sp);
         HelicalRail.Stock sb = stock("Barandas inclinadas", bm.full(), m.frameStockLenM, bm.price);
         sb.pieces.addAll(barLens);
@@ -1651,11 +1718,98 @@ final class StraightStair {
         sh.pieces.addAll(handLens);
         if (!sh.pieces.isEmpty()) mergeStock(d, sh);
         String sideTxt = S == 2 ? "los dos lados" : "lado " + sideName(sides[0]);
+        int nMid = 0;
+        for (double[] q : posts) if (q[1] < 0.5) nMid++;
         d.railInfo = String.format(Locale.US, "Barandal en %s | Pasamanos a %s sobre la cara del peldaño, %s | %s%s",
                 sideTxt, len(m, railH), HAND_STYLES[sel].toLowerCase(Locale.US),
                 style == 0 ? posts.size() + " postes por lado"
-                        : n + " piezas de pasamanos por lado" + (posts.size() > n ? " y " + (posts.size() - n) + " postes intermedios" : ""),
+                        : n + " piezas de pasamanos por lado" + (nMid > 0 ? " y " + nMid + " postes intermedios" : "")
+                        + (endPost ? " y 1 poste al final" : ""),
                 rowsN > 0 && !barLens.isEmpty() ? String.format(Locale.US, " | %d hilera(s) de barandas", rowsN) : "");
+    }
+
+    /**
+     * Parte de arriba de la zanca en el avance x, donde asientan los postes del barandal (zancas laterales: la zanca
+     * se corta a nivel de la cara del ultimo peldaño, ahi ya no sube).
+     */
+    private static double zancaTop(Data d, double x) {
+        double z = d.topZ(x);
+        return d.layout == 0 ? Math.min(z, d.H) : z;
+    }
+
+    // ------------------------------------------------------------------
+    // Puertas de la escalera: al frente del primer peldaño y / o atras del ultimo, por dentro de los pasamanos
+    // ------------------------------------------------------------------
+
+    /** Lado (-1 / 1) de las bisagras de la puerta: el que se pidio, si de ese lado hay barandal. */
+    static int doorHingeSide(Data d, int want) {
+        int s = want < 0 ? -1 : 1;
+        if (d.railSides.contains(s)) return s;
+        return d.railSides.isEmpty() ? s : d.railSides.get(0);
+    }
+
+    /** Puertas de este tramo: la de abajo (si el tramo empieza la escalera) y la de arriba (si la termina). */
+    private static void addDoors(ProjectModel m, Data d) {
+        if (d.railSides.isEmpty()) return;
+        boolean wantB = m.stairDoorBottom && d.railFromStart;
+        boolean wantT = m.stairDoorTop && d.railToEnd;
+        if (!wantB && !wantT) return;
+        double g = StairDoor.GAP_CM;
+        // A lo ancho: por dentro de los postes del barandal con 1/8" de luz; del lado sin barandal, a ras de la zanca
+        // (zancas laterales: con 1/8" contra su cara interna; si no, hasta la orilla de la escalera).
+        double inner = d.railXr - d.railPostAcross / 2.0;
+        double edge = d.layout == 0 ? d.W / 2.0 - d.b - g : d.W / 2.0;
+        double xl = d.railSides.contains(-1) ? -inner + g : -edge;
+        double xr = d.railSides.contains(1) ? inner - g : edge;
+        double cosA = Math.cos(Math.toRadians(d.angleDeg));
+        double depth = Math.max(0.3, m.doorSpec().depthCm);
+        int n = d.n;
+        for (int which = 0; which <= 1; which++) {
+            if (which == StairDoor.BOTTOM ? !wantB : !wantT) continue;
+            int k = which == StairDoor.BOTTOM ? 1 : n;
+            double tread = d.stepZ(k);
+            double xOut = which == StairDoor.BOTTOM ? d.stepX(1) : d.stepX(n) + d.stepDepth;
+            double xIn = which == StairDoor.BOTTOM ? xOut + depth : xOut - depth;
+            // Arriba: 1/8" abajo de la parte de abajo del pasamanos (sin pasamanos: abajo de la punta de los postes).
+            double top;
+            if (d.railStyle == 0 || d.railStyle == 3) {
+                top = hrTop(d, Math.min(xOut, xIn), d.railH) - d.railHv / cosA;
+            } else {
+                top = tread + d.railH - d.railHv;
+            }
+            double z0 = tread + g;
+            double hgt = top - g - z0;
+            int hs = doorHingeSide(d, which == StairDoor.BOTTOM ? m.stairDoorHingeBottom : m.stairDoorHingeTop);
+            String on = "el " + (which == StairDoor.BOTTOM ? "primer" : "último") + " poste " + sideName(hs)
+                    + " del pasamanos";
+            StairDoor.Door dr = StairDoor.build(m, which, xr - xl, hgt, hs < 0 ? 0 : 1, on);
+            if (dr == null) continue;
+            d.doors.add(dr);
+            for (StairDoor.Box b : dr.boxes) {
+                double xa = which == StairDoor.BOTTOM ? xOut + b.w0 : xOut - b.w1;
+                double xb = which == StairDoor.BOTTOM ? xOut + b.w1 : xOut - b.w0;
+                Solid p = new Solid();
+                switch (b.part) {
+                    case StairDoor.PART_FRAME: p.kind = K_DOOR; break;
+                    case StairDoor.PART_INFILL: p.kind = K_DINF; break;
+                    case StairDoor.PART_HINGE: p.kind = K_DHINGE; break;
+                    default: p.kind = K_DLOCK; break;
+                }
+                p.num = which;
+                p.side = 0;
+                p.side2 = new double[][]{{xa, z0 + b.v0}, {xb, z0 + b.v0}, {xb, z0 + b.v1}, {xa, z0 + b.v1}};
+                p.x0 = xl + b.u0;
+                p.x1 = xl + b.u1;
+                d.solids.add(p);
+            }
+        }
+    }
+
+    /** Filas de la lista y compras de las puertas (al final, ya con los dos tramos juntos). */
+    private static void finishDoors(ProjectModel m, Data d) {
+        if (d.doors.isEmpty()) return;
+        d.rows.addAll(StairDoor.rows(d.doors));
+        for (HelicalRail.Stock st : StairDoor.stocks(m, d.doors)) mergeStock(d, st);
     }
 
     /** Parte de arriba del pasamanos recto (inclinado) en el avance X. */
@@ -1749,6 +1903,7 @@ final class StraightStair {
                     d.hpostInfo.size(), len(m, m.stairHPostLenCm)));
         }
         if (!d.railInfo.isEmpty()) sb.append(" | ").append(d.railInfo);
+        if (!d.doors.isEmpty()) sb.append(" | ").append(StairDoor.summary(d.doors));
         if (d.needH > 0.0) {
             sb.append(String.format(Locale.US,
                     " | AVISO: la zanca de %s de peralte no cubre todo el peldaño; se ocupa una de %s o más "
