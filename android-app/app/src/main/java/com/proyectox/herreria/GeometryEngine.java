@@ -996,7 +996,8 @@ public class GeometryEngine {
 
     /** Escalera recta: multiplica las piezas de un peldaño por la cantidad de peldaños y agrega las zancas. */
     private static void finishStraight(ProjectModel m) {
-        int n = Math.max(1, m.helSteps);
+        // Peldaños de angulo (con dos tramos, el descanso va en lugar de uno de ellos).
+        int n = Math.max(1, m.straightData != null && m.straightData.treads > 0 ? m.straightData.treads : m.helSteps);
         for (ProjectModel.CutPiece cp : m.cutList) cp.quantity *= n;
         StraightStair.addCutRows(m, m.straightData);
     }

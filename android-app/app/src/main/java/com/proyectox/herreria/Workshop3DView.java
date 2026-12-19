@@ -1602,19 +1602,52 @@ public class Workshop3DView extends View {
         this.onRailSide = l;
     }
 
-    /** Punto de la escalera recta {x, avance, altura} en la pantalla. */
+    /** Se toco el pasamanos de la escalera recta (los botones de cantidad pasan a ser del pasamanos). */
+    private Runnable onRailTouched;
+
+    public void setOnRailTouched(Runnable r) {
+        this.onRailTouched = r;
+    }
+
+    /** Punto de la escalera recta {x, avance, altura} del tramo seg en la pantalla. */
+    private float[] stairToScreen(int seg, double x, double X, double Z) {
+        double[] w = stairWorld(seg, x, X);
+        return project3D(w[0], Z - stairYMid, w[1], lastRx, lastRy, lastScale, lastCx, lastCy);
+    }
+
     private float[] stairToScreen(double x, double X, double Z) {
-        return project3D(x, Z - stairYMid, stairZOff - X, lastRx, lastRy, lastScale, lastCx, lastCy);
+        return stairToScreen(0, x, X, Z);
+    }
+
+    /** {x 3D, z 3D} de un punto de la escalera recta (con la vuelta del segundo tramo). */
+    private double[] stairWorld(int seg, double x, double X) {
+        StraightStair.Data d = model.straightData;
+        double[] p = StraightStair.toPlan(d, seg, X, x);
+        double[] bb = StraightStair.planBounds(d);
+        return new double[]{p[1] - (bb[2] + bb[3]) / 2.0, stairZOff - p[0]};
     }
 
     /** Lado (-1 / 1) de la escalera mas cerca de un punto de la pantalla (por el centro de cada zanca). */
     private int nearestStairSide(float sx, float sy) {
         StraightStair.Data d = model.straightData;
-        double X = d.run / 2.0;
+        double X = d.stepX(Math.max(1, d.twoFlights() ? d.landK / 2 : d.n / 2));
         double Z = d.zc0 + X * d.tanA;
         float[] l = stairToScreen(-d.W / 2.0, X, Z);
         float[] r = stairToScreen(d.W / 2.0, X, Z);
         return Math.hypot(sx - l[0], sy - l[1]) <= Math.hypot(sx - r[0], sy - r[1]) ? -1 : 1;
+    }
+
+    /** Lado (-1 / 1) de la escalera que se esta viendo (el que queda hacia el frente de la vista). */
+    private int facingStairSide() {
+        StraightStair.Data d = model.straightData;
+        double X = d.stepX(Math.max(1, d.twoFlights() ? d.landK / 2 : d.n / 2));
+        double Z = d.zc0 + X * d.tanA;
+        double[] wl = stairWorld(0, -d.W / 2.0, X);
+        double[] wr = stairWorld(0, d.W / 2.0, X);
+        double[] l = project3DWithZ(wl[0], Z - stairYMid, wl[1], lastRx, lastRy, lastScale, lastCx, lastCy);
+        double[] r = project3DWithZ(wr[0], Z - stairYMid, wr[1], lastRx, lastRy, lastScale, lastCx, lastCy);
+        // Mas grande = mas cerca de quien ve (como el z-buffer).
+        return l[2] >= r[2] ? -1 : 1;
     }
 
     /** Pincel en la escalera recta: una linea de un lado = grupo de postes verticales de ese lado. */
@@ -1647,8 +1680,12 @@ public class Workshop3DView extends View {
                 }
                 ProjectModel.CustomStroke st = new ProjectModel.CustomStroke();
                 // Linea vertical = postes verticales al piso; linea horizontal = postes horizontales a la pared.
-                st.cubeFace = (maxY - minY) >= (maxX - minX) ? StraightStair.STROKE_VPOST : StraightStair.STROKE_HPOST;
-                st.stairSide = nearestStairSide(mx, my);
+                // (Zanca central: solo postes horizontales a los lados.)
+                boolean central = model.straightData.central();
+                st.cubeFace = !central && (maxY - minY) >= (maxX - minX) ? StraightStair.STROKE_VPOST
+                        : StraightStair.STROKE_HPOST;
+                // Siempre del lado de la escalera que se esta viendo.
+                st.stairSide = facingStairSide();
                 st.copies = model.straightData.n >= 4 ? 2 : 1;
                 st.pointsCm.add(new double[]{0.0, 0.0});
                 st.pointsCm.add(new double[]{0.0, 1.0});
@@ -1669,7 +1706,7 @@ public class Workshop3DView extends View {
         double bestD = 44.0;
         for (StraightStair.Solid so : d.solids) {
             if (so.kind != StraightStair.K_ANCHOR && so.kind != StraightStair.K_VPOST
-                    && so.kind != StraightStair.K_HPOST) continue;
+                    && so.kind != StraightStair.K_HPOST) continue; // (los del descanso no se borran)
             double X = 0.0, Z = 0.0;
             for (double[] q : so.side2) {
                 X += q[0];
@@ -1677,7 +1714,7 @@ public class Workshop3DView extends View {
             }
             X /= so.side2.length;
             Z /= so.side2.length;
-            float[] c = stairToScreen((so.x0 + so.x1) / 2.0, X, Z);
+            float[] c = stairToScreen(so.seg, (so.x0 + so.x1) / 2.0, X, Z);
             double dd = Math.hypot(sx - c[0], sy - c[1]);
             if (dd < bestD) {
                 bestD = dd;
@@ -1705,19 +1742,22 @@ public class Workshop3DView extends View {
         int act = e.getActionMasked();
         if (act == MotionEvent.ACTION_DOWN) {
             railDragging = false;
-            if (d.railSides.size() != 1) return false;
+            if (d.railSides.isEmpty()) return false;
             double best = 40.0;
             for (StraightStair.Sweep w : d.sweeps) {
                 if (w.kind != StraightStair.K_HAND) continue;
                 for (int i = 0; i + 1 < w.pts.size(); i++) {
                     double[] a = w.pts.get(i);
                     double[] b = w.pts.get(i + 1);
-                    float[] pa = stairToScreen(a[0], a[1], a[2]);
-                    float[] pb = stairToScreen(b[0], b[1], b[2]);
+                    float[] pa = stairToScreen(w.seg, a[0], a[1], a[2]);
+                    float[] pb = stairToScreen(w.seg, b[0], b[1], b[2]);
                     best = Math.min(best, distPointToSegmentPx(e.getX(), e.getY(), pa[0], pa[1], pb[0], pb[1]));
                 }
             }
             if (best >= 40.0) return false;
+            if (onRailTouched != null) onRailTouched.run();
+            // Con un pasamanos de cada lado ya no hay a donde arrastrarlo (el toque solo lo elige).
+            if (d.railSides.size() != 1) return false;
             railDragging = true;
             getParent().requestDisallowInterceptTouchEvent(true);
             return true;
@@ -1744,10 +1784,14 @@ public class Workshop3DView extends View {
         double rise = d.rise;
         double H = d.H;
         double yMid = H / 2.0;
-        double zOff = d.run / 2.0;
+        // Lo que ocupa en planta (con dos tramos, el segundo da vuelta): se centra en la vista.
+        double[] bb = StraightStair.planBounds(d);
+        double zOff = (bb[0] + bb[1]) / 2.0;
         stairYMid = yMid;
         stairZOff = zOff;
-        double maxDim = Math.max(Math.max(d.run, H + (d.railSides.isEmpty() ? 0.0 : d.railH)), d.W) + 20.0;
+        mapD = d;
+        mapAOff = (bb[2] + bb[3]) / 2.0;
+        double maxDim = Math.max(Math.max(bb[1] - bb[0], H + (d.railSides.isEmpty() ? 0.0 : d.railH)), bb[3] - bb[2]) + 20.0;
         float scale = (float) (Math.min(w, h) * 0.75 / maxDim) * zoom;
         float cx = w / 2f + panX;
         float cy = h / 2f + 12f + panY;
@@ -1771,7 +1815,9 @@ public class Workshop3DView extends View {
         double e = d.stepDepth / 2.0;
 
         for (int i = 1; i <= n; i++) {
-            double zc = zOff - (d.stepX(i) + e);
+            if (i == d.landK) continue; // el descanso se dibuja aparte
+            mapSeg = d.segOf(i);
+            double zc = d.stepX(i) + e;
             double yTop = d.stepZ(i);
             double fB = inv ? yTop - leg : yTop - tl;
             double fT = inv ? yTop - leg + tl : yTop;
@@ -1779,7 +1825,7 @@ public class Workshop3DView extends View {
             double yLt = inv ? yTop : yTop - tl;
             for (ProjectModel.CutPiece seg : model.outerSegments) {
                 if (seg.contour2D == null || seg.contour2D.length < 3) continue;
-                addSolidXZ(quads, shiftPlan(seg.contour2D, zc), fB, fT, yMid, rx, ry, scale, cx, cy, fc[0], fc[1], fc[2]);
+                addSolidXZ(quads, mapStep(seg.contour2D, zc, zOff), fB, fT, yMid, rx, ry, scale, cx, cy, fc[0], fc[1], fc[2]);
             }
             // Ala del angulo por las 4 orillas de afuera del peldaño.
             double[][][] legs = {
@@ -1788,7 +1834,7 @@ public class Workshop3DView extends View {
                     {{-a, -e}, {-a + tl, -e}, {-a + tl, e}, {-a, e}},
                     {{a - tl, -e}, {a, -e}, {a, e}, {a - tl, e}}};
             for (double[][] lg : legs) {
-                addSolidXZ(quads, shiftPlan(lg, zc), yL, yLt, yMid, rx, ry, scale, cx, cy, fc[0], fc[1], fc[2]);
+                addSolidXZ(quads, mapStep(lg, zc, zOff), yL, yLt, yMid, rx, ry, scale, cx, cy, fc[0], fc[1], fc[2]);
             }
             // Interior (como en la helicoidal): por dentro de los angulos.
             for (ProjectModel.CutPiece seg : model.innerSegments) {
@@ -1820,13 +1866,16 @@ public class Workshop3DView extends View {
                     z1 = flat ? yTop : yLt;
                     z0 = z1 - bd;
                 }
-                addSolidXZ(quads, shiftPlan(poly, zc), z0, z1, yMid, rx, ry, scale, cx, cy, bc[0], bc[1], bc[2]);
+                addSolidXZ(quads, mapStep(poly, zc, zOff), z0, z1, yMid, rx, ry, scale, cx, cy, bc[0], bc[1], bc[2]);
             }
         }
 
+        mapSeg = 0;
+        if (d.twoFlights()) drawLanding(quads, d, zOff, yMid, rx, ry, scale, cx, cy, fc, bc);
         // Zancas (laterales, central o quebrada) y triangulos bajo los peldaños.
         for (StraightStair.Beam bm : d.beams) {
             if (bm.poly == null || bm.poly.length < 3) continue;
+            mapSeg = bm.seg;
             if (bm.web == 0) {
                 addPrismRun(quads, bm.poly, bm.y0, bm.y1, zOff, yMid, rx, ry, scale, cx, cy, zBase, zEdge);
                 continue;
@@ -1873,15 +1922,29 @@ public class Workshop3DView extends View {
         for (StraightStair.Solid so : d.solids) {
             int base = so.kind == StraightStair.K_PLATE ? plateBase
                     : so.kind == StraightStair.K_RPOST ? pc[0] : anchorBase;
+            mapSeg = so.seg;
             addPrismRun(quads, so.side2, so.x0, so.x1, zOff, yMid, rx, ry, scale, cx, cy, base, zEdge);
         }
         for (StraightStair.Sweep sw : d.sweeps) {
+            mapSeg = sw.seg;
             List<double[]> raw = new ArrayList<>();
-            for (double[] q : sw.pts) raw.add(new double[]{q[0], zOff - q[1], q[2]});
+            for (double[] q : sw.pts) {
+                double[] wp = mapPt(q[1], q[0], zOff);
+                raw.add(new double[]{wp[0], wp[1], q[2]});
+            }
             int[] col = sw.kind == StraightStair.K_HAND ? hc : rc;
-            addPathSweepDir(quads, raw, sw.w, sw.v, sw.round, sw.bend, yMid, rx, ry, scale, cx, cy,
-                    col[0], col[1], col[2], new double[]{1.0, 0.0, 0.0});
+            if (sw.seg == 1) {
+                // Descanso: el camino da vuelta en planta; la seccion se orienta con la vertical.
+                addPathSweepDir(quads, raw, sw.v, sw.w, sw.round, sw.bend, yMid, rx, ry, scale, cx, cy,
+                        col[0], col[1], col[2], new double[]{0.0, 1.0, 0.0});
+            } else {
+                double[] od = mapDir(0.0, 1.0);
+                addPathSweepDir(quads, raw, sw.w, sw.v, sw.round, sw.bend, yMid, rx, ry, scale, cx, cy,
+                        col[0], col[1], col[2], new double[]{od[0], 0.0, od[1]});
+            }
         }
+        mapSeg = 0;
+        mapD = null;
 
         drawZBuffered(canvas, quads, w, h);
         if (!stairBrushPts.isEmpty()) {
@@ -1910,10 +1973,77 @@ public class Workshop3DView extends View {
         canvas.drawText(low, 18f, h - 22f, hp);
     }
 
-    /** Pasa un contorno del peldaño (x, y) a planta (X, Z) con el centro del peldaño en Z = zc. */
-    private static double[][] shiftPlan(double[][] c, double zc) {
+    /** Escalera recta: tramo en turno y su vuelta en planta (null = sin vuelta). */
+    private StraightStair.Data mapD;
+    private int mapSeg;
+    private double mapAOff;
+
+    /** Punto (avance desarrollado X, a lo ancho x) del tramo en turno a la vista: {x 3D, z 3D}. */
+    private double[] mapPt(double X, double x, double zOff) {
+        if (mapD == null) return new double[]{x, zOff - X};
+        double[] p = StraightStair.toPlan(mapD, mapSeg, X, x);
+        return new double[]{p[1] - mapAOff, zOff - p[0]};
+    }
+
+    /** Direccion (dX, dx) del tramo en turno a la vista: {x 3D, z 3D}. */
+    private double[] mapDir(double dX, double dx) {
+        if (mapD == null) return new double[]{dx, -dX};
+        double[] p = StraightStair.toPlanDir(mapD, mapSeg, dX, dx);
+        return new double[]{p[1], -p[0]};
+    }
+
+    /** Pasa un contorno del peldaño (x, y; el frente hacia +y) a la vista, con el centro del peldaño en el avance xc. */
+    private double[][] mapStep(double[][] c, double xc, double zOff) {
         double[][] o = new double[c.length][];
-        for (int i = 0; i < c.length; i++) o[i] = new double[]{c[i][0], zc + c[i][1]};
+        for (int i = 0; i < c.length; i++) o[i] = mapPt(xc - c[i][1], c[i][0], zOff);
+        return o;
+    }
+
+    /** Descanso: marco de angulo (pestaña y ala) con sus barras por dentro. */
+    private void drawLanding(List<Quad3D> quads, StraightStair.Data d, double zOff, double yMid, double rx, double ry,
+                             float scale, float cx, float cy, int[] fc, int[] bc) {
+        double[] r = d.landRect;
+        if (r == null) return;
+        double tl = Math.max(model.helThickCm, 0.15);
+        double leg = Math.max(model.helLegCm, tl + 0.2);
+        double fl = Math.max(model.helFlangeCm, tl + 0.2);
+        boolean inv = model.helAngleInverted;
+        double yTop = d.landZ;
+        double fB = inv ? yTop - leg : yTop - tl;
+        double fT = inv ? yTop - leg + tl : yTop;
+        double yL = inv ? yTop - leg + tl : yTop - leg;
+        double yLt = inv ? yTop : yTop - tl;
+        double x0 = r[0], x1 = r[1], a0 = r[2], a1 = r[3];
+        mapSeg = 1;
+        // Pestaña (4 trapecios a inglete) y ala por las 4 orillas.
+        double[][][] fls = {
+                {{x0, a0}, {x0, a1}, {x0 + fl, a1 - fl}, {x0 + fl, a0 + fl}},
+                {{x1, a0}, {x1 - fl, a0 + fl}, {x1 - fl, a1 - fl}, {x1, a1}},
+                {{x0, a0}, {x0 + fl, a0 + fl}, {x1 - fl, a0 + fl}, {x1, a0}},
+                {{x0, a1}, {x1, a1}, {x1 - fl, a1 - fl}, {x0 + fl, a1 - fl}}};
+        double[][][] lgs = {
+                {{x0, a0}, {x0, a1}, {x0 + tl, a1}, {x0 + tl, a0}},
+                {{x1 - tl, a0}, {x1 - tl, a1}, {x1, a1}, {x1, a0}},
+                {{x0, a0}, {x0, a0 + tl}, {x1, a0 + tl}, {x1, a0}},
+                {{x0, a1 - tl}, {x0, a1}, {x1, a1}, {x1, a1 - tl}}};
+        for (double[][] f : fls) addSolidXZ(quads, planPoly(f, zOff), fB, fT, yMid, rx, ry, scale, cx, cy, fc[0], fc[1], fc[2]);
+        for (double[][] f : lgs) addSolidXZ(quads, planPoly(f, zOff), yL, yLt, yMid, rx, ry, scale, cx, cy, fc[0], fc[1], fc[2]);
+        StraightStair.Landing ld = d.landing;
+        if (ld != null) {
+            double z1 = inv ? fT + ld.barD : yLt;
+            double z0 = z1 - ld.barD;
+            for (double a : ld.barsA) {
+                double[][] b = {{x0 + ld.inset, a - ld.barW / 2.0}, {x0 + ld.inset, a + ld.barW / 2.0},
+                        {x1 - ld.inset, a + ld.barW / 2.0}, {x1 - ld.inset, a - ld.barW / 2.0}};
+                addSolidXZ(quads, planPoly(b, zOff), z0, z1, yMid, rx, ry, scale, cx, cy, bc[0], bc[1], bc[2]);
+            }
+        }
+    }
+
+    /** Contorno en planta {X, A} del descanso a la vista. */
+    private double[][] planPoly(double[][] c, double zOff) {
+        double[][] o = new double[c.length][];
+        for (int i = 0; i < c.length; i++) o[i] = mapPt(c[i][0], c[i][1], zOff);
         return o;
     }
 
@@ -1929,14 +2059,17 @@ public class Workshop3DView extends View {
         double[][] p1 = new double[n][];
         double area = 0.0;
         for (int i = 0; i < n; i++) {
-            p0[i] = project3DWithZ(x0, poly[i][1] - yMid, zOff - poly[i][0], rx, ry, scale, cx, cy);
-            p1[i] = project3DWithZ(x1, poly[i][1] - yMid, zOff - poly[i][0], rx, ry, scale, cx, cy);
+            double[] w0 = mapPt(poly[i][0], x0, zOff);
+            double[] w1 = mapPt(poly[i][0], x1, zOff);
+            p0[i] = project3DWithZ(w0[0], poly[i][1] - yMid, w0[1], rx, ry, scale, cx, cy);
+            p1[i] = project3DWithZ(w1[0], poly[i][1] - yMid, w1[1], rx, ry, scale, cx, cy);
             int j = (i + 1) % n;
             area += poly[i][0] * poly[j][1] - poly[j][0] * poly[i][1];
         }
         double sx = x1 >= x0 ? 1.0 : -1.0;
-        int c0 = lit(base, -sx, 0, 0);
-        int c1 = lit(base, sx, 0, 0);
+        double[] na = mapDir(0.0, sx);
+        int c0 = lit(base, -na[0], 0, -na[1]);
+        int c1 = lit(base, na[0], 0, na[1]);
         if (n == 4) {
             out.add(makeQuad(p0[0], p0[1], p0[2], p0[3], c0, edge));
             out.add(makeQuad(p1[0], p1[1], p1[2], p1[3], c1, edge));
@@ -1955,7 +2088,8 @@ public class Workshop3DView extends View {
             // Normal hacia afuera en el plano de lado (avance, altura) -> mundo (avance va hacia -z).
             double ox = ez * sg;
             double oz = -ex * sg;
-            out.add(makeQuad(p0[i], p0[j], p1[j], p1[i], lit(base, 0, oz, -ox), edge));
+            double[] nw = mapDir(ox, 0.0);
+            out.add(makeQuad(p0[i], p0[j], p1[j], p1[i], lit(base, nw[0], oz, nw[1]), edge));
         }
     }
 

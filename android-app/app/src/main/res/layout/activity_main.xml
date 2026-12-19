@@ -773,6 +773,21 @@
                 android:orientation="vertical"
                 android:visibility="gone">
 
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Tramos de la escalera"
+                    android:textColor="#E2E8F0"
+                    android:textSize="12sp"
+                    android:layout_marginTop="6dp" />
+
+                <Spinner
+                    android:id="@+id/spStairFlights"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:background="#1E293B"
+                    android:layout_marginTop="4dp" />
+
                 <EditText
                     android:id="@+id/etStairAngle"
                     android:layout_width="match_parent"
@@ -1075,66 +1090,6 @@
                 android:text="Incluir pasamanos (postes desde la esquina delantera del lado ancho de cada escalón)"
                 android:textColor="#E2E8F0" />
 
-            <LinearLayout
-                android:id="@+id/llStairRailSide"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:visibility="gone">
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="Lado del barandal (también puedes arrastrar el pasamanos al otro lado en la vista 3D)"
-                    android:textColor="#E2E8F0"
-                    android:textSize="12sp"
-                    android:layout_marginTop="4dp" />
-
-                <Spinner
-                    android:id="@+id/spStairRailSide"
-                    android:layout_width="match_parent"
-                    android:layout_height="44dp"
-                    android:background="#1E293B"
-                    android:layout_marginTop="4dp" />
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:layout_marginTop="6dp">
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="Pasamanos (1 = un lado, 2 = uno de cada lado):"
-                        android:textColor="#E2E8F0"
-                        android:textSize="13sp" />
-
-                    <Button
-                        android:id="@+id/btnStairRailMinus"
-                        android:layout_width="48dp"
-                        android:layout_height="44dp"
-                        android:text="-" />
-
-                    <TextView
-                        android:id="@+id/tvStairRailCount"
-                        android:layout_width="40dp"
-                        android:layout_height="wrap_content"
-                        android:gravity="center"
-                        android:text="1"
-                        android:textColor="#38BDF8"
-                        android:textSize="16sp"
-                        android:textStyle="bold" />
-
-                    <Button
-                        android:id="@+id/btnStairRailPlus"
-                        android:layout_width="48dp"
-                        android:layout_height="44dp"
-                        android:text="+" />
-                </LinearLayout>
-            </LinearLayout>
 
             <LinearLayout
                 android:id="@+id/llHelRailBlock"

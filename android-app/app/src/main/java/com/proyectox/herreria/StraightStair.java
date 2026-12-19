@@ -85,10 +85,45 @@ final class StraightStair {
         double triLen, triFront;
         /** Zanca quebrada: largo de la parte vertical y de la horizontal (por la cara de afuera). */
         double bentV, bentH;
+        /** Piso visto desde este tramo (0, o mas bajo en el segundo tramo que empieza en el descanso). */
+        double floor;
+        /** Para borrar postes del segundo tramo sin confundirlos con los del primero. */
+        int memberOff;
+        /**
+         * Dos tramos con descanso: 0 = un tramo, 1 = en L (vuelta a la derecha), 2 = en L (izquierda), 3 = en U
+         * (regresa por la derecha), 4 = en U (izquierda). landK = el "peldaño" que es el descanso; las medidas de lado
+         * van "desarrolladas" (el segundo tramo sigue despues del descanso como si fuera derecho).
+         */
+        int flights;
+        int landK;
+        double landLen;
+        /** Avance (desarrollado) donde empieza el segundo tramo. */
+        double x2;
+        /** Descanso en planta: {X0, X1, A0, A1} (A = a lo ancho, izquierda negativa) y altura de su cara. */
+        double[] landRect;
+        double landZ;
+        /** Largo de las zancas del segundo tramo (parte inclinada). */
+        double stringerLen2;
+        /** Peldaños de ángulo (sin el descanso). */
+        int treads;
+        /** Interior del descanso (null = un solo tramo). */
+        Landing landing;
 
-        /** Frente (X) del peldaño k (1..n). */
+        /** Frente (X) del peldaño k (1..n); con descanso, el segundo tramo sigue despues de el (desarrollado). */
         double stepX(int k) {
+            if (landK > 0 && k > landK) return x2 + (k - landK - 1) * going;
             return (k - 1) * going;
+        }
+
+        /** Fondo del peldaño k (el descanso mide lo que el ancho de la escalera). */
+        double depthOf(int k) {
+            return landK > 0 && k == landK ? landLen : stepDepth;
+        }
+
+        /** Tramo del peldaño k: 0 = primero, 1 = descanso, 2 = segundo. */
+        int segOf(int k) {
+            if (landK <= 0 || k < landK) return 0;
+            return k == landK ? 1 : 2;
         }
 
         /** Cara de arriba (Z) del peldaño k (1..n). */
@@ -119,6 +154,11 @@ final class StraightStair {
             return layout != 0;
         }
 
+        /** Escalera de dos tramos con descanso. */
+        boolean twoFlights() {
+            return landK > 0;
+        }
+
         /** Donde asientan los postes del barandal y de donde se miden las barandas (en el avance X). */
         double railBase(double x) {
             return onTop() ? rise + (x - stepDepth / 2.0) * tanA : topZ(x);
@@ -128,6 +168,7 @@ final class StraightStair {
     /** Zanca o triangulo visto de lado (contorno convexo {avance, altura}) y de y0 a y1 a lo ancho. */
     static final class Beam {
         static final int STRINGER = 0, TRIANGLE = 1;
+        int seg;
         int kind;
         double[][] poly;
         double y0, y1;
@@ -149,13 +190,85 @@ final class StraightStair {
     /** Placa al pie de los postes que llegan al piso: sobresale esto a cada lado del poste (cm). */
     static final double PLATE_OVER_CM = 5.08;
 
-    static final int K_ANCHOR = 1, K_VPOST = 2, K_RPOST = 3, K_PLATE = 4, K_HAND = 5, K_BAR = 6, K_HPOST = 7;
+    static final int K_ANCHOR = 1, K_VPOST = 2, K_RPOST = 3, K_PLATE = 4, K_HAND = 5, K_BAR = 6, K_HPOST = 7,
+            K_LPOST = 8;
+
+    /** Opciones de tramos (ProjectModel.stairFlights). */
+    static final String[] FLIGHT_OPTIONS = {
+            "Un solo tramo",
+            "Dos tramos con descanso en L (vuelta a la derecha)",
+            "Dos tramos con descanso en L (vuelta a la izquierda)",
+            "Dos tramos con descanso en U (regresa por la derecha)",
+            "Dos tramos con descanso en U (regresa por la izquierda)"};
+
+    /**
+     * Pasa un punto (avance desarrollado X, a lo ancho x) del tramo seg a planta: {X, A}. El primer tramo y el
+     * descanso ya estan en planta; el segundo tramo da vuelta.
+     */
+    static double[] toPlan(Data d, int seg, double X, double x) {
+        if (seg != 2 || d.landK <= 0) return new double[]{X, x};
+        double xl = d.stepX(d.landK);
+        double x2 = X - d.x2;
+        double w = d.W;
+        switch (d.flights) {
+            case 1: return new double[]{xl + w / 2.0 - x, w / 2.0 + x2};
+            case 2: return new double[]{xl + w / 2.0 + x, -w / 2.0 - x2};
+            case 3: return new double[]{xl - x2, w - x};
+            default: return new double[]{xl - x2, -w - x};
+        }
+    }
+
+    /** Lo que ocupa la escalera en planta: {X minimo, X maximo, A minimo, A maximo}. */
+    static double[] planBounds(Data d) {
+        double[] bb = {Double.MAX_VALUE, -Double.MAX_VALUE, Double.MAX_VALUE, -Double.MAX_VALUE};
+        for (int k = 1; k <= d.n; k++) {
+            if (k == d.landK) continue;
+            int sg = d.segOf(k);
+            for (double X : new double[]{d.stepX(k), d.stepX(k) + d.stepDepth}) {
+                for (double x : new double[]{-d.W / 2.0, d.W / 2.0}) grow(bb, toPlan(d, sg, X, x));
+            }
+        }
+        if (d.landRect != null) {
+            grow(bb, new double[]{d.landRect[0], d.landRect[2]});
+            grow(bb, new double[]{d.landRect[1], d.landRect[3]});
+        }
+        for (Beam b : d.beams) {
+            for (double[] q : b.poly) {
+                grow(bb, toPlan(d, b.seg, q[0], b.y0));
+                grow(bb, toPlan(d, b.seg, q[0], b.y1));
+            }
+        }
+        for (Solid so : d.solids) {
+            for (double[] q : so.side2) {
+                grow(bb, toPlan(d, so.seg, q[0], so.x0));
+                grow(bb, toPlan(d, so.seg, q[0], so.x1));
+            }
+        }
+        if (bb[0] > bb[1]) return new double[]{0.0, 1.0, -0.5, 0.5};
+        return bb;
+    }
+
+    private static void grow(double[] bb, double[] p) {
+        bb[0] = Math.min(bb[0], p[0]);
+        bb[1] = Math.max(bb[1], p[0]);
+        bb[2] = Math.min(bb[2], p[1]);
+        bb[3] = Math.max(bb[3], p[1]);
+    }
+
+    /** Lo mismo para una direccion (dX, dx). */
+    static double[] toPlanDir(Data d, int seg, double dX, double dx) {
+        double[] a = toPlan(d, seg, 0.0, 0.0);
+        double[] b = toPlan(d, seg, dX, dx);
+        return new double[]{b[0] - a[0], b[1] - a[1]};
+    }
 
     /**
      * Pieza recta vista de lado: contorno {avance, altura} y de x0 a x1 a lo ancho de la escalera (x = 0 al centro,
      * izquierda negativa). Para borrar con "Borrar": lado, numero y grupo del pincel.
      */
     static final class Solid {
+        /** Tramo: 0 = primero (o unico), 1 = descanso (medidas en planta), 2 = segundo tramo. */
+        int seg;
         int kind;
         int side;
         double[][] side2;
@@ -167,6 +280,7 @@ final class StraightStair {
 
     /** Pieza barrida (pasamanos y barandas): puntos {x, avance, altura} del eje, seccion w (a lo ancho) x v. */
     static final class Sweep {
+        int seg;
         int kind;
         int side;
         final List<double[]> pts = new ArrayList<>();
@@ -200,8 +314,413 @@ final class StraightStair {
      * fondo y largo del peldaño, alto del ala).
      */
     static Data compute(ProjectModel m, double stepLen, double stepDepth, double stepEdge) {
+        int n = Math.max(1, m.helSteps);
+        int fl = Math.max(0, Math.min(4, m.stairFlights));
+        if (fl == 0 || n < 4) {
+            Data d = computeFlight(m, n, stepLen, stepDepth, stepEdge, 0.0, 0);
+            d.treads = d.n;
+            return d;
+        }
+        // Dos tramos con descanso a media escalera: el descanso va en lugar del peldaño landK.
+        int landK = Math.max(2, Math.min(n - 1, (int) Math.round(n / 2.0)));
+        Data f1 = computeFlight(m, landK, stepLen, stepDepth, stepEdge, 0.0, 0);
+        double base = landK * f1.rise;
+        Data f2 = computeFlight(m, n - landK, stepLen, stepDepth, stepEdge, -base, 1000);
+        Data d = f1;
+        d.n = n;
+        d.H = n * d.rise;
+        d.flights = fl;
+        d.landK = landK;
+        d.landLen = d.W;
+        d.x2 = d.stepX(landK) + d.landLen;
+        d.landZ = base;
+        d.treads = n - 1;
+        d.stringerLen2 = f2.stringerLen;
+        d.run = d.stepX(n) + d.stepDepth;
+        // El primer tramo no lleva el peldaño del descanso (ni su triangulo).
+        final double zLand = d.stepUnder(landK);
+        d.beams.removeIf(b -> b.kind == Beam.TRIANGLE && Math.abs(maxZ(b.poly) - zLand) < 0.01);
+        removeTriangleRow(d, landK);
+        // Segundo tramo: se recorre al avance desarrollado y a la altura del descanso.
+        for (Beam b : f2.beams) {
+            b.poly = shift(b.poly, d.x2, base);
+            b.seg = 2;
+            d.beams.add(b);
+        }
+        for (Solid so : f2.solids) {
+            so.side2 = shift(so.side2, d.x2, base);
+            so.seg = 2;
+            d.solids.add(so);
+        }
+        for (Sweep sw : f2.sweeps) {
+            for (double[] q : sw.pts) {
+                q[1] += d.x2;
+                q[2] += base;
+            }
+            sw.seg = 2;
+            d.sweeps.add(sw);
+        }
+        for (double[] a : f2.anchorInfo) d.anchorInfo.add(new double[]{a[0], a[1] + d.x2, a[2], 2});
+        d.vpostInfo.addAll(f2.vpostInfo);
+        d.hpostInfo.addAll(f2.hpostInfo);
+        d.beamStock.addAll(f2.beamStock);
+        d.triCount += f2.triCount;
+        for (HelicalRail.Stock st : f2.stocks) mergeStock(d, st);
+        // Filas del segundo tramo: las zancas se nombran aparte.
+        for (ProjectModel.CutPiece p : d.rows) {
+            if ("Zanca".equals(p.group)) p.cutAngles = "Primer tramo: " + p.cutAngles;
+        }
+        for (ProjectModel.CutPiece p : f2.rows) {
+            if ("Zanca".equals(p.group)) {
+                p.cutAngles = "Segundo tramo: " + p.cutAngles.replace("a nivel del piso", "a nivel del descanso (asienta sobre él)")
+                        .replace("del piso a la parte", "del descanso a la parte").replace("sobre el piso", "sobre el descanso");
+            }
+            d.rows.add(p);
+        }
+        buildLanding(m, d);
+        List<ProjectModel.CutPiece> all = mergeRows(collectRows(d));
+        d.rows.clear();
+        d.rows.addAll(all);
+        return d;
+    }
+
+    /** Filas en el orden de la lista (zancas, triangulos, postes...). */
+    private static List<ProjectModel.CutPiece> collectRows(Data d) {
+        List<ProjectModel.CutPiece> out = new ArrayList<>();
+        List<String> order = new ArrayList<>(java.util.Arrays.asList("Zanca", "Triángulos", "Marco", "Interior"));
+        for (ProjectModel.CutPiece p : d.rows) if (!order.contains(p.group)) order.add(p.group);
+        for (String g : order) for (ProjectModel.CutPiece p : d.rows) if (g.equals(p.group)) out.add(p);
+        return out;
+    }
+
+    /** Junta las filas iguales (mismo grupo, material, largo y descripcion) y las vuelve a numerar. */
+    private static List<ProjectModel.CutPiece> mergeRows(List<ProjectModel.CutPiece> in) {
+        List<ProjectModel.CutPiece> out = new ArrayList<>();
+        for (ProjectModel.CutPiece p : in) {
+            ProjectModel.CutPiece same = null;
+            for (ProjectModel.CutPiece q : out) {
+                if (q.group.equals(p.group) && String.valueOf(q.profileName).equals(String.valueOf(p.profileName))
+                        && Math.abs(q.lengthCm - p.lengthCm) < 0.05 && String.valueOf(q.cutAngles).equals(String.valueOf(p.cutAngles))) {
+                    same = q;
+                    break;
+                }
+            }
+            if (same != null) same.quantity += p.quantity;
+            else out.add(p);
+        }
+        java.util.Map<String, Integer> cnt = new java.util.HashMap<>();
+        for (ProjectModel.CutPiece p : out) {
+            String pre = p.label == null ? "P" : p.label.replaceAll("[0-9]", "");
+            int c = cnt.containsKey(pre) ? cnt.get(pre) + 1 : 1;
+            cnt.put(pre, c);
+            p.label = pre + c;
+            p.number = c;
+        }
+        return out;
+    }
+
+    private static void removeTriangleRow(Data d, int k) {
+        // El triangulo del peldaño del descanso: uno menos (por lado) en la fila de su medida.
+        double[][] tp = bracket(d, k);
+        if (tp == null) return;
+        double hf = Math.round((d.stepUnder(k) - minZAt(tp, d.stepX(k))) * 10.0) / 10.0;
+        int per = d.central() ? 1 : 2;
+        int last = -1;
+        for (int i = 0; i < d.rows.size(); i++) {
+            ProjectModel.CutPiece p = d.rows.get(i);
+            if (!"Triángulos".equals(p.group) || !p.cutAngles.contains(len(null, hf))) continue;
+            last = i;
+            break;
+        }
+        if (last < 0) {
+            for (int i = d.rows.size() - 1; i >= 0; i--) if ("Triángulos".equals(d.rows.get(i).group)) {
+                last = i;
+                break;
+            }
+        }
+        if (last >= 0) {
+            int i = last;
+            ProjectModel.CutPiece p = d.rows.get(i);
+            p.quantity -= per;
+            d.triCount -= per;
+            for (int j = 0; j < per && !d.beamStock.isEmpty(); j++) d.beamStock.remove(Double.valueOf(d.stepDepth));
+            if (p.quantity <= 0) d.rows.remove(i);
+            return;
+        }
+    }
+
+    private static double maxZ(double[][] poly) {
+        double z = -Double.MAX_VALUE;
+        for (double[] q : poly) z = Math.max(z, q[1]);
+        return z;
+    }
+
+    // ------------------------------------------------------------------
+    // Descanso: marco de angulo con su interior, postes al piso y barandal por fuera
+    // ------------------------------------------------------------------
+
+    /** Barras del interior del descanso: posicion a lo ancho (A) de cada una; ancho y alto de la barra; orilla. */
+    static final class Landing {
+        final List<Double> barsA = new ArrayList<>();
+        double barW, barD, inset;
+    }
+
+    private static void buildLanding(ProjectModel m, Data d) {
+        double w = d.W;
+        double x0 = d.stepX(d.landK);
+        double x1 = x0 + w;
+        double a0, a1;
+        if (d.flights == 3) {
+            a0 = -w / 2.0;
+            a1 = 1.5 * w;
+        } else if (d.flights == 4) {
+            a0 = -1.5 * w;
+            a1 = w / 2.0;
+        } else {
+            a0 = -w / 2.0;
+            a1 = w / 2.0;
+        }
+        d.landRect = new double[]{x0, x1, a0, a1};
+        double lx = x1 - x0;
+        double la = a1 - a0;
+        String ang = m.frameProfileName;
+        // Marco: 4 piezas de angulo a inglete (como el peldaño), la cara ancha arriba (o invertido).
+        String fdesc = "Marco del descanso (ángulo como el de los peldaños) | Ext. A/B (esquinas): 45.0° tubo (45.0° tronz.), inglete";
+        ProjectModel.CutPiece f1 = new ProjectModel.CutPiece("Marco", ang, 2, lx, fdesc + " [lados del descanso]", 0, 0, 0, 0);
+        f1.label = "DM1";
+        ProjectModel.CutPiece f2 = new ProjectModel.CutPiece("Marco", ang, 2, la, fdesc + " [frente y parte de atrás del descanso]",
+                0, 0, 0, 0);
+        f2.label = "DM2";
+        d.rows.add(f1);
+        d.rows.add(f2);
+        // Interior: barras del material del relleno, a lo largo, a cada 10 cm mas o menos.
+        Landing ld = new Landing();
+        ld.inset = Math.max(0.2, m.helThickCm);
+        ld.barW = Math.max(0.5, m.infillSideAIn * 2.54);
+        ld.barD = Math.max(0.5, m.infillSideBIn * 2.54);
+        double inA = la - 2.0 * ld.inset;
+        int nb = Math.max(1, (int) Math.round(inA / 10.0) - 1);
+        for (int i = 1; i <= nb; i++) ld.barsA.add(a0 + ld.inset + i * inA / (nb + 1.0));
+        d.landing = ld;
+        double barLen = lx - 2.0 * ld.inset;
+        ProjectModel.CutPiece bi = new ProjectModel.CutPiece("Interior", m.infillProfileName, nb, barLen, String.format(Locale.US,
+                "Barras del interior del descanso, a lo largo, repartidas a cada %s | Corte recto 90° en ambos extremos, por "
+                        + "dentro del marco", len(m, inA / (nb + 1.0))), 0, 0, 0, 0);
+        bi.label = "DI1";
+        d.rows.add(bi);
+        // Postes del descanso al piso (con su placa): en las esquinas de atras; en U tambien al centro de atras y en
+        // la esquina de adelante del lado del segundo tramo.
+        double[] ps = postSize(m);
+        double across = ps[0];
+        double along = ps[1];
+        double t = plateT(m);
+        double top = d.landZ - d.stepEdge;
+        List<double[]> at = new ArrayList<>(); // {X centro, A centro}
+        at.add(new double[]{x1 - along / 2.0, a0 + across / 2.0});
+        at.add(new double[]{x1 - along / 2.0, a1 - across / 2.0});
+        if (d.flights >= 3) {
+            double aj = d.flights == 3 ? w / 2.0 : -w / 2.0;
+            double ao = d.flights == 3 ? a1 - across / 2.0 : a0 + across / 2.0;
+            at.add(new double[]{x1 - along / 2.0, aj});
+            at.add(new double[]{x0 + along / 2.0, ao});
+        }
+        List<Double> lens = new ArrayList<>();
+        if (top > t + 2.0) {
+            int num = 0;
+            for (double[] q : at) {
+                Solid p = new Solid();
+                p.kind = K_LPOST;
+                p.seg = 1;
+                p.num = ++num;
+                p.side2 = new double[][]{{q[0] - along / 2.0, t}, {q[0] + along / 2.0, t}, {q[0] + along / 2.0, top},
+                        {q[0] - along / 2.0, top}};
+                p.x0 = q[1] - across / 2.0;
+                p.x1 = q[1] + across / 2.0;
+                d.solids.add(p);
+                Solid pl = new Solid();
+                pl.kind = K_PLATE;
+                pl.seg = 1;
+                double hx = along / 2.0 + PLATE_OVER_CM;
+                pl.side2 = new double[][]{{q[0] - hx, 0.0}, {q[0] + hx, 0.0}, {q[0] + hx, t}, {q[0] - hx, t}};
+                pl.x0 = q[1] - across / 2.0 - PLATE_OVER_CM;
+                pl.x1 = q[1] + across / 2.0 + PLATE_OVER_CM;
+                d.solids.add(pl);
+                lens.add(top - t);
+            }
+            addRowsByLength(d, "Postes descanso", m.postProfileName, lens,
+                    "Poste del descanso, del piso a la parte de abajo del marco del descanso | Corte recto 90° en ambos extremos",
+                    "PD");
+            addPlateRows(m, d, lens.size(), across, along, "Placa de los postes del descanso");
+            HelicalRail.Stock st = stock("Postes de anclaje y verticales", m.postProfileName
+                    + (m.postGauge == null || m.postGauge.isEmpty() ? "" : " (" + m.postGauge + ")"),
+                    m.frameStockLenM, m.postStockPrice);
+            st.pieces.addAll(lens);
+            mergeStock(d, st);
+        }
+        addLandingRail(m, d);
+    }
+
+    /**
+     * Barandal del descanso: por el lado de afuera de la vuelta (izquierdo si da vuelta a la derecha y al reves), del
+     * ultimo poste del primer tramo, por las orillas del descanso, hasta donde arranca el segundo tramo. Pasamanos
+     * horizontal (inglete en las esquinas, o rolado), postes en la orilla y barandas horizontales.
+     */
+    private static void addLandingRail(ProjectModel m, Data d) {
+        int so = (d.flights == 1 || d.flights == 3) ? -1 : 1;
+        if (!d.railSides.contains(so)) return;
+        HelicalRail.Mat pm = HelicalRail.postMat(m);
+        HelicalRail.Mat bm = HelicalRail.barMat(m);
+        HelicalRail.Mat hm = HelicalRail.handMat(m);
+        int style = d.railStyle;
+        if (style == 1) pm = hm;
+        double[] pd = railPostDims(pm);
+        double[] hd = sweepDims(hm);
+        double[] bd = sweepDims(bm);
+        double hv = hd[1];
+        double i = d.onTop() ? pd[0] / 2.0 : d.b / 2.0;
+        double x0 = d.landRect[0], x1 = d.landRect[1], a0 = d.landRect[2], a1 = d.landRect[3];
+        double xs = x0 + d.stepDepth / 2.0;
+        List<double[]> path = new ArrayList<>(); // {X, A}
+        switch (d.flights) {
+            case 1:
+                path.add(new double[]{xs, a0 + i});
+                path.add(new double[]{x1 - i, a0 + i});
+                path.add(new double[]{x1 - i, a1});
+                break;
+            case 2:
+                path.add(new double[]{xs, a1 - i});
+                path.add(new double[]{x1 - i, a1 - i});
+                path.add(new double[]{x1 - i, a0});
+                break;
+            case 3:
+                path.add(new double[]{xs, a0 + i});
+                path.add(new double[]{x1 - i, a0 + i});
+                path.add(new double[]{x1 - i, a1 - i});
+                path.add(new double[]{x0, a1 - i});
+                break;
+            default:
+                path.add(new double[]{xs, a1 - i});
+                path.add(new double[]{x1 - i, a1 - i});
+                path.add(new double[]{x1 - i, a0 + i});
+                path.add(new double[]{x0, a0 + i});
+                break;
+        }
+        double z = d.landZ;
+        double railH = d.railH;
+        double postTop = z + railH - hv;
+        // Postes: en las esquinas y repartidos parejo (cerca de un avance de peldaño entre uno y otro), sin repetir el
+        // ultimo del primer tramo.
+        List<double[]> posts = new ArrayList<>();
+        double sp = Math.max(15.0, d.going);
+        for (int k = 0; k + 1 < path.size(); k++) {
+            double[] pa = path.get(k);
+            double[] pb = path.get(k + 1);
+            double l = Math.hypot(pb[0] - pa[0], pb[1] - pa[1]);
+            int nseg = Math.max(1, (int) Math.ceil(l / sp));
+            for (int j = 1; j <= nseg; j++) {
+                double tt = (double) j / nseg;
+                boolean end = k + 1 == path.size() - 1 && j == nseg;
+                if (end) break; // la orilla donde arranca el segundo tramo queda libre
+                posts.add(new double[]{pa[0] + (pb[0] - pa[0]) * tt, pa[1] + (pb[1] - pa[1]) * tt});
+            }
+        }
+        List<Double> postLens = new ArrayList<>();
+        for (double[] q : posts) {
+            Solid p = new Solid();
+            p.kind = K_RPOST;
+            p.seg = 1;
+            p.side = so;
+            p.side2 = new double[][]{{q[0] - pd[1] / 2.0, z}, {q[0] + pd[1] / 2.0, z}, {q[0] + pd[1] / 2.0, postTop},
+                    {q[0] - pd[1] / 2.0, postTop}};
+            p.x0 = q[1] - pd[0] / 2.0;
+            p.x1 = q[1] + pd[0] / 2.0;
+            d.solids.add(p);
+            postLens.add(postTop - z);
+        }
+        // Pasamanos horizontal por todo el camino.
+        Sweep hw = new Sweep();
+        hw.kind = K_HAND;
+        hw.seg = 1;
+        hw.side = so;
+        hw.w = hd[0];
+        hw.v = hv;
+        hw.round = hm.round;
+        hw.bend = style == 1 ? Math.max(2.5, 1.5 * Math.max(hd[0], hd[1])) : 0.0;
+        List<Double> handLens = new ArrayList<>();
+        for (double[] q : path) hw.pts.add(new double[]{q[1], q[0], z + railH - hv / 2.0});
+        d.sweeps.add(hw);
+        for (int k = 0; k + 1 < path.size(); k++) {
+            handLens.add(Math.hypot(path.get(k + 1)[0] - path.get(k)[0], path.get(k + 1)[1] - path.get(k)[1]));
+        }
+        // Barandas horizontales de poste a poste (incluye el ultimo poste del primer tramo, al inicio del camino).
+        List<double[]> chain = new ArrayList<>();
+        chain.add(path.get(0));
+        chain.addAll(posts);
+        if (path.size() > 0) chain.add(path.get(path.size() - 1));
+        int rowsN = Math.max(0, Math.min(10, m.helRailBars));
+        double gap = railH - hv;
+        List<Double> barLens = new ArrayList<>();
+        if (rowsN > 0 && gap > (rowsN + 1) * bd[1]) {
+            for (int r = 1; r <= rowsN; r++) {
+                double off = r * gap / (rowsN + 1.0);
+                for (int k = 0; k + 1 < chain.size(); k++) {
+                    double[] pa = chain.get(k);
+                    double[] pb = chain.get(k + 1);
+                    double l = Math.hypot(pb[0] - pa[0], pb[1] - pa[1]);
+                    double ux = (pb[0] - pa[0]) / Math.max(1e-6, l);
+                    double ua = (pb[1] - pa[1]) / Math.max(1e-6, l);
+                    double half = pd[1] / 2.0;
+                    double la = l - 2.0 * half;
+                    if (la < 1.0) continue;
+                    Sweep b = new Sweep();
+                    b.kind = K_BAR;
+                    b.seg = 1;
+                    b.side = so;
+                    b.w = bd[0];
+                    b.v = bd[1];
+                    b.round = bm.round;
+                    b.pts.add(new double[]{pa[1] + ua * half, pa[0] + ux * half, z + off});
+                    b.pts.add(new double[]{pb[1] - ua * half, pb[0] - ux * half, z + off});
+                    d.sweeps.add(b);
+                    barLens.add(la);
+                }
+            }
+        }
+        if (!postLens.isEmpty()) {
+            addRowsByLength(d, "Postes barandal", pm.profileName, postLens,
+                    "Poste del barandal del descanso | Corte recto 90° en ambos extremos (sobre la orilla del descanso)", "PB");
+        }
+        addRowsByLength(d, "Pasamanos", hm.profileName, handLens, style == 1
+                ? "Pasamanos del descanso (horizontal), tramo por orilla; en las esquinas se rola (o inglete a 45°) | Corte recto 90° en las puntas"
+                : "Pasamanos del descanso (horizontal), tramo por orilla | Inglete a 45° en las esquinas y corte recto 90° en las puntas", "PM");
+        if (!barLens.isEmpty()) {
+            addRowsByLength(d, "Barandas", bm.profileName, barLens,
+                    "Baranda horizontal del descanso, de poste a poste | Corte recto 90° en ambos extremos", "BI");
+        }
+        HelicalRail.Stock sp1 = stock("Postes del barandal", pm.full(), m.frameStockLenM, pm.price);
+        sp1.pieces.addAll(postLens);
+        if (!sp1.pieces.isEmpty()) mergeStock(d, sp1);
+        HelicalRail.Stock sb = stock("Barandas inclinadas", bm.full(), m.frameStockLenM, bm.price);
+        sb.pieces.addAll(barLens);
+        if (!sb.pieces.isEmpty()) mergeStock(d, sb);
+        HelicalRail.Stock sh = stock("Pasamanos", hm.full(), m.frameStockLenM, hm.price);
+        sh.pieces.addAll(handLens);
+        if (!sh.pieces.isEmpty()) mergeStock(d, sh);
+    }
+
+    private static double[][] shift(double[][] poly, double dx, double dz) {
+        double[][] o = new double[poly.length][];
+        for (int i = 0; i < poly.length; i++) o[i] = new double[]{poly[i][0] + dx, poly[i][1] + dz};
+        return o;
+    }
+
+    /** Un tramo recto (o el unico): n peldaños desde su arranque; floor = altura del piso vista desde el tramo. */
+    private static Data computeFlight(ProjectModel m, int nSteps, double stepLen, double stepDepth, double stepEdge,
+                                      double floor, int memberOff) {
         Data d = new Data();
-        d.n = Math.max(1, m.helSteps);
+        d.floor = floor;
+        d.memberOff = memberOff;
+        d.n = Math.max(1, nSteps);
         d.rise = m.helRiseCm;
         d.H = d.n * d.rise;
         d.angleDeg = Math.max(ANGLE_MIN, Math.min(ANGLE_MAX, m.stairAngleDeg));
@@ -592,7 +1111,7 @@ final class StraightStair {
         p.kind = K_PLATE;
         p.side = side;
         double hx = alongW / 2.0 + PLATE_OVER_CM;
-        p.side2 = new double[][]{{X - hx, 0.0}, {X + hx, 0.0}, {X + hx, t}, {X - hx, t}};
+        p.side2 = new double[][]{{X - hx, d.floor}, {X + hx, d.floor}, {X + hx, d.floor + t}, {X - hx, d.floor + t}};
         p.x0 = xc - xw / 2.0 - PLATE_OVER_CM;
         p.x1 = xc + xw / 2.0 + PLATE_OVER_CM;
         p.num = num;
@@ -611,7 +1130,8 @@ final class StraightStair {
     }
 
     private static void addAnchors(ProjectModel m, Data d) {
-        int[] sides = postSides(d, sidesOf(m.stairAnchorSide));
+        // Zanca central: solo postes horizontales a los lados (sin postes de anclaje al piso).
+        int[] sides = d.central() ? new int[0] : postSides(d, sidesOf(m.stairAnchorSide));
         if (sides.length == 0) return;
         double[] ps = postSize(m);
         double across = ps[0];
@@ -627,26 +1147,28 @@ final class StraightStair {
         String skip = m.stairAnchorSkip == null ? "" : m.stairAnchorSkip;
         for (int s : sides) {
             for (int i = 0; i < xs.length; i++) {
-                if (skip.contains(s + ":" + (i + 1) + ";")) continue;
+                int num = i + 1 + d.memberOff;
+                if (skip.contains(s + ":" + num + ";")) continue;
                 double X = xs[i];
                 double x0 = X - along / 2.0;
                 double x1 = X + along / 2.0;
                 double zf = underZ(d, s, x0);
                 double zb = underZ(d, s, x1);
-                if (Double.isNaN(zf) || Double.isNaN(zb) || Math.min(zf, zb) <= t + 1.0) continue; // casi toca el piso
+                double fz = d.floor + t;
+                if (Double.isNaN(zf) || Double.isNaN(zb) || Math.min(zf, zb) <= fz + 1.0) continue; // casi toca el piso
                 Solid p = new Solid();
                 p.kind = K_ANCHOR;
                 p.side = s;
-                p.num = i + 1;
-                p.side2 = new double[][]{{x0, t}, {x1, t}, {x1, zb}, {x0, zf}};
+                p.num = num;
+                p.side2 = new double[][]{{x0, fz}, {x1, fz}, {x1, zb}, {x0, zf}};
                 // Al ras de la cara interna de la zanca, hacia afuera (por debajo de ella); o al centro.
                 double[] ac = postAcross(d, s, across);
                 p.x0 = ac[0];
                 p.x1 = ac[1];
                 d.solids.add(p);
-                addPlate(d, s, (p.x0 + p.x1) / 2.0, across, X, along, t, i + 1);
-                lens.add(Math.max(zf, zb) - t);
-                d.anchorInfo.add(new double[]{s, X, Math.max(zf, zb) - t});
+                addPlate(d, s, (p.x0 + p.x1) / 2.0, across, X, along, t, num);
+                lens.add(Math.max(zf, zb) - fz);
+                d.anchorInfo.add(new double[]{s, X, Math.max(zf, zb) - fz, 0});
             }
         }
         if (lens.isEmpty()) return;
@@ -674,9 +1196,9 @@ final class StraightStair {
         int act = m.activeStrokeIndex;
         for (int si = 0; si < m.customStrokes.size(); si++) {
             ProjectModel.CustomStroke st = m.customStrokes.get(si);
-            if (st.cubeFace != STROKE_VPOST) continue;
+            if (st.cubeFace != STROKE_VPOST || d.central()) continue;
             if (si == act) m.maxAllowedCopiesForActiveStroke = maxV;
-            int s = d.central() ? 0 : (st.stairSide < 0 ? -1 : 1);
+            int s = st.stairSide < 0 ? -1 : 1;
             int cnt = Math.max(1, Math.min(maxV, st.copies));
             int ka = Math.min(2, d.n);
             int kb = Math.max(ka, d.n - 1);
@@ -686,7 +1208,7 @@ final class StraightStair {
                 if (!ks.contains(k)) ks.add(k);
             }
             for (int i = 0; i < ks.size(); i++) {
-                int member = i + 1;
+                int member = i + 1 + d.memberOff;
                 if (st.skippedIndices.contains(member)) continue;
                 int k = ks.get(i);
                 // A la par del peldaño: baja de la parte de abajo de la zanca (no del peldaño) hasta el piso.
@@ -695,20 +1217,21 @@ final class StraightStair {
                 double x1 = X + along / 2.0;
                 double zf = underZ(d, s, x0);
                 double zb = underZ(d, s, x1);
-                if (Double.isNaN(zf) || Double.isNaN(zb) || Math.min(zf, zb) <= t + 1.0) continue;
+                double fz = d.floor + t;
+                if (Double.isNaN(zf) || Double.isNaN(zb) || Math.min(zf, zb) <= fz + 1.0) continue;
                 Solid p = new Solid();
                 p.kind = K_VPOST;
                 p.side = s;
                 p.num = k;
                 p.stroke = si;
                 p.member = member;
-                p.side2 = new double[][]{{x0, t}, {x1, t}, {x1, zb}, {x0, zf}};
+                p.side2 = new double[][]{{x0, fz}, {x1, fz}, {x1, zb}, {x0, zf}};
                 double[] ac = postAcross(d, s, across);
                 p.x0 = ac[0];
                 p.x1 = ac[1];
                 d.solids.add(p);
                 addPlate(d, s, (p.x0 + p.x1) / 2.0, across, X, along, t, k);
-                lens.add(Math.max(zf, zb) - t);
+                lens.add(Math.max(zf, zb) - fz);
                 d.vpostInfo.add(new int[]{s, k});
             }
         }
@@ -753,7 +1276,7 @@ final class StraightStair {
             }
             double face = d.central() ? s * d.b / 2.0 : s * d.W / 2.0;
             for (int i = 0; i < ks.size(); i++) {
-                int member = i + 1;
+                int member = i + 1 + d.memberOff;
                 if (st.skippedIndices.contains(member)) continue;
                 int k = ks.get(i);
                 double X = d.stepX(k) + d.stepDepth / 2.0;
@@ -1155,6 +1678,11 @@ final class StraightStair {
                 layoutName(d).toLowerCase(Locale.US), d.n, len(m, d.rise), len(m, d.going), d.angleDeg, len(m, d.H),
                 len(m, d.run), len(m, d.W), len(m, d.stepLen), len(m, d.stepDepth),
                 d.central() ? "Zanca central" : "Zancas", stringerName(m), len(m, d.stringerLen)));
+        if (d.twoFlights()) {
+            sb.append(String.format(Locale.US, " | %s: descanso de %s x %s a %s de altura (peldaño %d); segundo tramo de %d "
+                            + "peldaños (zanca de %s)", FLIGHT_OPTIONS[d.flights], len(m, d.landRect[1] - d.landRect[0]),
+                    len(m, d.landRect[3] - d.landRect[2]), len(m, d.landZ), d.landK, d.n - d.landK, len(m, d.stringerLen2)));
+        }
         if (d.layout == 3 && d.bentV > 0.0) {
             sb.append(String.format(Locale.US, " (parte inclinada; vertical %s y horizontal %s)", len(m, d.bentV), len(m, d.bentH)));
         }

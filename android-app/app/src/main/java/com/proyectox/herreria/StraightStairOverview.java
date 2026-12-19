@@ -101,13 +101,13 @@ final class StraightStairOverview {
     // ------------------------------------------------------------------
 
     static final int D_HEIGHT = 0, D_RUN = 1, D_GOING = 2, D_RISE = 3, D_RAIL = 4, D_STRINGER = 5, D_ANGLE = 6,
-            D_P_WIDTH = 7, D_P_LEN = 8, D_P_STEP = 9, D_P_TREAD = 10, D_STEP_H = 11, D_TRI = 12, D_BENT = 13;
+            D_P_WIDTH = 7, D_P_LEN = 8, D_P_STEP = 9, D_P_TREAD = 10, D_STEP_H = 11, D_TRI = 12, D_BENT = 13, D_LAND = 14;
 
     /** Las cotas de siempre (automaticas). */
     static List<int[]> defaultDims() {
         List<int[]> d = new ArrayList<>();
         int[] all = {D_HEIGHT, D_RUN, D_GOING, D_RISE, D_RAIL, D_STRINGER, D_ANGLE, D_P_WIDTH, D_P_LEN, D_P_STEP,
-                D_P_TREAD, D_TRI, D_BENT};
+                D_P_TREAD, D_TRI, D_BENT, D_LAND};
         for (int k : all) d.add(new int[]{k, 0});
         return d;
     }
@@ -239,7 +239,8 @@ final class StraightStairOverview {
     private static void drawSide(Canvas c, ProjectModel m, StraightStair.Data d, float l, float t, float r, float b,
                                  Dims dm) {
         Paint head = text(Color.BLACK, 9.5f, true, Paint.Align.LEFT);
-        c.drawText("VISTA DE LADO (la escalera sube hacia la derecha)", l + 8f, t + 14f, head);
+        c.drawText(d.twoFlights() ? "VISTA DE LADO DESARROLLADA (primer tramo, descanso y segundo tramo en línea)"
+                : "VISTA DE LADO (la escalera sube hacia la derecha)", l + 8f, t + 14f, head);
         float[] tf = sideTf(d, l, t, r, b);
         float sc = tf[0], ox = tf[1], oy = tf[2];
         // Piso.
@@ -262,12 +263,14 @@ final class StraightStairOverview {
         Paint num = text(Color.parseColor("#0F172A"), 6.5f, true, Paint.Align.CENTER);
         for (int k = 1; k <= d.n; k++) {
             float x0 = ox + (float) d.stepX(k) * sc;
-            float x1 = ox + (float) (d.stepX(k) + d.stepDepth) * sc;
+            float x1 = ox + (float) (d.stepX(k) + d.depthOf(k)) * sc;
             float y0 = oy - (float) d.stepZ(k) * sc;
             float y1 = oy - (float) (d.stepZ(k) - d.stepEdge) * sc;
             c.drawRect(x0, y0, x1, y1, sFill);
             c.drawRect(x0, y0, x1, y1, sStroke);
-            if (dm.full && (d.n <= 14 || k == 1 || k == d.n || k % 2 == 1)) {
+            if (k == d.landK) {
+                c.drawText("DESCANSO", (x0 + x1) / 2f, y0 - 2f, num);
+            } else if (dm.full && (d.n <= 14 || k == 1 || k == d.n || k % 2 == 1)) {
                 c.drawText(String.valueOf(k), (x0 + x1) / 2f, y0 - 2f, num);
             }
         }
@@ -307,7 +310,8 @@ final class StraightStairOverview {
             dm.mark(D_HEIGHT, 0, l + 23f, (oy + yTop) / 2f);
         }
         if (dm.on(D_RUN)) {
-            dimH(c, xFront, xBack, oy + 24f, "Largo en planta " + len(m, d.run), dim, dimT);
+            dimH(c, xFront, xBack, oy + 24f, (d.twoFlights() ? "Desarrollo (tramos y descanso en línea) " : "Largo en planta ")
+                    + len(m, d.run), dim, dimT);
             dm.mark(D_RUN, 0, (xFront + xBack) / 2f, oy + 21f);
         }
         if (!dm.full) return;
@@ -347,6 +351,13 @@ final class StraightStairOverview {
             float xd = xk - (float) d.stepDepth * sc * 0.5f - 10f;
             dimV(c, xd, yk, yh, "Pasamanos " + len(m, d.railH), dim, dimT);
             dm.mark(D_RAIL, 0, xd - 3f, (yk + yh) / 2f);
+        }
+        // Descanso: su altura desde el piso y su largo.
+        if (d.twoFlights() && dm.on(D_LAND)) {
+            float xd = ox + (float) d.stepX(d.landK) * sc - 4f;
+            float yd = oy - (float) d.landZ * sc;
+            dimV(c, xd, oy, yd, "Descanso " + len(m, d.landZ), dim, dimT);
+            dm.mark(D_LAND, 0, xd - 3f, (oy + yd) / 2f);
         }
         // Triangulo de un peldaño de en medio: su alto al frente y su largo.
         if (d.triCount > 0 && dm.on(D_TRI)) {
@@ -410,41 +421,46 @@ final class StraightStairOverview {
         }
     }
 
-    /** Ancho que ocupa la planta (con los postes horizontales que salen a los lados). */
-    private static double planHalf(StraightStair.Data d) {
-        double hw = d.W / 2.0;
-        for (StraightStair.Solid so : d.solids) {
-            hw = Math.max(hw, Math.max(Math.abs(so.x0), Math.abs(so.x1)));
-        }
-        return hw;
-    }
-
-    /** Escala y origen de la planta: {sc, cx, oy}. */
+    /** Escala y origen de la planta: {sc, x de pantalla del A minimo, y de pantalla del X minimo}, y los limites. */
     private static float[] planTf(StraightStair.Data d, float l, float t, float r, float b) {
-        double runW = 2.0 * planHalf(d);
-        double runH = sideRun(d);
+        double[] bb = StraightStair.planBounds(d);
+        double runW = bb[3] - bb[2];
+        double runH = bb[1] - bb[0];
         float padL = 40f, padR = 30f, padT = 44f, padB = 40f;
         float sc = (float) Math.min((r - l - padL - padR) / runW, (b - t - padT - padB) / runH);
-        float cx = l + padL + (r - l - padL - padR) / 2f;
+        float ox = l + padL + (float) ((r - l - padL - padR) - runW * sc) / 2f;
         float oy = b - padB;
-        return new float[]{sc, cx, oy};
+        return new float[]{sc, ox, oy, (float) bb[0], (float) bb[1], (float) bb[2], (float) bb[3]};
     }
 
-    /** Planta: zancas, peldaños, postes y barandal. */
+    /** Punto del tramo seg (avance X, a lo ancho x) en la planta de la hoja. */
+    private static float[] pp(StraightStair.Data d, float[] tf, int seg, double X, double x) {
+        double[] p = StraightStair.toPlan(d, seg, X, x);
+        return new float[]{tf[1] + (float) (p[1] - tf[5]) * tf[0], tf[2] - (float) (p[0] - tf[3]) * tf[0]};
+    }
+
+    /** Rectangulo (avance X0..X1, a lo ancho x0..x1) del tramo seg en la planta. */
+    private static Path rectPath(StraightStair.Data d, float[] tf, int seg, double X0, double X1, double x0, double x1) {
+        float[][] q = {pp(d, tf, seg, X0, x0), pp(d, tf, seg, X1, x0), pp(d, tf, seg, X1, x1), pp(d, tf, seg, X0, x1)};
+        Path p = new Path();
+        p.moveTo(q[0][0], q[0][1]);
+        for (int i = 1; i < 4; i++) p.lineTo(q[i][0], q[i][1]);
+        p.close();
+        return p;
+    }
+
+    /** Planta: zancas, peldaños, descanso, postes y barandal. */
     private static void drawPlan(Canvas c, ProjectModel m, StraightStair.Data d, float l, float t, float r, float b,
                                  Dims dm) {
         Paint head = text(Color.BLACK, 9.5f, true, Paint.Align.LEFT);
         c.drawText("PLANTA (vista desde arriba)", l + 8f, t + 14f, head);
         float[] tf = planTf(d, l, t, r, b);
-        float sc = tf[0], cx = tf[1], oy = tf[2];
-        float hw = (float) (d.W / 2.0) * sc;
-        float sl = (float) (d.stepLen / 2.0) * sc;
+        float sc = tf[0];
         Paint zFill = paint(Color.parseColor("#CBD5E1"), Paint.Style.FILL, 1f);
         Paint zStroke = paint(Color.parseColor("#1E293B"), Paint.Style.STROKE, 0.8f);
         Paint hidden = paint(Color.parseColor("#1E293B"), Paint.Style.STROKE, 0.7f);
         hidden.setPathEffect(new android.graphics.DashPathEffect(new float[]{3f, 2f}, 0f));
-        float yTop = oy - (float) d.run * sc;
-        List<float[]> beamRects = new ArrayList<>();
+        List<Path> beamPaths = new ArrayList<>();
         for (StraightStair.Beam bm : d.beams) {
             if (bm.kind != StraightStair.Beam.STRINGER) continue;
             double lo = Double.MAX_VALUE, hi = -Double.MAX_VALUE;
@@ -452,41 +468,50 @@ final class StraightStairOverview {
                 lo = Math.min(lo, q[0]);
                 hi = Math.max(hi, q[0]);
             }
-            beamRects.add(new float[]{cx + (float) bm.y0 * sc, oy - (float) hi * sc, cx + (float) bm.y1 * sc,
-                    oy - (float) lo * sc});
+            beamPaths.add(rectPath(d, tf, bm.seg, lo, hi, bm.y0, bm.y1));
         }
         if (!d.onTop()) {
-            for (float[] q : beamRects) {
-                c.drawRect(q[0], q[1], q[2], q[3], zFill);
-                c.drawRect(q[0], q[1], q[2], q[3], zStroke);
+            for (Path p : beamPaths) {
+                c.drawPath(p, zFill);
+                c.drawPath(p, zStroke);
             }
         }
         Paint sFill = paint(Color.parseColor("#FDE68A"), Paint.Style.FILL, 1f);
         Paint sStroke = paint(Color.parseColor("#92400E"), Paint.Style.STROKE, 0.6f);
         for (int k = 1; k <= d.n; k++) {
-            float y0 = oy - (float) (d.stepX(k) + d.stepDepth) * sc;
-            float y1 = oy - (float) d.stepX(k) * sc;
-            c.drawRect(cx - sl, y0, cx + sl, y1, sFill);
-            c.drawRect(cx - sl, y0, cx + sl, y1, sStroke);
+            if (k == d.landK) continue;
+            Path p = rectPath(d, tf, d.segOf(k), d.stepX(k), d.stepX(k) + d.stepDepth, -d.stepLen / 2.0, d.stepLen / 2.0);
+            c.drawPath(p, sFill);
+            c.drawPath(p, sStroke);
+        }
+        if (d.landRect != null) {
+            Paint lFill = paint(Color.parseColor("#FEF3C7"), Paint.Style.FILL, 1f);
+            Path p = rectPath(d, tf, 1, d.landRect[0], d.landRect[1], d.landRect[2], d.landRect[3]);
+            c.drawPath(p, lFill);
+            c.drawPath(p, sStroke);
+            Paint lt = text(Color.parseColor("#92400E"), 7f, true, Paint.Align.CENTER);
+            float[] cc = pp(d, tf, 1, (d.landRect[0] + d.landRect[1]) / 2.0, (d.landRect[2] + d.landRect[3]) / 2.0);
+            c.drawText("DESCANSO", cc[0], cc[1] + 2f, lt);
         }
         // Peldaños encima de las zancas: la zanca se ve punteada (va por debajo).
         if (d.onTop()) {
-            for (float[] q : beamRects) c.drawRect(q[0], q[1], q[2], q[3], hidden);
+            for (Path p : beamPaths) c.drawPath(p, hidden);
         }
-        // Postes que bajan de la zanca o salen a la pared, y barandal, vistos desde arriba.
+        // Postes que bajan al piso o salen a la pared, y barandal, vistos desde arriba.
         Paint pFill = paint(Color.parseColor("#0EA5E9"), Paint.Style.FILL, 1f);
         Paint plFill = paint(Color.parseColor("#64748B"), Paint.Style.FILL, 1f);
         for (StraightStair.Solid so : d.solids) {
             boolean hp = so.kind == StraightStair.K_HPOST;
-            boolean wallPlate = so.kind == StraightStair.K_PLATE && so.side2[0][1] > 0.5;
-            if (so.kind != StraightStair.K_ANCHOR && so.kind != StraightStair.K_VPOST && !hp && !wallPlate) continue;
+            boolean wallPlate = so.kind == StraightStair.K_PLATE && so.side2[0][1] - (so.seg == 2 ? d.landZ : 0.0) > 0.5
+                    && so.side2[0][1] > 0.5;
+            if (so.kind != StraightStair.K_ANCHOR && so.kind != StraightStair.K_VPOST && so.kind != StraightStair.K_LPOST
+                    && !hp && !wallPlate) continue;
             double xa = Double.MAX_VALUE, xb = -Double.MAX_VALUE;
             for (double[] q : so.side2) {
                 xa = Math.min(xa, q[0]);
                 xb = Math.max(xb, q[0]);
             }
-            c.drawRect(cx + (float) so.x0 * sc, oy - (float) xb * sc, cx + (float) so.x1 * sc, oy - (float) xa * sc,
-                    wallPlate ? plFill : pFill);
+            c.drawPath(rectPath(d, tf, so.seg, xa, xb, so.x0, so.x1), wallPlate ? plFill : pFill);
         }
         Paint railP = paint(Color.parseColor("#475569"), Paint.Style.STROKE, 1.6f);
         for (StraightStair.Sweep sw : d.sweeps) {
@@ -494,33 +519,68 @@ final class StraightStairOverview {
             for (int i = 0; i + 1 < sw.pts.size(); i++) {
                 double[] a = sw.pts.get(i);
                 double[] q = sw.pts.get(i + 1);
-                c.drawLine(cx + (float) a[0] * sc, oy - (float) a[1] * sc, cx + (float) q[0] * sc, oy - (float) q[1] * sc, railP);
+                float[] pa = pp(d, tf, sw.seg, a[1], a[0]);
+                float[] pb = pp(d, tf, sw.seg, q[1], q[0]);
+                c.drawLine(pa[0], pa[1], pb[0], pb[1], railP);
             }
         }
         Paint arrow = text(Color.parseColor("#334155"), 7f, true, Paint.Align.CENTER);
-        c.drawText("SUBE ↑", cx, oy + 10f, arrow);
+        float[] ar = pp(d, tf, 0, 0.0, 0.0);
+        c.drawText("SUBE ↑", ar[0], ar[1] + 10f, arrow);
         Paint dim = paint(DIM, Paint.Style.STROKE, 0.6f);
         Paint dimT = text(DIM, 7.5f, true, Paint.Align.CENTER);
-        float ph = (float) planHalf(d) * sc;
+        float xL = tf[1], xR = tf[1] + (tf[6] - tf[5]) * sc;
+        float yB = tf[2], yT = tf[2] - (tf[4] - tf[3]) * sc;
+        if (d.twoFlights()) {
+            // Dos tramos: medidas de todo lo que ocupa en planta.
+            if (dm.on(D_P_WIDTH)) {
+                dimH(c, xL, xR, yB + 26f, "Ancho total " + len(m, tf[6] - tf[5]), dim, dimT);
+                dm.mark(D_P_WIDTH, 0, (xL + xR) / 2f, yB + 23f);
+            }
+            if (dm.on(D_P_LEN)) {
+                dimV(c, xL - 14f, yB, yT, "Largo total " + len(m, tf[4] - tf[3]), dim, dimT);
+                dm.mark(D_P_LEN, 0, xL - 17f, (yB + yT) / 2f);
+            }
+            if (!dm.full) return;
+            if (dm.on(D_P_STEP)) {
+                float[] a = pp(d, tf, 1, d.landRect[1], d.landRect[2]);
+                float[] q = pp(d, tf, 1, d.landRect[1], d.landRect[3]);
+                dimH(c, a[0], q[0], yT - 8f, "Descanso " + len(m, d.landRect[3] - d.landRect[2]) + " x "
+                        + len(m, d.landRect[1] - d.landRect[0]), dim, dimT);
+                dm.mark(D_P_STEP, 0, (a[0] + q[0]) / 2f, yT - 11f);
+            }
+            if (dm.on(D_P_TREAD)) {
+                float y1 = tf[2] - (float) (d.stepX(1) - tf[3]) * sc;
+                float y0 = tf[2] - (float) (d.stepX(1) + d.stepDepth - tf[3]) * sc;
+                dimV(c, xR + 14f, y1, y0, "Huella " + len(m, d.stepDepth), dim, dimT);
+                dm.mark(D_P_TREAD, 0, xR + 11f, (y0 + y1) / 2f);
+            }
+            return;
+        }
+        float[] w0 = pp(d, tf, 0, 0.0, -d.W / 2.0);
+        float[] w1 = pp(d, tf, 0, 0.0, d.W / 2.0);
+        float yTop = tf[2] - (float) (d.run - tf[3]) * sc;
         if (dm.on(D_P_WIDTH)) {
-            dimH(c, cx - hw, cx + hw, oy + 26f, "Ancho " + len(m, d.W), dim, dimT);
-            dm.mark(D_P_WIDTH, 0, cx, oy + 23f);
+            dimH(c, w0[0], w1[0], yB + 26f, "Ancho " + len(m, d.W), dim, dimT);
+            dm.mark(D_P_WIDTH, 0, (w0[0] + w1[0]) / 2f, yB + 23f);
         }
         if (dm.on(D_P_LEN)) {
-            dimV(c, cx - ph - 14f, oy, yTop, "Largo " + len(m, d.run), dim, dimT);
-            dm.mark(D_P_LEN, 0, cx - ph - 17f, (oy + yTop) / 2f);
+            dimV(c, xL - 14f, tf[2] - (float) (0.0 - tf[3]) * sc, yTop, "Largo " + len(m, d.run), dim, dimT);
+            dm.mark(D_P_LEN, 0, xL - 17f, (yB + yTop) / 2f);
         }
         if (!dm.full) return;
         // Largo del peldaño (arriba de la escalera) y huella (del ultimo peldaño, a la derecha).
         if (dm.on(D_P_STEP)) {
-            dimH(c, cx - sl, cx + sl, yTop - 8f, "Peldaño " + len(m, d.stepLen), dim, dimT);
-            dm.mark(D_P_STEP, 0, cx, yTop - 11f);
+            float[] s0 = pp(d, tf, 0, d.run, -d.stepLen / 2.0);
+            float[] s1 = pp(d, tf, 0, d.run, d.stepLen / 2.0);
+            dimH(c, s0[0], s1[0], yTop - 8f, "Peldaño " + len(m, d.stepLen), dim, dimT);
+            dm.mark(D_P_STEP, 0, (s0[0] + s1[0]) / 2f, yTop - 11f);
         }
         if (dm.on(D_P_TREAD)) {
-            float y1 = oy - (float) d.stepX(d.n) * sc;
-            float y0 = oy - (float) (d.stepX(d.n) + d.stepDepth) * sc;
-            dimV(c, cx + ph + 14f, y1, y0, "Huella " + len(m, d.stepDepth), dim, dimT);
-            dm.mark(D_P_TREAD, 0, cx + ph + 11f, (y0 + y1) / 2f);
+            float y1 = tf[2] - (float) (d.stepX(d.n) - tf[3]) * sc;
+            float y0 = tf[2] - (float) (d.stepX(d.n) + d.stepDepth - tf[3]) * sc;
+            dimV(c, xR + 14f, y1, y0, "Huella " + len(m, d.stepDepth), dim, dimT);
+            dm.mark(D_P_TREAD, 0, xR + 11f, (y0 + y1) / 2f);
         }
     }
 
@@ -535,13 +595,13 @@ final class StraightStairOverview {
         if (d == null) return null;
         if (px >= PLAN_L && px <= PLAN_R && py >= PLAN_T && py <= PLAN_B) {
             float[] tf = planTf(d, PLAN_L, PLAN_T, PLAN_R, PLAN_B);
-            float sc = tf[0], cx = tf[1], oy = tf[2];
-            float ph = (float) planHalf(d) * sc;
-            float yTop = oy - (float) d.run * sc;
-            if (py > oy + 2f) return new int[]{D_P_WIDTH, 0};
-            if (py < yTop) return new int[]{D_P_STEP, 0};
-            if (px < cx - ph) return new int[]{D_P_LEN, 0};
-            if (px > cx + ph) return new int[]{D_P_TREAD, 0};
+            float sc = tf[0];
+            float xL = tf[1], xR = tf[1] + (tf[6] - tf[5]) * sc;
+            float yB = tf[2], yT = tf[2] - (tf[4] - tf[3]) * sc;
+            if (py > yB + 2f) return new int[]{D_P_WIDTH, 0};
+            if (py < yT) return new int[]{D_P_STEP, 0};
+            if (px < xL) return new int[]{D_P_LEN, 0};
+            if (px > xR) return new int[]{D_P_TREAD, 0};
             return null;
         }
         if (px < SIDE_L || px > SIDE_R || py < SIDE_T || py > SIDE_B) return null;
@@ -556,9 +616,10 @@ final class StraightStairOverview {
         // Peldaños.
         double tol = 5.0 / sc;
         for (int k = 1; k <= d.n; k++) {
-            double x0 = d.stepX(k) - tol, x1 = d.stepX(k) + d.stepDepth + tol;
+            double x0 = d.stepX(k) - tol, x1 = d.stepX(k) + d.depthOf(k) + tol;
             double z0 = d.stepUnder(k) - tol, z1 = d.stepZ(k) + tol;
             if (X >= x0 && X <= x1 && Z >= z0 && Z <= z1) {
+                if (k == d.landK) return new int[]{D_LAND, 0};
                 if (k == 1) return new int[]{D_RISE, 0};
                 if (k == d.n) return new int[]{D_HEIGHT, 0};
                 if (k == 2 && indexOf(m.pdfOvDims, D_GOING, 0) < 0) return new int[]{D_GOING, 0};
@@ -612,10 +673,17 @@ final class StraightStairOverview {
         y += 13f;
         List<String[]> rows = new ArrayList<>();
         rows.add(new String[]{"Acomodo", StraightStair.layoutName(d)});
-        rows.add(new String[]{"Peldaños", String.valueOf(d.n)});
+        if (d.twoFlights()) {
+            rows.add(new String[]{"Tramos", StraightStair.FLIGHT_OPTIONS[d.flights].replace("Dos tramos con descanso ", "Dos tramos ")});
+            rows.add(new String[]{"Peldaños", (d.landK - 1) + " + descanso + " + (d.n - d.landK)});
+            rows.add(new String[]{"Descanso (ancho x fondo)", len(m, d.landRect[3] - d.landRect[2]) + " x "
+                    + len(m, d.landRect[1] - d.landRect[0]) + ", a " + len(m, d.landZ)});
+        } else {
+            rows.add(new String[]{"Peldaños", String.valueOf(d.n)});
+        }
         rows.add(new String[]{"Altura (al último peldaño)", len(m, d.H)});
         rows.add(new String[]{"Inclinación", String.format(Locale.US, "%.0f°", d.angleDeg)});
-        rows.add(new String[]{"Largo en planta", len(m, d.run)});
+        if (!d.twoFlights()) rows.add(new String[]{"Largo en planta", len(m, d.run)});
         rows.add(new String[]{"Ancho total", len(m, d.W)});
         if (full) {
             rows.add(new String[]{"Sube cada escalón", len(m, d.rise)});
@@ -629,7 +697,8 @@ final class StraightStairOverview {
                 rows.add(new String[]{"Zanca: vertical / inclinada / horiz.", len(m, d.bentV) + " / " + len(m, d.stringerLen)
                         + " / " + len(m, d.bentH)});
             } else {
-                rows.add(new String[]{d.central() ? "Largo de la zanca" : "Largo de cada zanca", len(m, d.stringerLen)});
+                rows.add(new String[]{d.central() ? "Largo de la zanca" : "Largo de cada zanca", len(m, d.stringerLen)
+                        + (d.twoFlights() ? " / " + len(m, d.stringerLen2) + " (tramo 2)" : "")});
             }
             if (d.channel && !d.central()) rows.add(new String[]{"Cara larga (alma)", d.webOut ? "Por fuera" : "Por dentro"});
             if (d.triCount > 0) {
@@ -680,7 +749,13 @@ final class StraightStairOverview {
         int perCol = (int) Math.max(1, Math.floor((b - 8f - y) / 9f));
         List<String> lines = new ArrayList<>();
         for (int k = 1; k <= d.n; k++) {
-            lines.add(String.format(Locale.US, "%d: %s / %s", k, len(m, d.stepZ(k)), len(m, d.stepX(k))));
+            if (k == d.landK) {
+                lines.add(String.format(Locale.US, "Descanso: %s / %s", len(m, d.stepZ(k)), len(m, d.stepX(k))));
+            } else if (d.twoFlights() && k > d.landK) {
+                lines.add(String.format(Locale.US, "%d: %s / %s del descanso", k, len(m, d.stepZ(k)), len(m, d.stepX(k) - d.x2)));
+            } else {
+                lines.add(String.format(Locale.US, "%d: %s / %s", k, len(m, d.stepZ(k)), len(m, d.stepX(k))));
+            }
         }
         for (double[] a : d.anchorInfo) {
             lines.add(String.format(Locale.US, "Anclaje %s: a %s, largo %s", a[0] < 0 ? "izq." : a[0] > 0 ? "der." : "centro",

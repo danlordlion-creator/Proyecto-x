@@ -471,6 +471,8 @@ public class ProjectModel {
     public double stairHPostLenCm = 20.0;
     /** Zanca central quebrada: lo que sigue en horizontal atras del ultimo peldaño (cm). */
     public double stairTopTailCm = 20.0;
+    /** Escalera recta: 0 = un tramo; 1/2 = dos tramos en L (derecha / izquierda); 3/4 = dos tramos en U (der. / izq.). */
+    public int stairFlights = 0;
     /** Escalera recta (calculado): zancas, peldaños y medidas de la escalera completa. */
     public transient StraightStair.Data straightData = null;
     /** Escalera helicoidal: altura de cada escalon (16 a 22 cm). */
